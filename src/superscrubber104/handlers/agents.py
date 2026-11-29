@@ -94,7 +94,18 @@ _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})  # no
 
 # --- MCP server source ------------------------------------------------------------------------
 
-_MCP_PY = re.compile(r"^\s*(?:from|import)\s+(?:mcp|fastmcp)\b", re.M)
+# An import of the server side of the SDK. A client (ClientSession, mcp.client, mcp.types; an
+# application that calls other people's MCP servers) is not a server: seen on a real delivery,
+# where a RAG application's MCP client sent the whole application to SkillSpector.
+_MCP_PY = re.compile(
+    r"^\s*(?:"
+    r"(?:from|import)\s+mcp\.server\b"
+    r"|from\s+mcp\s+import\s+(?:\([^)]*|[^\n]*)\b(?:ServerSession|stdio_server)\b"
+    r"|from\s+fastmcp(?:\.(?!client\b)[\w.]+)?\s+import\s+(?!\(?\s*Client\b[\s,)]*$)"
+    r"|import\s+fastmcp\b(?!\.client)"
+    r")",
+    re.M,
+)
 # An import of the server SDK, not a mention of it: release tooling names the packages in
 # comments and lists, and a client imports @modelcontextprotocol/sdk/client.
 _MCP_JS = re.compile(

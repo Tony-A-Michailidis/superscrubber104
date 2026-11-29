@@ -344,3 +344,23 @@ def test_capability_noise_is_kept_quiet(tmp_path: Path) -> None:
     shell = capabilities[("servers/tests/test_ops.py", "shell")]
     assert shell.severity is Severity.LOW
     assert shell.detail["context"] == "test or example path"
+
+
+def test_a_python_mcp_client_is_not_a_server(tmp_path: Path) -> None:
+    """Seen on a real delivery: a RAG application's MCP client was taken for a server, and the
+    whole application was sent to SkillSpector as one."""
+    run = "import subprocess\nsubprocess.run(['ls'])\n"
+    files = {
+        "app/client.py": "from mcp import ClientSession, MCPError\n"
+        "from mcp.client.stdio import stdio_client\n" + run,
+        "app/types_only.py": "from mcp.types import CallToolResult\n" + run,
+        "app/fast_client.py": "from fastmcp import Client\n" + run,
+        "srv/lowlevel.py": "from mcp.server import Server\n" + run,
+        "srv/fast.py": "from mcp.server.fastmcp import FastMCP\n" + run,
+        "srv/session.py": "from mcp import (\n    ClientSession,\n    ServerSession,\n)\n" + run,
+        "srv/standalone.py": "from fastmcp import Client, FastMCP\n" + run,
+        "srv/module.py": "import fastmcp\n" + run,
+    }
+    result = inspect(write(tmp_path / "p", files))
+    servers = {a.ref.path for a in result.analysis.artifacts if "agent.mcp-server" in a.kinds}
+    assert servers == {f for f in files if f.startswith("srv/")}

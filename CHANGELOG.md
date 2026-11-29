@@ -31,6 +31,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - An empty `checksums.txt` or `zarf.yaml` got the wrong reason; trust could miss a member with an escaped name; symlinks of a file in Zarf's temporary directory were not listed as host files.
 - `stage` copied a whole Zarf package or haul into the `oci` target for an image inside it; it now says how to push such images instead.
 - The source may not import `socket`, `ssl` or any other network module (ruff).
+- A Python MCP client (`ClientSession`, `mcp.client`, `mcp.types`) was taken for an MCP server, as JavaScript clients already were not; on the first real delivery that sent the whole RAG application to SkillSpector, where one run took 30 minutes.
 - `plugins check` and every scan took about 100 seconds longer than needed reading Semgrep's version: `semgrep --version` retried its online version check against the closed proxy. It is now asked with `--disable-version-check`.
 
 ### Security
