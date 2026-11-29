@@ -195,6 +195,9 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             if not model or _present_locally(model, artifacts, units):
                 continue
             prose = ref.get("looksLike")  # named only in a comment or docstring: policy weighs it
+            local = (
+                {"localFilesOnly": str(ref["localFilesOnly"])} if ref.get("localFilesOnly") else {}
+            )
             recorder.fail(
                 "offline.download.runtime",
                 Subject.of_artifact(artifact.ref, locator=f"line {ref.get('line')}"),
@@ -211,6 +214,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                     "what": "hub model not delivered",
                     **({"looksLike": prose} if prose else {}),
                     **_origin(artifact),
+                    **local,
                 },
                 discriminator=f"hub:{model}",
             )

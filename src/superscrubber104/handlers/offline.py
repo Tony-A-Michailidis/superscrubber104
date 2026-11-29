@@ -406,8 +406,13 @@ class OfflineHandler:
             elif role in ("manifest", "config") and (match := _MANIFEST_IMAGE.match(line)):
                 images.append(_ref("image", match["image"], number, in_prose))
             for match in _HUB_REF.finditer(line):
-                if "local_files_only=True" not in line and match["id"] not in _LOCAL_BUILDERS:
-                    hub.append(_ref("id", match["id"], number, in_prose))
+                if match["id"] in _LOCAL_BUILDERS:  # load_dataset("json"): a builder, not an id
+                    continue
+                entry = _ref("id", match["id"], number, in_prose)
+                # the text on the line, not proof (a comment can say it): marked, never skipped
+                if "local_files_only=True" in line:
+                    entry["localFilesOnly"] = "claimed on the line"
+                hub.append(entry)
             for match in _CLIENT.finditer(line):
                 if not _BASE_URL.search(match["args"]):
                     what = f"{match['client']} client without a base URL calls its vendor"

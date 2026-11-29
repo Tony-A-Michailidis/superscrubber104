@@ -74,7 +74,12 @@ def test_offline_readiness(tmp_path: Path) -> None:
         "deploy/entrypoint.sh#line 2",  # ollama pull
         "images/app.tar#image registry.example.org/team/app:1.0",  # pulls when it starts
         "venv/lib/python3.12/site-packages/lib/hub.py#line 1",  # installed code: checked too
+        "app/main.py#line 10",  # local_files_only=True on the line: a claim, marked, not proof
     } == downloads
+    claimed = next(
+        f for f in found["offline.download.runtime"] if f.subject.display == "app/main.py#line 10"
+    )
+    assert claimed.attributes["localFilesOnly"] == "claimed on the line"
     hub = next(f for f in found["offline.download.runtime"] if f.subject.display.endswith("line 8"))
     assert hub.detail["model"] == "example-org/missing-model"
 

@@ -221,6 +221,8 @@ superscrubber104 never lowers a finding's severity or drops a finding because of
 | `kind` | `optional`, `conditional` | missing npm and Python packages |
 | `scope` | `project` | npm install scripts |
 | `knownName` | `true` | Python `.pth` files |
+| `localFilesOnly` | `claimed on the line` | hub model references with `local_files_only=True` on their line |
+| `hostKind` | `IP address`, `local, reserved or documentation host` | entries of the offline host list |
 
 ```yaml
 rules:
