@@ -192,7 +192,10 @@ class Semgrep(_Sast):
     }
 
     def version(self, ready: Ready) -> str | None:
-        match = re.search(r"\d+\.\d+(?:\.\d+)?", ready.run(["--version"]).stdout)
+        # without --disable-version-check, Semgrep looks for a newer release online and, with
+        # the sandbox's closed proxy, retries for about 100 s before it answers
+        out = ready.run(["--version", "--disable-version-check"]).stdout
+        match = re.search(r"\d+\.\d+(?:\.\d+)?", out)
         return match.group(0) if match else None
 
     def data(self, policy: PluginPolicy) -> DataInfo:

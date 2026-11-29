@@ -176,8 +176,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 
 While the repository is private these are tracked here too. Before it goes public, review this section: the `CLAUDE.md` mentions below stay in git history unless the history is rewritten.
 
-* Correct the local `CLAUDE.md` (kept out of git): it still says the GitHub repository is named airlock; it was renamed to superscrubber104.
-* Install SkillSpector permanently in WSL under `~/scanners`, pin it in the tuned policy (`~/scanners/tuned-policy.yaml`), and delete the trial install in `/tmp/ss`.
 * Delete the old GitHub Actions runs for the commits that once contained `CLAUDE.md` (`e86bc4e`, `de86a27`); a full purge of those commits needs GitHub Support or a fresh repository.
 * Revoke each GitHub token once its pushes are done.
 

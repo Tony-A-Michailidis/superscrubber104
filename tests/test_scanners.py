@@ -541,7 +541,7 @@ def test_example_policy_configures_every_plugin() -> None:
 
 
 def _semgrep(args: Sequence[str]) -> Completed:
-    if args == ["--version"]:
+    if args == ["--version", "--disable-version-check"]:
         return Completed(0, "1.86.0\n", "")
     files = [a for a in args if a.endswith((".py", ".ts"))]
     # Semgrep prefixes each rule id with the rules directory it was loaded from, dotted.
@@ -642,6 +642,9 @@ def test_static_analysis_of_first_party_code(
     scanned = [a for c in tools.commands("semgrep") if c[0] == "scan" for a in c]
     assert not any("site-packages" in a for a in scanned)
     assert any(a.endswith("app.ts") for a in scanned) and "--metrics=off" in scanned
+    # asked without it, the real Semgrep waits about 100 s on its online version check
+    assert ["--version", "--disable-version-check"] in tools.commands("semgrep")
+    assert ["--version"] not in tools.commands("semgrep")
 
 
 def test_sast_gap_only_when_there_is_source(tmp_path: Path) -> None:
