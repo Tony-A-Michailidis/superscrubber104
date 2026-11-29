@@ -110,9 +110,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Item | Today | Where |
 |---|---|---|
 | Recommended policy presets for scanner findings (the Semgrep, Bandit and SkillSpector tuning the real trials needed) | documented examples to copy | [docs/scanners.md](scanners.md#tuning), [21](design/21-scanners-and-basics.md) |
-| Cloud AI endpoints in comments and test files reported at low severity | reported at full severity | [first real delivery](../examples/demo/real-delivery.md) |
-| Documentation examples in installed libraries' docstrings (urllib, pydantic) not reported as secrets | reported as medium-severity secrets | [first real delivery](../examples/demo/real-delivery.md) |
-| Model packages named from their download record (the repository they came from), not the config's `_name_or_path` | MiniLM is named after `nreimers/…` in its config | [first real delivery](../examples/demo/real-delivery.md) |
 
 ## Scanners
 

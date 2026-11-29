@@ -650,3 +650,25 @@ def test_a_variant_with_its_own_licence_is_judged_on_its_own(tmp_path: Path) -> 
     assert "licenceFrom" not in variant.attributes
     units = sorted(f.subject.unit or "" for f in findings_of(result)["licence.approval-required"])
     assert units == ["model-package:models/sst2", "model-package:models/sst2/onnx"]
+
+
+def test_a_fine_tuned_model_is_not_named_after_its_parent(tmp_path: Path) -> None:
+    """all-MiniLM-L6-v2's config says _name_or_path: nreimers/MiniLM-L6-H384-uncased, the model it
+    was tuned from. A real delivery named it, and gave its download record, after the parent."""
+    tuned = hf_package(
+        tmp_path / "d" / "models" / "all-MiniLM-L6-v2",
+        sharded=False,
+        name="nreimers/MiniLM-L6-H384-uncased",
+    )
+    hf_package(tmp_path / "d" / "models" / "tiny-chat", sharded=False)  # names itself
+    assert tuned.is_dir()
+    result = inspect(tmp_path / "d")
+    minilm = package(result, "models/all-MiniLM-L6-v2")
+    assert minilm.name == "all-MiniLM-L6-v2"
+    assert minilm.attributes["identity"]["configNameOrPath"] == "nreimers/MiniLM-L6-H384-uncased"
+    assert minilm.attributes["provenance"]["upstream"]["reference"] == "unknown"
+    tiny = package(result, "models/tiny-chat")
+    assert tiny.name == "example-org/tiny-chat"
+    assert tiny.attributes["provenance"]["upstream"]["reference"] == "example-org/tiny-chat"
+    purls = {c.purl for c in result.analysis.components if c.purl and "huggingface" in c.purl}
+    assert not any("nreimers" in p for p in purls)  # never a repository the files did not come from

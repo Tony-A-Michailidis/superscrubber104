@@ -84,7 +84,7 @@ Each artifact carries `Verification` records with a `TrustLevel`:
 
 | Key | Contents |
 |---|---|
-| `identity` | name, architecture, modelType, parameters, sizeLabel, publisher |
+| `identity` | name, architecture, modelType, parameters, sizeLabel, publisher, configNameOrPath |
 | `weights` | formats, files, tensors, bytes, dtypes (or GGUF tensor types), quantization, sharded, index |
 | `config` | vocab_size, hidden_size, num_hidden_layers, max_position_embeddings, torch_dtype |
 | `tokenizer` | files, type, tokens |
@@ -98,7 +98,7 @@ Each artifact carries `Verification` records with a `TrustLevel`:
 | `provenance` | method, upstream (type, reference, revision, digest), verifiedFiles, weightFilesWithoutRecord, conversion (safetensors `__metadata__`) |
 | `allowlist` | the matching entry and how it matched |
 
-`Unit.requires` holds base-model and Modelfile requirements with the package that satisfies them, if any. Each package contributes one CycloneDX `machine-learning-model` component, with a `pkg:huggingface/...@<commit>` purl when the upstream is known.
+`Unit.requires` holds base-model and Modelfile requirements with the package that satisfies them, if any. A config's `_name_or_path` names the package only when it matches the delivered folder (`tiny-chat` or `example-org--tiny-chat` for `example-org/tiny-chat`) or the folder itself is inspected; otherwise it names the model a fine-tune started from, so it is kept as `identity.configNameOrPath`, the package takes its folder's name, and the provenance reference is `unknown` rather than the parent's. Each package contributes one CycloneDX `machine-learning-model` component, with a `pkg:huggingface/...@<commit>` purl when the upstream is known.
 
 ## 19.4 Policy knobs
 

@@ -267,12 +267,13 @@ class _Checks:
             or _str(gguf.get("architecture"))
         )
         name_or_path = _str(config.get("_name_or_path"))
+        own_id = _own_repo_id(p)
         if ollama:
             name = f"{ollama.get('reference')}:{ollama.get('tag')}"
             reference = str(ollama.get("reference"))
             p.aliases |= {reference, reference.rsplit("/", 1)[-1]}
-        elif name_or_path and _REPO_ID.match(name_or_path):
-            name = name_or_path
+        elif own_id:
+            name = own_id
         else:
             root_name = name_of(p.root) if p.root.path != "." else None
             if p.variant_of is not None:  # all-MiniLM-L6-v2/onnx/model.onnx, not model.onnx
@@ -291,6 +292,8 @@ class _Checks:
         )
         return {
             "name": name,
+            # what the config says, kept when it names another model (the one this was tuned from)
+            "configNameOrPath": name_or_path if name_or_path != name else None,
             "architecture": architecture,
             "modelType": _str(config.get("model_type")),
             "parameters": parameters or None,
@@ -664,8 +667,7 @@ class _Checks:
         elif records:
             method = "huggingface-download-record"
             commits = sorted({x for r in records if (x := _str(r.facts.get("commit")))})
-            name_or_path = _str(p.first("config").get("_name_or_path"))
-            reference = name_or_path if name_or_path and _REPO_ID.match(name_or_path) else "unknown"
+            reference = _own_repo_id(p) or "unknown"
             if commits:
                 p.upstream = UpstreamRef(
                     "huggingface", reference, commits[0] if len(commits) == 1 else None
@@ -753,6 +755,24 @@ def _signed_path(root: ArtifactRef, name: str) -> ArtifactRef:
     if root.member:
         return ArtifactRef(root.path, (*root.member[:-1], f"{root.member[-1]}/{name}"))
     return ArtifactRef(name if root.path == "." else f"{root.path}/{name}")
+
+
+def _own_repo_id(p: _Package) -> str | None:
+    """The config's ``_name_or_path``, when it names this model and not another.
+
+    After fine-tuning, ``_name_or_path`` records the model a package was tuned *from*
+    (all-MiniLM-L6-v2's says ``nreimers/MiniLM-L6-H384-uncased``). It names this package only
+    when its last part is the name of the folder the package was delivered in.
+    """
+    value = _str(p.first("config").get("_name_or_path"))
+    if not value or not _REPO_ID.match(value):
+        return None
+    holder = p.variant_of or p.root
+    if holder.path == ".":
+        return value  # a folder inspected directly: its name is not known, nothing contradicts it
+    folder = name_of(holder).lower()
+    last = value.rsplit("/", 1)[-1].lower()
+    return value if folder in (last, value.replace("/", "--").lower()) else None
 
 
 def _upstream(upstream: UpstreamRef | None) -> dict[str, str | None] | None:
