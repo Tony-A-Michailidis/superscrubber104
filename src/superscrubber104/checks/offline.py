@@ -187,6 +187,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             model = str(ref.get("id")) if isinstance(ref, dict) else ""
             if not model or _present_locally(model, artifacts, units):
                 continue
+            prose = ref.get("context")  # named only in a comment or docstring
             recorder.fail(
                 "offline.download.runtime",
                 Subject.of_artifact(artifact.ref, locator=f"line {ref.get('line')}"),
@@ -195,8 +196,10 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                     "what": "loads a model or dataset from the hub that is not in the delivery",
                     "model": model,
                     "fix": {"HF_HUB_OFFLINE": "1"},
+                    **({"context": prose} if prose else {}),
                 },
                 attributes={"impact": "will-break", "what": "hub model not delivered"},
+                severity=Severity.LOW if prose else None,
                 discriminator=f"hub:{model}",
             )
 
@@ -211,11 +214,17 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             if (name, tag) in names or tag in digests:
                 recorder.passed("offline.registry.external")
                 continue
+            prose = entry.get("context")  # named only in a comment
             recorder.fail(
                 "offline.registry.external",
                 Subject.of_artifact(artifact.ref, locator=f"line {entry.get('line')}"),
                 tool=TOOL,
-                detail={"image": reference, "registry": _registry(name)},
+                detail={
+                    "image": reference,
+                    "registry": _registry(name),
+                    **({"context": prose} if prose else {}),
+                },
                 attributes={"impact": "will-break", "what": "image not delivered"},
+                severity=Severity.LOW if prose else None,
                 discriminator=reference,
             )

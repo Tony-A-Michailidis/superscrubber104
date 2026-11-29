@@ -317,3 +317,36 @@ def test_plugins_check_lines_up_its_longer_name(
     assert "skillspector ready" in result.output
     assert "             version  2.13.4" in result.output  # under the name's full width
     assert tools.commands("skillspector") == [["--version"]]  # nothing was scanned
+
+
+def test_an_mcp_client_application_is_scanned_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An application that calls MCP servers passes their tools' descriptions and results to a
+    model: it is scanned from its package root, and each finding says it was scanned as a client."""
+    tools = FakeTools(monkeypatch)
+    client = "from mcp import ClientSession\nfrom mcp.client.stdio import stdio_client\n"
+    tools.handlers["skillspector"] = Stand(
+        {
+            "rag": (1, _report([_issue("E1", "rag/connect.py", 2, "HIGH", 0.9)])),
+            "files": (1, _report([_issue("E1", "src/files/server.py", 1, "HIGH", 0.9)])),
+        }
+    )
+    root = write(
+        tmp_path / "d",
+        {
+            "app/rag/pyproject.toml": "[project]\nname = 'rag'\n",
+            "app/rag/rag/connect.py": client,
+            "mcp/files/pyproject.toml": "[project]\nname = 'files'\n",
+            "mcp/files/src/files/server.py": SERVER,
+        },
+    )
+    result = inspect(root, policy_yaml=_policy(tmp_path / "tools"), plugins=True)
+    found = findings_of(result)["skill.finding"]
+    targets = {f.subject.display: f.attributes["target"] for f in found if f.result is Result.FAIL}
+    assert targets == {
+        "app/rag/rag/connect.py#line 2": "mcp-client",
+        "mcp/files/src/files/server.py#line 1": "mcp-server",
+    }
+    roots, _ = skill_roots(result.analysis)
+    assert roots == ["app/rag", "mcp/files"]

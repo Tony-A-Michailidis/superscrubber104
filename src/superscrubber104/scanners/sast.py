@@ -26,7 +26,13 @@ _DEPENDENCY = re.compile(
     r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git)(/|$)"
 )
 _PACKAGE_KINDS = ("python.wheel", "python.sdist", "npm.tarball", "container.image.archive")
-_SOURCE_KINDS = ("source.", "executable.script", "agent.mcp-server", "agent.script")
+_SOURCE_KINDS = (
+    "source.",
+    "executable.script",
+    "agent.mcp-server",
+    "agent.mcp-client",
+    "agent.script",
+)
 _BATCH = 200  # files per run, which keeps command lines well inside Windows' limit
 _LOWER = {
     Severity.CRITICAL: Severity.HIGH,

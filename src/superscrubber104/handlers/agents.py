@@ -95,8 +95,7 @@ _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})  # no
 # --- MCP server source ------------------------------------------------------------------------
 
 # An import of the server side of the SDK. A client (ClientSession, mcp.client, mcp.types; an
-# application that calls other people's MCP servers) is not a server: seen on a real delivery,
-# where a RAG application's MCP client sent the whole application to SkillSpector.
+# application that calls MCP servers) is not a server: it is recorded as agent.mcp-client.
 _MCP_PY = re.compile(
     r"^\s*(?:"
     r"(?:from|import)\s+mcp\.server\b"
@@ -108,11 +107,25 @@ _MCP_PY = re.compile(
 )
 # An import of the server SDK, not a mention of it: release tooling names the packages in
 # comments and lists, and a client imports @modelcontextprotocol/sdk/client.
+_JS_IMPORT = r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s*)"""
 _MCP_JS = re.compile(
-    r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s*)"""
-    r"""["']@modelcontextprotocol/(?:sdk(?!/client)|server)\b""",
-    re.M,
+    _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk(?!/client)|server)\b""", re.M
 )
+# Any other import of the SDK: an MCP client, which calls servers and passes their tools'
+# descriptions and results to a model.
+_MCP_CLIENT_PY = re.compile(r"^\s*(?:from|import)\s+(?:mcp|fastmcp)\b", re.M)
+_MCP_CLIENT_JS = re.compile(
+    _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk/client|client)\b""", re.M
+)
+# How a client reaches its servers, by the SDK names it uses (Python and TypeScript)
+_TRANSPORTS = {
+    "stdio": re.compile(r"\b(?:stdio_client|StdioServerParameters|StdioClientTransport)\b"),
+    "sse": re.compile(r"\b(?:sse_client|SSEClientTransport)\b"),
+    "streamable-http": re.compile(
+        r"\b(?:streamablehttp_client|streamable_http_client|StreamableHTTPClientTransport)\b"
+    ),
+    "websocket": re.compile(r"\b(?:websocket_client|WebSocketClientTransport)\b"),
+}
 # @mcp.tool(...) [more decorators] def name(...): """docstring"""
 _PY_TOOL = re.compile(
     r"@(?:\w+\.)*tool\s*\((?P<args>(?:[^()]|\([^()]*\))*)\)[ \t]*\n(?:[ \t]*@[^\n]*\n)*"
@@ -566,6 +579,24 @@ def _mcp_tools(text: str, language: str) -> list[tuple[str, str]]:
     return sorted(tools.items())
 
 
+def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
+    """Code that calls MCP servers: recorded, with how it reaches them.
+
+    What the servers it calls can do is checked on those servers and in the client
+    configuration (mcp.server.*); the client's own code goes to SkillSpector and static analysis.
+    """
+    text = read_text(view, 4 << 20)
+    language = "python" if name_of(view.ref).endswith(".py") else "javascript"
+    marker = _MCP_CLIENT_PY if language == "python" else _MCP_CLIENT_JS
+    if not marker.search(text):
+        return Inspection(kind="unclassified")
+    transports = sorted(name for name, regex in _TRANSPORTS.items() if regex.search(text))
+    return Inspection(
+        kind="agent.mcp-client",
+        metadata={"mcpClient": {"language": language, "transports": transports}},
+    )
+
+
 def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
     text = read_text(view, 4 << 20)
     language = "python" if name_of(view.ref).endswith(".py") else "javascript"
@@ -670,6 +701,8 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
         head = view.head(65536).decode("utf-8", "replace")
         if _MCP_PY.search(head) or _MCP_JS.search(head):
             return _mcp_server
+        if _MCP_CLIENT_PY.search(head) or _MCP_CLIENT_JS.search(head):
+            return _mcp_client
     return None
 
 
@@ -687,6 +720,7 @@ class AgentHandler:
             "agent.system-prompt",
             "agent.script",
             "agent.mcp-server",
+            "agent.mcp-client",
         }
     )
 

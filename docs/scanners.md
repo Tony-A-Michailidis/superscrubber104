@@ -257,7 +257,7 @@ plugins:
     # files: {exfiltration.yar: "…"}
 ```
 
-What superscrubber104 scans, each as a folder: every agent skill (a folder with a `SKILL.md`), and every MCP server's package root (the nearest folder above the server code with a `package.json` or `pyproject.toml`). A folder inside another one being scanned is covered by it; dependencies (`node_modules`, virtual environments) are left out; skills inside an archive are recorded as not assessed. For each folder:
+What superscrubber104 scans, each as a folder: every agent skill (a folder with a `SKILL.md`), and the package root of every MCP server and MCP client (the nearest folder above the code with a `package.json` or `pyproject.toml`). Each finding has the attribute `target` (`skill`, `mcp-server` or `mcp-client`) for policy `where` clauses. A client application is scanned whole, which can take a long time for a large one. A folder inside another one being scanned is covered by it; dependencies (`node_modules`, virtual environments) are left out; skills inside an archive are recorded as not assessed. For each folder:
 
 ```
 skillspector scan <folder> --format json [--yara-rules-dir <database>] [args...] --no-llm
@@ -276,6 +276,9 @@ rules:
   - rule: skill.finding
     where: { category: "Prompt Injection" }
     disposition: block
+  - rule: skill.finding
+    where: { target: "mcp-client" }   # an application that calls MCP servers
+    disposition: require-approval
 ```
 
 ## qemu-img (VM disk images)

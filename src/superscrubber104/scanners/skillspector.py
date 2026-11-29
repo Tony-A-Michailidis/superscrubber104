@@ -5,9 +5,12 @@ exfiltration, credential access, excessive agency, tool poisoning and supply-cha
 skill before it is installed. superscrubber104 runs it like any other scanner: pinned, after the
 pre-flight, in the network-blocked sandbox, and records its issues as ``skill.finding``.
 
-What is scanned, as directories: every agent skill (a folder with a ``SKILL.md``) and every MCP
-server's package root (the nearest folder above the server code with a ``package.json`` or
-``pyproject.toml``). Skills inside an archive are recorded as not assessed.
+What is scanned, as directories: every agent skill (a folder with a ``SKILL.md``) and the
+package root of every MCP server and MCP client (the nearest folder above the code with a
+``package.json`` or ``pyproject.toml``). Each finding says what its folder was scanned as
+(attribute ``target``: ``skill``, ``mcp-server`` or ``mcp-client``), so a policy can weigh an
+application that calls MCP servers differently from a server or a skill. Skills inside an archive
+are recorded as not assessed.
 
 Three rules hold whatever the policy's ``args`` say:
 
@@ -66,10 +69,27 @@ def _is_server(kinds: Sequence[str]) -> bool:
     return "agent.mcp-server" in kinds
 
 
+def _is_client(kinds: Sequence[str]) -> bool:
+    return "agent.mcp-client" in kinds
+
+
+def _target(kinds: Sequence[str]) -> str | None:
+    if _is_skill(kinds):
+        return "skill"
+    if _is_server(kinds):
+        return "mcp-server"
+    if _is_client(kinds):
+        return "mcp-client"
+    return None
+
+
+# when one folder holds several, it is reported as the most agent-facing of them
+_PRECEDENCE = ("skill", "mcp-server", "mcp-client")
+
+
 def has_skills(analysis: Analysis) -> bool:
     return any(
-        (_is_skill(a.kinds) or _is_server(a.kinds)) and not _DEPENDENCY.search(a.ref.display)
-        for a in analysis.artifacts
+        _target(a.kinds) and not _DEPENDENCY.search(a.ref.display) for a in analysis.artifacts
     )
 
 
@@ -83,15 +103,22 @@ def _inside(path: str, directory: str) -> bool:
 
 def skill_roots(analysis: Analysis) -> tuple[list[str], list[str]]:
     """(directories to scan, top-level archives that hold skills), delivery-relative."""
+    targets, archived = skill_targets(analysis)
+    return sorted(targets), archived
+
+
+def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
+    """({directory to scan: what it is scanned as}, top-level archives that hold skills)."""
     top = [a for a in analysis.artifacts if not a.ref.member]
     paths = {a.ref.path for a in top}
-    roots: set[str] = set()
+    roots: dict[str, set[str]] = {}
     for artifact in top:
         if _DEPENDENCY.search(artifact.ref.path):
             continue
-        if _is_skill(artifact.kinds):
-            roots.add(_parent(artifact.ref.path))
-        elif _is_server(artifact.kinds):
+        target = _target(artifact.kinds)
+        if target == "skill":
+            roots.setdefault(_parent(artifact.ref.path), set()).add(target)
+        elif target is not None:
             directory = _parent(artifact.ref.path)
             found = directory
             while True:  # the server's package root, if it has one
@@ -103,16 +130,19 @@ def skill_roots(analysis: Analysis) -> tuple[list[str], list[str]]:
                 if directory == ".":
                     break
                 directory = _parent(directory)
-            roots.add(found)
-    # a folder inside another one being scanned is covered by it
-    chosen = sorted(r for r in roots if not any(o != r and _inside(r, o) for o in roots))
+            roots.setdefault(found, set()).add(target)
+    # a folder inside another one being scanned is covered by it, and so is what it holds
+    chosen: dict[str, str] = {}
+    for root in sorted(roots):
+        if any(o != root and _inside(root, o) for o in roots):
+            continue
+        held = set().union(*(t for r, t in roots.items() if _inside(r, root)))
+        chosen[root] = next(t for t in _PRECEDENCE if t in held)
     archived = sorted(
         {
             a.ref.path
             for a in analysis.artifacts
-            if a.ref.member
-            and (_is_skill(a.kinds) or _is_server(a.kinds))
-            and not _DEPENDENCY.search(a.ref.display)
+            if a.ref.member and _target(a.kinds) and not _DEPENDENCY.search(a.ref.display)
         }
     )
     return chosen, archived
@@ -179,14 +209,14 @@ class SkillSpector:
     def scan(
         self, ready: Ready, targets: Sequence[Target], analysis: Analysis, ctx: Context
     ) -> None:
-        roots, archived = skill_roots(analysis)
+        roots, archived = skill_targets(analysis)
         for path in archived:
             ctx.recorder.not_assessed(
                 self.rules,
                 Subject.of_path(path),
                 tool=ready.tool,
-                reason="agent skills or MCP servers inside an archive are not scanned by "
-                "SkillSpector; deliver them unpacked",
+                reason="agent skills, MCP servers or MCP clients inside an archive are not "
+                "scanned by SkillSpector; deliver them unpacked",
             )
         known = {a.ref.path for a in analysis.artifacts if not a.ref.member}
         failures = 0
@@ -210,12 +240,18 @@ class SkillSpector:
                     self.rules, subject, tool=ready.tool, reason="SkillSpector did not complete"
                 )
                 continue
-            self._record(report, root, known, ctx, ready)
+            self._record(report, root, roots[root], known, ctx, ready)
         if roots and failures == len(roots):
             raise ScanError("every SkillSpector run failed")
 
     def _record(
-        self, report: dict[str, object], root: str, known: set[str], ctx: Context, ready: Ready
+        self,
+        report: dict[str, object],
+        root: str,
+        target: str,
+        known: set[str],
+        ctx: Context,
+        ready: Ready,
     ) -> None:
         recorder = ctx.recorder
 
@@ -278,12 +314,14 @@ class SkillSpector:
                     "remediation": (_str(issue.get("remediation")) or "")[:_TEXT] or None,
                     "confidence": str(confidence) if confidence is not None else None,
                     "scanned": root,
+                    "target": target,
                     "context": TEST_CONTEXT if test_path else None,
                 },
                 attributes={
                     "scanner": self.name,
                     "ruleId": rule,
                     "category": _str(issue.get("category")) or "unknown",
+                    "target": target,
                 },
                 severity=severity,
                 discriminator=f"{key}:{seen[key]}",

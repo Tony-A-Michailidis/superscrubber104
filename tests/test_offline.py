@@ -124,7 +124,7 @@ def test_offline_check_command(tmp_path: Path) -> None:
     assert json.loads(result.output)["verdict"] == "passed"
 
 
-def test_comments_are_not_calls_and_tests_are_low(tmp_path: Path) -> None:
+def test_comments_are_low_and_tests_are_low(tmp_path: Path) -> None:
     """Seen on a real delivery: api.openai.com in comments and in test files, at full severity."""
     call = 'client = OpenAI()  # talks to its vendor\nr = requests.post("https://api.openai.com/v1/chat")\n'
     result = inspect(
@@ -139,13 +139,16 @@ def test_comments_are_not_calls_and_tests_are_low(tmp_path: Path) -> None:
     )
     found = findings_of(result).get("offline.endpoint.cloud-ai", [])
     by_file = {f.subject.display.split("#")[0]: f for f in found}
-    assert "app/notes.py" not in by_file  # a comment is documentation, not a call
+    # a comment is documentation, not a call: still recorded, at low severity
+    assert by_file["app/notes.py"].severity is Severity.LOW
+    assert by_file["app/notes.py"].detail["context"] == "comment or docstring"
+    assert "context" not in by_file["app/llm.py"].detail
     assert by_file["app/llm.py"].severity is not Severity.LOW
     assert by_file["app/tests/test_llm.py"].severity is Severity.LOW
     assert by_file["app/tests/test_llm.py"].detail["context"]
 
 
-def test_python_docstrings_are_prose(tmp_path: Path) -> None:
+def test_python_docstrings_are_prose_and_low(tmp_path: Path) -> None:
     """Seen on a real delivery: factories whose docstrings name api.openai.com."""
     documented = (
         '"""Chat factory for the real OpenAI endpoint (api.openai.com)."""\n\n'
@@ -168,5 +171,31 @@ def test_python_docstrings_are_prose(tmp_path: Path) -> None:
         )
     )
     found = findings_of(result).get("offline.endpoint.cloud-ai", [])
-    files = {f.subject.display.split("#")[0] for f in found}
-    assert files == {"app/hosts.py", "app/broken.py"}
+    by_file = {f.subject.display.split("#")[0]: f for f in found}
+    assert set(by_file) == {"app/factory.py", "app/hosts.py", "app/broken.py"}  # none dropped
+    assert by_file["app/factory.py"].severity is Severity.LOW
+    assert by_file["app/factory.py"].detail["context"] == "comment or docstring"
+    assert by_file["app/factory.py"].detail["lines"] == [1, 6, 10]
+    for name in ("app/hosts.py", "app/broken.py"):
+        assert by_file[name].severity is not Severity.LOW
+
+
+def test_code_decides_when_a_file_also_mentions_it_in_prose(tmp_path: Path) -> None:
+    text = (
+        '"""Talks to api.openai.com."""\n'
+        "# the hosted endpoint: https://api.openai.com/v1\n"
+        'BASE = "https://api.openai.com/v1"\n'
+        "# e.g. AutoModel.from_pretrained('example-org/tiny-chat')\n"
+    )
+    result = inspect(write(tmp_path / "d", {"app/client.py": text}))
+    found = findings_of(result)
+    [cloud] = found["offline.endpoint.cloud-ai"]
+    assert cloud.severity is not Severity.LOW and "context" not in cloud.detail
+    assert cloud.detail["lines"] == [3] and cloud.detail["proseLines"] == [1, 2]
+    # a model named only in a comment is still reported as not delivered, at low severity
+    hub = [f for f in found["offline.download.runtime"] if f.detail.get("model")]
+    assert [(f.detail["model"], f.severity, f.detail["context"]) for f in hub] == [
+        ("example-org/tiny-chat", Severity.LOW, "comment or docstring")
+    ]
+    [hosts] = found["offline.endpoint.external"]
+    assert hosts.detail["hosts"] == [{"host": "api.openai.com", "line": 3}]  # code line kept

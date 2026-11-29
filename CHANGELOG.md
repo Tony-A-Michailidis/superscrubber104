@@ -21,7 +21,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   - A variant's inherited licence is decided once, on its repository.
   - Trivy with nothing at all to scan is recorded as not assessed, not as zero vulnerabilities.
 - Noise and accuracy from the first real delivery:
-  - A cloud AI endpoint in a comment or a Python docstring is not an offline-readiness finding; one in a test or example is low severity.
+  - A cloud AI endpoint, hub model or image named only in a comment or a Python docstring is recorded at low severity with the context "comment or docstring"; one in a test or example is low severity too. When code names it as well, the code decides.
   - Secret-shaped documentation examples inside installed third-party packages (`site-packages`, `node_modules`, wheels) are low severity, with the context "third-party package".
   - A fine-tuned model is named after its folder, not the parent repository its config's `_name_or_path` names; that value is kept as `configNameOrPath`, and provenance and the SBOM purl no longer claim the parent's repository.
 - Only the first copy of a duplicated archive member was inspected; every copy is now. Zarf packages and Hauler hauls holding two different copies of one file get `package.member.conflicting-copies` (critical, final).
@@ -31,7 +31,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - An empty `checksums.txt` or `zarf.yaml` got the wrong reason; trust could miss a member with an escaped name; symlinks of a file in Zarf's temporary directory were not listed as host files.
 - `stage` copied a whole Zarf package or haul into the `oci` target for an image inside it; it now says how to push such images instead.
 - The source may not import `socket`, `ssl` or any other network module (ruff).
-- A Python MCP client (`ClientSession`, `mcp.client`, `mcp.types`) was taken for an MCP server, as JavaScript clients already were not; on the first real delivery that sent the whole RAG application to SkillSpector, where one run took 30 minutes.
+- A Python MCP client (`ClientSession`, `mcp.client`, `mcp.types`) was taken for an MCP server. MCP clients are now their own kind, `agent.mcp-client`, recorded with how they reach their servers (stdio, SSE, streamable HTTP, WebSocket), in Python and JavaScript. SkillSpector scans their package roots as well as skills and servers, and every `skill.finding` says what its folder was scanned as (`target`).
 - `plugins check` and every scan took about 100 seconds longer than needed reading Semgrep's version: `semgrep --version` retried its online version check against the closed proxy. It is now asked with `--disable-version-check`.
 
 ### Security

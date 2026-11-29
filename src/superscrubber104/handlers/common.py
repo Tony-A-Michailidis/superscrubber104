@@ -43,6 +43,8 @@ TEST_PATH = re.compile(
     r"|(^|/)(examples?|samples?)[-_.][^/]*$"
 )
 TEST_CONTEXT = "test or example path"
+# Text that only documents (a comment, a Python docstring): still checked, at low severity
+PROSE_CONTEXT = "comment or docstring"
 
 
 def full_path(ref: ArtifactRef) -> str:

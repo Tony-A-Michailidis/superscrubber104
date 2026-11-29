@@ -346,15 +346,18 @@ def test_capability_noise_is_kept_quiet(tmp_path: Path) -> None:
     assert shell.detail["context"] == "test or example path"
 
 
-def test_a_python_mcp_client_is_not_a_server(tmp_path: Path) -> None:
-    """Seen on a real delivery: a RAG application's MCP client was taken for a server, and the
-    whole application was sent to SkillSpector as one."""
+def test_an_mcp_client_is_recorded_as_a_client(tmp_path: Path) -> None:
+    """Seen on a real delivery: a RAG application's MCP client was taken for a server. A client
+    is its own kind, recorded with how it reaches its servers; it is not dropped."""
     run = "import subprocess\nsubprocess.run(['ls'])\n"
     files = {
         "app/client.py": "from mcp import ClientSession, MCPError\n"
-        "from mcp.client.stdio import stdio_client\n" + run,
+        "from mcp.client.stdio import stdio_client\n"
+        "from mcp.client.streamable_http import streamable_http_client\n" + run,
         "app/types_only.py": "from mcp.types import CallToolResult\n" + run,
         "app/fast_client.py": "from fastmcp import Client\n" + run,
+        "web/client.ts": 'import { Client } from "@modelcontextprotocol/sdk/client/index.js";\n'
+        'import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";\n',
         "srv/lowlevel.py": "from mcp.server import Server\n" + run,
         "srv/fast.py": "from mcp.server.fastmcp import FastMCP\n" + run,
         "srv/session.py": "from mcp import (\n    ClientSession,\n    ServerSession,\n)\n" + run,
@@ -362,5 +365,13 @@ def test_a_python_mcp_client_is_not_a_server(tmp_path: Path) -> None:
         "srv/module.py": "import fastmcp\n" + run,
     }
     result = inspect(write(tmp_path / "p", files))
-    servers = {a.ref.path for a in result.analysis.artifacts if "agent.mcp-server" in a.kinds}
+    kinds = {a.ref.path: a.kinds for a in result.analysis.artifacts}
+    servers = {p for p, k in kinds.items() if "agent.mcp-server" in k}
+    clients = {p for p, k in kinds.items() if "agent.mcp-client" in k}
     assert servers == {f for f in files if f.startswith("srv/")}
+    assert clients == {f for f in files if f.startswith(("app/", "web/"))}
+    # still Python source too: static analysis and every other check still see it
+    assert "source.python" in kinds["app/client.py"]
+    meta = {a.ref.path: a.metadata for a in result.analysis.artifacts}
+    assert meta["app/client.py"]["mcpClient"]["transports"] == ["stdio", "streamable-http"]
+    assert meta["web/client.ts"]["mcpClient"] == {"language": "javascript", "transports": ["sse"]}

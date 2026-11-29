@@ -24,6 +24,7 @@ from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
 from superscrubber104.handlers.common import (
+    PROSE_CONTEXT,
     TEST_CONTEXT,
     TEST_PATH,
     full_path,
@@ -33,7 +34,8 @@ from superscrubber104.handlers.common import (
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
 _LIMIT = 8 << 20
-# A line that is only a comment cannot call or download anything: a URL there is documentation.
+# A line that is only a comment cannot call or download anything: what it names is still
+# recorded, at low severity, with the context PROSE_CONTEXT.
 _COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s|;)")
 H, M, L = Severity.HIGH, Severity.MEDIUM, Severity.LOW
 
@@ -311,7 +313,7 @@ def first_party(ref: ArtifactRef) -> bool:
 
 
 def _docstrings(text: str) -> set[int]:
-    """The lines of a Python file's docstrings: prose, like comments.
+    """The lines of a Python file's docstrings: prose, like comments, kept at low severity.
 
     ``ast.parse`` only parses; nothing is imported or run. A file that does not parse (a
     template, another Python version, a hostile file) keeps every line.
@@ -333,6 +335,18 @@ def _docstrings(text: str) -> set[int]:
         ):
             lines.update(range(first.lineno, first.end_lineno + 1))
     return lines
+
+
+@dataclass(frozen=True)
+class _Hit:
+    number: int
+    line: str
+    pattern: _Pattern
+    prose: bool  # in a comment or a docstring
+
+
+def _ref(key: str, value: str, number: int, prose: bool) -> dict[str, object]:
+    return {key: value, "line": number, **({"context": PROSE_CONTEXT} if prose else {})}
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -357,7 +371,7 @@ class OfflineHandler:
         role = _role(artifact)
         assert role is not None  # noqa: S101 - only called after detect()
         text = read_text(artifact, _LIMIT)
-        hits: dict[tuple[str, str], list[tuple[int, str, _Pattern]]] = {}
+        hits: dict[tuple[str, str], list[_Hit]] = {}
         if role == "vscode":
             self._vscode(artifact, text, ctx)
         patterns = list(_PATTERNS)
@@ -367,16 +381,15 @@ class OfflineHandler:
         hub: list[dict[str, object]] = []
         images: list[dict[str, object]] = []
         stages: set[str] = set()
-        hosts: dict[str, int] = {}
+        hosts: dict[str, tuple[int, bool]] = {}
         python = role == "code" and name_of(artifact.ref).lower().endswith((".py", ".pyi"))
         prose = _docstrings(text) if python else set()
         for number, line in _lines(text):
-            if role != "notebook" and (_COMMENT.match(line) or number in prose):
-                continue
+            in_prose = role != "notebook" and bool(_COMMENT.match(line) or number in prose)
             for pattern in patterns:
                 if pattern.regex.search(line):
                     hits.setdefault((pattern.rule, pattern.what), []).append(
-                        (number, line, pattern)
+                        _Hit(number, line, pattern, in_prose)
                     )
             if role == "dockerfile":
                 if match := _DOCKER_FROM.match(line):
@@ -384,28 +397,31 @@ class OfflineHandler:
                     if match["stage"]:
                         stages.add(match["stage"].lower())
                     if image.lower() != "scratch" and image.lower() not in stages:
-                        images.append({"image": image, "line": number})
+                        images.append(_ref("image", image, number, in_prose))
                 if (match := _DOCKER_RUN.match(line)) and re.search(
                     f"{_INSTALL}|{_FETCH}", match["cmd"]
                 ):
                     what = "the image build installs or fetches over the network"
                     pattern = _Pattern(_DL, _WB, M, what, _DOCKER_RUN)
-                    hits.setdefault((_DL, what), []).append((number, line, pattern))
+                    hits.setdefault((_DL, what), []).append(_Hit(number, line, pattern, in_prose))
             elif role in ("manifest", "config") and (match := _MANIFEST_IMAGE.match(line)):
-                images.append({"image": match["image"], "line": number})
+                images.append(_ref("image", match["image"], number, in_prose))
             for match in _HUB_REF.finditer(line):
                 if "local_files_only=True" not in line and match["id"] not in _LOCAL_BUILDERS:
-                    hub.append({"id": match["id"], "line": number})
+                    hub.append(_ref("id", match["id"], number, in_prose))
             for match in _CLIENT.finditer(line):
                 if not _BASE_URL.search(match["args"]):
                     what = f"{match['client']} client without a base URL calls its vendor"
                     pattern = _Pattern(_AI, _EG, M, what, _CLIENT)
-                    hits.setdefault((_AI, what), []).append((number, line, pattern))
+                    hits.setdefault((_AI, what), []).append(_Hit(number, line, pattern, in_prose))
             if role in ("code", "config", "shell", "manifest", "dockerfile"):
                 for match in _URL_HOST.finditer(line):
                     host = match["host"].lower()
-                    if not _QUIET_HOSTS.search(host) and not re.match(r"^[\d.]+$", host):
-                        hosts.setdefault(host, number)
+                    if _QUIET_HOSTS.search(host) or re.match(r"^[\d.]+$", host):
+                        continue
+                    # the first line in code if there is one, else the first in prose
+                    if host not in hosts or (hosts[host][1] and not in_prose):
+                        hosts[host] = (number, in_prose)
         self._record(ctx, artifact, hits)
         if hosts:
             ctx.recorder.fail(
@@ -414,7 +430,10 @@ class OfflineHandler:
                 tool=TOOL,
                 detail={
                     "what": f"names {len(hosts)} external host(s)",
-                    "hosts": [{"host": h, "line": n} for h, n in sorted(hosts.items())][:30],
+                    "hosts": [
+                        {"host": h, "line": n, **({"context": PROSE_CONTEXT} if p else {})}
+                        for h, (n, p) in sorted(hosts.items())
+                    ][:30],
                 },
                 attributes={"impact": "informational"},
             )
@@ -438,29 +457,34 @@ class OfflineHandler:
         self,
         ctx: Context,
         view: ArtifactView,
-        hits: dict[tuple[str, str], list[tuple[int, str, _Pattern]]],
+        hits: dict[tuple[str, str], list[_Hit]],
     ) -> None:
         recorded = set()
         # A project's own tests and examples: recorded, at low severity, as for secrets
         test_path = bool(TEST_PATH.search(full_path(view.ref)))
         for (rule, what), found in sorted(hits.items()):
-            number, line, pattern = found[0]
+            code = [h for h in found if not h.prose]
+            # code decides; a mention only in comments or docstrings is recorded at low severity
+            shown = (code or found)[0]
             detail: dict[str, object] = {
                 "what": what,
-                "lines": [n for n, _, _ in found][:50],
-                "evidence": line.strip()[:200],
+                "lines": [h.number for h in (code or found)][:50],
+                "evidence": shown.line.strip()[:200],
             }
-            if pattern.fix:
-                detail["fix"] = dict(pattern.fix)
-            if test_path:
-                detail["context"] = TEST_CONTEXT
+            if code and len(code) < len(found):
+                detail["proseLines"] = [h.number for h in found if h.prose][:50]
+            if shown.pattern.fix:
+                detail["fix"] = dict(shown.pattern.fix)
+            context = TEST_CONTEXT if test_path else None if code else PROSE_CONTEXT
+            if context:
+                detail["context"] = context
             ctx.recorder.fail(
                 rule,
-                Subject.of_artifact(view.ref, locator=f"line {number}"),
+                Subject.of_artifact(view.ref, locator=f"line {shown.number}"),
                 tool=TOOL,
                 detail=detail,
-                attributes={"impact": pattern.impact, "what": what},
-                severity=Severity.LOW if test_path else pattern.severity,
+                attributes={"impact": shown.pattern.impact, "what": what},
+                severity=Severity.LOW if context else shown.pattern.severity,
                 discriminator=what,
             )
             recorded.add(rule)
