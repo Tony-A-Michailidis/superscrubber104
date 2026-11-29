@@ -167,6 +167,30 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | 2: controls as code | Control-mapped gap reports for coding-agent setups on workstations and repositories, with the same policy and evidence model |
 | 3: MCP policy gateway | Runtime enforcement between agents and their tool servers: a rule written once is enforced at the gate, on the workstation and at run time |
 
+## Zero-trust audit: still open (2026-11-29)
+
+Nothing is to be skipped, lowered or left unknown. These remain from the audit of that day:
+
+| Item | Today |
+|---|---|
+| An Ollama `params` blob over 1 MiB | ignored, no gap recorded |
+| A dataset card whose front matter cannot be read | taken as empty |
+| OpenPGP signatures of other versions beside a readable one | skipped, not recorded |
+| Semgrep or Bandit results for a path that was not sent | dropped |
+| Dataset, VM and Keras size gates | errors assumed to become gaps; each to be verified |
+| A `config.json`, `README.md` or `LICENSE` the model handler does not recognise (an oversized `LICENSE` included) | treated as "not a model file", no gap |
+| An Ollama store outside a path containing "ollama" | no gap for an unreadable manifest |
+| `load_dataset("json")` and other built-in loaders | not treated as hub downloads |
+| A private-key header with no key body | not treated as a key |
+| A Go module `replace` pointing at a local folder | skipped |
+| Source code inside archives, for static analysis | recorded as not assessed |
+| A root filesystem inside an archive that is not an image, for Trivy | recorded as not assessed |
+| Jar, NuGet and VSIX signatures (CMS) | recorded, not verified |
+| MCP servers written in Go, Java, C#, Rust or Kotlin | not recognised as servers |
+| SkillSpector's OSV lookup | needs a network; its built-in list only |
+| Every rule's default severity (some are low, such as IDE extension telemetry) | not reviewed |
+| [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
+
 ## Upkeep
 
 * Keep the "known limits" of the design documents in step with what is built, as each item here is done.
