@@ -7,8 +7,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from superscrubber104.core.canonical import jsonable
-from superscrubber104.core.interfaces import ArtifactView
-from superscrubber104.core.model import ArtifactRef, UnitClaim, UnitKind
+from superscrubber104.core.interfaces import ArtifactView, Context
+from superscrubber104.core.model import ArtifactRef, Subject, ToolRef, UnitClaim, UnitKind
 
 
 class TooLarge(ValueError):
@@ -67,6 +67,16 @@ def third_party(ref: ArtifactRef) -> bool:
     ):
         return True
     return bool(_SYSTEM_PYTHON.search(full_path(ref)))
+
+
+def unreadable(
+    ctx: Context, view: ArtifactView, tool: ToolRef, families: tuple[str, ...], reason: str
+) -> None:
+    """A file a handler could not read (too large, malformed): every rule of its families is
+    recorded as not assessed on it, with the reason. Never skipped, never silently passed."""
+    registry = ctx.recorder.factory.registry
+    rules = sorted({r for family in families for r in registry.ids(family)})
+    ctx.recorder.not_assessed(rules, Subject.of_artifact(view.ref), tool=tool, reason=reason[:300])
 
 
 def full_path(ref: ArtifactRef) -> str:
@@ -147,6 +157,13 @@ def read_bytes(view: ArtifactView, limit: int) -> bytes:
         raise TooLarge(f"{view.size} bytes is more than the {limit}-byte limit for this file")
     with view.open() as stream:
         return stream.read(limit + 1)
+
+
+def read_prefix(view: ArtifactView, limit: int) -> str:
+    """The first ``limit`` bytes as text, whatever the file's size. The caller records the rest as
+    not assessed when the file is larger; ``read_text`` refuses such a file instead."""
+    with view.open() as stream:
+        return stream.read(limit).decode("utf-8", "replace")
 
 
 def read_text(view: ArtifactView, limit: int = 1 << 20) -> str:

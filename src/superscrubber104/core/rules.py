@@ -68,6 +68,10 @@ class RuleRegistry:
     def __contains__(self, rule_id: object) -> bool:
         return rule_id in self._rules
 
+    def ids(self, prefix: str) -> tuple[str, ...]:
+        """Every registered rule whose id starts with ``prefix``, sorted."""
+        return tuple(sorted(r for r in self._rules if r.startswith(prefix)))
+
     def __iter__(self) -> Iterator[RuleSpec]:
         return iter(sorted(self._rules.values(), key=lambda r: r.id))
 

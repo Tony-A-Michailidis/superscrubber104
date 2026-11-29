@@ -231,3 +231,17 @@ def test_every_host_is_listed_and_marked(tmp_path: Path) -> None:
         "w3.org": "local, reserved or documentation host",
         "models.example.net.cdn.io": None,
     }
+
+
+def test_a_file_past_the_limit_is_checked_and_the_rest_is_a_gap(tmp_path: Path) -> None:
+    """Padding a file past 8 MiB used to take it out of the offline checks altogether."""
+    text = 'URL = "https://api.openai.com/v1"\n' + "#" * (9 << 20) + "\n"
+    found = findings_of(inspect(write(tmp_path / "d", {"app/big.py": text})))
+    assert found["offline.endpoint.cloud-ai"]  # what was read is checked
+    gaps = [
+        f
+        for fs in found.values()
+        for f in fs
+        if f.result is Result.NOT_ASSESSED and f.subject.display == "app/big.py"
+    ]
+    assert gaps and "only the first 8 MiB" in str(gaps[0].not_assessed_reason)

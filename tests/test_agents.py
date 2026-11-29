@@ -406,3 +406,17 @@ def test_unreadable_front_matter_is_not_assessed(tmp_path: Path, front: str) -> 
         if f.result is Result.NOT_ASSESSED
     ]
     assert len(gaps) == 1 and gaps[0].not_assessed_reason
+
+
+def test_an_agent_file_too_large_to_read_is_not_assessed(tmp_path: Path) -> None:
+    """A padded SKILL.md used to be skipped without a word: every agent and MCP check on it is
+    now a recorded gap."""
+    big = "---\nname: x\nallowed-tools: Bash\n---\n" + "pad " * (1 << 19)
+    found = findings_of(inspect(write(tmp_path / "p", {".claude/skills/x/SKILL.md": big})))
+    gaps = {
+        f.rule
+        for fs in found.values()
+        for f in fs
+        if f.result is Result.NOT_ASSESSED and f.subject.display.startswith(".claude/skills/x")
+    }
+    assert {"agent.prompt.injection", "agent.permissions.broad"} <= gaps

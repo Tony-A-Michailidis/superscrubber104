@@ -31,7 +31,7 @@ from superscrubber104.handlers.common import (
     THIRD_PARTY_ORIGIN,
     full_path,
     name_of,
-    read_text,
+    read_prefix,
     third_party,
 )
 
@@ -362,7 +362,7 @@ class OfflineHandler:
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         role = _role(artifact)
         assert role is not None  # noqa: S101 - only called after detect()
-        text = read_text(artifact, _LIMIT)
+        text = read_prefix(artifact, _LIMIT)
         if artifact.size > _LIMIT:  # what lies past the limit is a recorded gap, never skipped
             ctx.recorder.not_assessed(
                 _RULES,

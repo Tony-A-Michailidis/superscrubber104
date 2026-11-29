@@ -31,6 +31,7 @@ from superscrubber104.handlers.ai.common import (
     read_bytes,
     read_json,
 )
+from superscrubber104.handlers.common import unreadable
 from superscrubber104.handlers.datasets import is_dataset_card
 from superscrubber104.licences import identify_text
 
@@ -463,12 +464,14 @@ def _hf_metadata(view: ArtifactView, ctx: Context) -> Result:
     facts["targetPath"] = target.ref.path
     if re.fullmatch(r"[0-9a-f]{64}", etag):
         method, actual = "sha256", target.sha256
-    elif re.fullmatch(r"[0-9a-f]{40}", etag) and target.size <= 64 << 20:
-        content = read_bytes(target, 64 << 20)
+    elif re.fullmatch(r"[0-9a-f]{40}", etag):
+        # git's blob hash, streamed: any size is checked, nothing is held in memory
         method = "git-blob-sha1"
-        actual = hashlib.sha1(
-            b"blob %d\0" % len(content) + content, usedforsecurity=False
-        ).hexdigest()
+        digest = hashlib.sha1(b"blob %d\0" % target.size, usedforsecurity=False)
+        with target.open() as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
     else:
         return result
     if actual == etag:
@@ -559,8 +562,10 @@ class PackageFileHandler:
         try:
             result = handle(artifact, ctx)
         except TooLarge as exc:
+            unreadable(ctx, artifact, TOOL, ("model.",), str(exc))
             return Inspection(kind="unclassified", metadata={"modelFile": {"skipped": str(exc)}})
         except (ValueError, UnicodeDecodeError, OSError) as exc:
+            unreadable(ctx, artifact, TOOL, ("model.",), f"unreadable: {exc}")
             return Inspection(
                 kind="unclassified", metadata={"modelFile": {"unreadable": str(exc)[:200]}}
             )

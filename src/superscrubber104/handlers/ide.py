@@ -40,6 +40,7 @@ from superscrubber104.handlers.common import (
     name_of,
     read_bytes,
     read_json,
+    unreadable,
 )
 
 TOOL = ToolRef("superscrubber104.ide", __version__)
@@ -90,6 +91,7 @@ class IdeExtensionHandler:
         try:
             manifest = mapping(read_json(view))
         except (TooLarge, ValueError) as exc:
+            unreadable(ctx, view, TOOL, ("ide.", "offline."), f"manifest unreadable: {exc}")
             return Inspection(
                 kind="ide.vscode-extension", metadata={"ideExtension": {"error": str(exc)[:300]}}
             )

@@ -16,8 +16,10 @@ import re
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject, UnitClaim
 from superscrubber104.formats import gguf
+from superscrubber104.handlers.agents import check_prompt
 from superscrubber104.handlers.ai.common import TOOL, check_template, claim, read_bytes
 from superscrubber104.handlers.ai.weights import summarise
+from superscrubber104.handlers.common import read_prefix, unreadable
 from superscrubber104.licences import identify_text
 
 _LAYER_ROLES = {
@@ -39,6 +41,9 @@ def _full(view: ArtifactView) -> str:
     return (view.ref.path, *view.ref.member)[-1]
 
 
+_TEXT_LIMIT = 16 << 20
+
+
 class OllamaManifestHandler:
     name = "ollama"
     version = "1"
@@ -46,7 +51,7 @@ class OllamaManifestHandler:
 
     def detect(self, artifact: ArtifactView) -> Detection | None:
         full = f"/{_full(artifact)}"
-        if "/manifests/" in full and artifact.head(1) == b"{" and artifact.size < 1 << 20:
+        if "/manifests/" in full and artifact.head(1) == b"{":  # any size: inspect says
             return Detection("model.ollama.manifest", 70)
         if _BLOB.search(full):
             return Detection("model.ollama.blob", 40)
@@ -58,7 +63,8 @@ class OllamaManifestHandler:
             return Inspection(kind="model.ollama.blob")
         try:
             manifest = json.loads(read_bytes(artifact, 1 << 20))
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:  # a manifest is a few kilobytes; never skipped
+            unreadable(ctx, artifact, TOOL, ("model.",), f"manifest unreadable: {exc}")
             return Inspection(kind="unclassified")
         layers = manifest.get("layers") if isinstance(manifest, dict) else None
         if not isinstance(layers, list) or manifest.get("schemaVersion") != 2:
@@ -159,12 +165,24 @@ class OllamaManifestHandler:
                     return {"gguf": summarise(gguf.parse(stream, blob.size))}
             except (gguf.GGUFError, OSError):
                 return {}  # the GGUF handler reports the blob as malformed
-        if role in ("chat-template", "licence", "system-prompt") and blob.size <= 1 << 20:
-            text = read_bytes(blob, 1 << 20).decode("utf-8", "replace")
+        if role in ("chat-template", "licence", "system-prompt"):
+            # read whatever the size; past the limit the rest is a recorded gap, never skipped
+            text = read_prefix(blob, _TEXT_LIMIT)
+            if blob.size > _TEXT_LIMIT:
+                unreadable(
+                    ctx,
+                    blob,
+                    TOOL,
+                    ("model.template.", "agent.prompt.", "licence."),
+                    f"only the first {_TEXT_LIMIT >> 20} MiB of {blob.size} bytes was read",
+                )
             if role == "chat-template":
                 return {"chatTemplates": [check_template(ctx, blob, text, "template")]}
             if role == "licence":
                 return {"licenceIdentifier": identify_text(text)}
+            # the system prompt the model is given on every request: model-facing text
+            check_prompt(ctx, blob, text)
+            return {"systemPrompt": {"length": len(text)}}
         if role == "params" and blob.size <= 1 << 20:
             try:
                 params = json.loads(read_bytes(blob, 1 << 20))

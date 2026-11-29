@@ -74,6 +74,9 @@ def _chunks(view: ArtifactView, limit: int, size: int = 4 << 20) -> Iterator[byt
             tail = block[-256:]
 
 
+_RELS_LIMIT = 64 << 20
+
+
 def _ooxml(view: ArtifactView) -> list[tuple[str, Severity]]:
     found: list[tuple[str, Severity]] = []
     with view.open() as stream, zipfile.ZipFile(stream) as archive:
@@ -88,7 +91,10 @@ def _ooxml(view: ArtifactView) -> list[tuple[str, Severity]]:
             if not name.endswith(".rels"):
                 continue
             info = archive.getinfo(name)
-            if info.file_size > 1 << 20:
+            if info.file_size > _RELS_LIMIT:
+                # a relationships part is a few kilobytes; one this large is not read, and a
+                # document that cannot be checked for external links is reported, not passed
+                found.append(("relationships part too large to check", Severity.HIGH))
                 continue
             rels = archive.read(name).decode("utf-8", "replace")
             for rel in re.findall(r"<Relationship\b[^>]*>", rels):

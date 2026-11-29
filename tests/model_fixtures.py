@@ -402,14 +402,18 @@ def adapter_package(root: Path, base: str = "example-org/tiny-chat") -> Path:
     )
 
 
-def ollama_store(root: Path, *, tamper: bool = False, drop: str | None = None) -> Path:
-    """An Ollama model store with one model, library/tiny:latest."""
+def ollama_store(
+    root: Path, *, tamper: bool = False, drop: str | None = None, system: str | None = None
+) -> Path:
+    """An Ollama model store with one model, library/tiny:latest (and a system prompt, if given)."""
     blobs: dict[str, bytes | str] = {
         "application/vnd.ollama.image.model": tiny_gguf(),
         "application/vnd.ollama.image.template": "{{ .System }}{{ .Prompt }}",
         "application/vnd.ollama.image.license": LLAMA,
         "application/vnd.ollama.image.params": json.dumps({"stop": ["<|end|>"]}),
     }
+    if system is not None:
+        blobs["application/vnd.ollama.image.system"] = system
     config = json.dumps({"model_format": "gguf", "model_family": "llama"})
     layers = []
     files: dict[str, bytes | str] = {}

@@ -19,7 +19,7 @@ from superscrubber104 import __version__
 from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import ArtifactRef, LicenseRef, ToolRef, UnitKind, Verification
-from superscrubber104.handlers.common import TooLarge, mapping, name_of, read_json
+from superscrubber104.handlers.common import TooLarge, mapping, name_of, read_json, unreadable
 from superscrubber104.handlers.packages.locked import (
     b64_to_hex,
     build_hooks,
@@ -90,13 +90,14 @@ class NuGetHandler:
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         if _kind(artifact) == "nuget.lockfile":
-            return self._lockfile(artifact)
+            return self._lockfile(artifact, ctx)
         return self._package(artifact, ctx)
 
-    def _lockfile(self, view: ArtifactView) -> Inspection:
+    def _lockfile(self, view: ArtifactView, ctx: Context) -> Inspection:
         try:
             document = mapping(read_json(view, 64 << 20))
         except (TooLarge, ValueError) as exc:
+            unreadable(ctx, view, TOOL, ("environment.lock.",), f"lockfile unreadable: {exc}")
             return Inspection(
                 kind="nuget.lockfile", metadata={"nugetLock": {"error": str(exc)[:300]}}
             )

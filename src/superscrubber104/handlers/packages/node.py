@@ -46,6 +46,7 @@ from superscrubber104.handlers.common import (
     name_of,
     read_json,
     read_text,
+    unreadable,
 )
 from superscrubber104.licences import Declared, normalise_identifier
 
@@ -459,6 +460,8 @@ class NodePackageHandler:
         try:
             return handle(artifact, ctx)
         except TooLarge as exc:
+            unreadable(ctx, artifact, TOOL, ("npm.", "node.", "package."), str(exc))
             return Inspection(kind="unclassified", metadata={"npm": {"skipped": str(exc)}})
         except (ValueError, UnicodeDecodeError) as exc:
+            unreadable(ctx, artifact, TOOL, ("npm.", "node.", "package."), f"unreadable: {exc}")
             return Inspection(kind="unclassified", metadata={"npm": {"unreadable": str(exc)[:200]}})

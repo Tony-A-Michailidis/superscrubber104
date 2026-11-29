@@ -46,6 +46,7 @@ from superscrubber104.handlers.common import (
     name_of,
     parent_of,
     read_text,
+    unreadable,
 )
 from superscrubber104.licences import Declared, identify_text, normalise_identifier
 
@@ -797,8 +798,10 @@ class PythonPackageHandler:
         try:
             return handle(artifact, ctx)
         except TooLarge as exc:
+            unreadable(ctx, artifact, TOOL, ("python.", "package."), str(exc))
             return Inspection(kind="unclassified", metadata={"python": {"skipped": str(exc)}})
         except (zipfile.BadZipFile, KeyError, ValueError, UnicodeDecodeError) as exc:
+            unreadable(ctx, artifact, TOOL, ("python.", "package."), f"unreadable: {exc}")
             return Inspection(
                 kind="unclassified", metadata={"python": {"unreadable": str(exc)[:200]}}
             )

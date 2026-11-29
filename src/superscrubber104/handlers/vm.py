@@ -47,7 +47,14 @@ from superscrubber104.core.model import (
 )
 from superscrubber104.core.paths import check_member_name
 from superscrubber104.formats.disk import DiskError, DiskInfo, read_disk, sniff
-from superscrubber104.handlers.common import TooLarge, mapping, name_of, read_bytes, read_json
+from superscrubber104.handlers.common import (
+    TooLarge,
+    mapping,
+    name_of,
+    read_bytes,
+    read_json,
+    unreadable,
+)
 from superscrubber104.trust import x509_keys
 
 TOOL = ToolRef("superscrubber104.vm", __version__)
@@ -342,6 +349,7 @@ class VmHandler:
         try:
             descriptor = _parse_ovf(read_bytes(view, _OVF_LIMIT))
         except (TooLarge, ET.ParseError) as exc:
+            unreadable(ctx, view, TOOL, ("vm.",), f"descriptor unreadable: {exc}")
             return Inspection(kind="vm.ovf", metadata={"vmAppliance": {"error": str(exc)[:300]}})
         missing, wrong_size = [], []
         for file in descriptor.files:
@@ -408,6 +416,7 @@ class VmHandler:
         try:
             meta = mapping(read_json(view))
         except (TooLarge, ValueError) as exc:
+            unreadable(ctx, view, TOOL, ("vm.",), f"metadata unreadable: {exc}")
             return Inspection(
                 kind="vm.glance-metadata", metadata={"glance": {"error": str(exc)[:300]}}
             )

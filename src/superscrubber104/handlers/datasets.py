@@ -35,6 +35,7 @@ from superscrubber104.handlers.common import (
     parent_of,
     read_json,
     read_text,
+    unreadable,
 )
 
 TOOL = ToolRef("superscrubber104.datasets", __version__)
@@ -206,7 +207,8 @@ def _hf_metadata(view: ArtifactView, ctx: Context) -> Inspection:
     name = name_of(view.ref)
     try:
         data = read_json(view, 16 << 20)
-    except (TooLarge, ValueError, UnicodeDecodeError):
+    except (TooLarge, ValueError, UnicodeDecodeError) as exc:
+        unreadable(ctx, view, TOOL, ("dataset.",), f"metadata unreadable: {exc}")
         data = {}
     data = data if isinstance(data, dict) else {}
     if name == "state.json":

@@ -71,6 +71,10 @@ class CorpusHandler:
         if extracted.problem:
             ctx.recorder.not_assessed(_RULES, subject, tool=TOOL, reason=extracted.problem)
         else:
+            if extracted.gaps:  # what was read is checked below; the rest is a recorded gap
+                ctx.recorder.not_assessed(
+                    _RULES, subject, tool=TOOL, reason="; ".join(extracted.gaps)[:300]
+                )
             scan_corpus(ctx, artifact, [(full_path(artifact.ref), extracted.text)], "corpus")
             if extracted.hidden:
                 ctx.recorder.fail(

@@ -43,6 +43,7 @@ from superscrubber104.handlers.common import (
     read_json,
     read_text,
     third_party,
+    unreadable,
 )
 from superscrubber104.text import scan_text
 
@@ -252,7 +253,7 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
 # --- helpers ------------------------------------------------------------------------------------
 
 
-def _check_prompt(ctx: Context, view: ArtifactView, text: str, locator: str | None = None) -> None:
+def check_prompt(ctx: Context, view: ArtifactView, text: str, locator: str | None = None) -> None:
     report = scan_text(text)
     subject = Subject.of_artifact(view.ref, locator=locator)
     discriminator = locator or ""
@@ -536,7 +537,7 @@ def _markdown_agent_file(kind: str) -> Callable[[ArtifactView, Context], Inspect
                 tool=TOOL,
                 reason=problem,
             )
-        _check_prompt(ctx, view, text)
+        check_prompt(ctx, view, text)
         tools = _tools_list(meta.get("allowed-tools") or meta.get("tools"))
         broad = [t for t in tools if _broad_tool(t)]
         if broad:
@@ -564,7 +565,7 @@ def _markdown_agent_file(kind: str) -> Callable[[ArtifactView, Context], Inspect
 
 def _prompt_text(kind: str) -> Callable[[ArtifactView, Context], Inspection]:
     def handle(view: ArtifactView, ctx: Context) -> Inspection:
-        _check_prompt(ctx, view, read_text(view))
+        check_prompt(ctx, view, read_text(view))
         return Inspection(kind=kind)
 
     return handle
@@ -650,7 +651,7 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
     tools = _mcp_tools(text, language)
     for name, description in tools:
         if description:
-            _check_prompt(ctx, view, description, locator=f"tool {name}")
+            check_prompt(ctx, view, description, locator=f"tool {name}")
     found = []
     # A server's own tests and tooling spawn processes and write files to exercise it; what they
     # do is recorded like the server's, with the context, for the policy to weigh.
@@ -783,8 +784,10 @@ class AgentHandler:
         try:
             return handle(artifact, ctx)
         except TooLarge as exc:
+            unreadable(ctx, artifact, TOOL, ("agent.", "mcp."), str(exc))
             return Inspection(kind="unclassified", metadata={"agents": {"skipped": str(exc)}})
         except (ValueError, UnicodeDecodeError) as exc:
+            unreadable(ctx, artifact, TOOL, ("agent.", "mcp."), f"unreadable: {exc}")
             return Inspection(
                 kind="unclassified", metadata={"agents": {"unreadable": str(exc)[:200]}}
             )

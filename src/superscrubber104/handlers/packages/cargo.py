@@ -27,6 +27,7 @@ from superscrubber104.handlers.common import (
     name_of,
     read_json,
     read_text,
+    unreadable,
 )
 from superscrubber104.handlers.packages.locked import (
     build_hooks,
@@ -167,6 +168,13 @@ class CargoHandler:
         try:
             checksums = mapping(read_json(view, 64 << 20))
         except (TooLarge, ValueError) as exc:
+            unreadable(
+                ctx,
+                view,
+                TOOL,
+                ("package.checksum-mismatch", "package.build-hooks"),
+                f"checksum record unreadable: {exc}",
+            )
             return Inspection(
                 kind="cargo.vendored", metadata={"vendoredCrate": {"error": str(exc)[:300]}}
             )

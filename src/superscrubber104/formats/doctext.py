@@ -55,6 +55,7 @@ class Extracted:
     text: str = ""
     hidden: list[str] = field(default_factory=list)  # constructs that hide text from a reader
     problem: str | None = None  # why the text could not be read
+    gaps: list[str] = field(default_factory=list)  # what was not read: recorded, never silent
 
 
 def suffix(name: str) -> str:
@@ -62,8 +63,12 @@ def suffix(name: str) -> str:
     return lowered[lowered.rfind(".") :] if "." in lowered else ""
 
 
-def _bounded(stream: BinaryIO) -> bytes:
-    return stream.read(_READ_LIMIT)
+def _bounded(stream: BinaryIO, out: Extracted) -> bytes:
+    data = stream.read(_READ_LIMIT + 1)
+    if len(data) > _READ_LIMIT:
+        out.gaps.append(f"only the first {_READ_LIMIT >> 20} MiB of the document was read")
+        data = data[:_READ_LIMIT]
+    return data
 
 
 def _markup(raw: str, out: Extracted) -> None:
@@ -76,7 +81,13 @@ def _office(stream: BinaryIO, out: Extracted) -> None:
     parts: list[str] = []
     with zipfile.ZipFile(stream) as archive:
         for info in archive.infolist():
-            if not _OFFICE_PARTS.match(info.filename) or info.file_size > _INFLATE_LIMIT:
+            if not _OFFICE_PARTS.match(info.filename):
+                continue
+            if info.file_size > _INFLATE_LIMIT:
+                out.gaps.append(
+                    f"{info.filename} ({info.file_size} bytes) is larger than "
+                    f"{_INFLATE_LIMIT >> 20} MiB and was not read"
+                )
                 continue
             xml = archive.read(info).decode("utf-8", "replace")
             if "<w:vanish/>" in xml or "<w:vanish " in xml:
@@ -137,7 +148,7 @@ def _pdf_text(content: bytes) -> list[str]:
 
 
 def _pdf(stream: BinaryIO, out: Extracted) -> None:
-    data = _bounded(stream)
+    data = _bounded(stream, out)
     if b"/Encrypt" in data:
         out.problem = "the PDF is encrypted"
         return
@@ -158,6 +169,7 @@ def _pdf(stream: BinaryIO, out: Extracted) -> None:
             invisible = True
         pieces.extend(_pdf_text(content))
         if inflated > _READ_LIMIT:
+            out.gaps.append(f"PDF streams past {_READ_LIMIT >> 20} MiB inflated were not read")
             break
     if invisible:
         out.hidden.append("PDF text in invisible rendering mode")
@@ -191,7 +203,7 @@ def extract(name: str, stream: BinaryIO) -> Extracted:
         elif kind == ".pdf":
             _pdf(stream, out)
         else:
-            raw = _bounded(stream).decode("utf-8", "replace")
+            raw = _bounded(stream, out).decode("utf-8", "replace")
             if kind == ".rtf":
                 _rtf(raw, out)
             elif kind in MARKUP or kind in (".md", ".markdown"):
@@ -200,5 +212,7 @@ def extract(name: str, stream: BinaryIO) -> Extracted:
                 out.text = raw
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
         out.problem = f"unreadable: {exc}"[:200]
-    out.text = out.text[:TEXT_LIMIT]
+    if len(out.text) > TEXT_LIMIT:
+        out.gaps.append(f"text past the first {TEXT_LIMIT} characters was not scanned")
+        out.text = out.text[:TEXT_LIMIT]
     return out
