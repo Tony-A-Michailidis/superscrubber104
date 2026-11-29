@@ -133,7 +133,7 @@ rules:
 - **Hugging Face cache layout** (`models--org--name/snapshots/<commit>/` with symlinks into `blobs/`) is not understood: links are recorded, never followed. Download with `local_dir` instead; its records are understood.
 - **Download records, Ollama blobs and ONNX external data inside archives** are not resolved; those checks are reported as not assessed.
 - **Multimodal**: projectors are recorded; whether an architecture *needs* one is not checked. `mmproj` GGUF files form their own packages and are not linked to their model.
-- **OpenSSF model signatures** are not verified yet (phase 1d). Conversion history is limited to what safetensors `__metadata__` records.
-- **Target compatibility** (link to a `RuntimeProfile`) arrives with runtime profiles (1b).
-- **Custom model code** is flagged and pinned by hash; it is not yet scanned (SAST, secrets and egress checks arrive with task 7).
+- **OpenSSF model signatures** are verified since [24](24-signatures-and-eval.md). Conversion history is limited to what safetensors `__metadata__` records.
+- **Target compatibility** (a package linked to the `RuntimeProfile` it will run under) is checked since [23](23-offline-and-runtime.md).
+- **Custom model code** is flagged and pinned by hash, searched for secrets and egress like any source, and given to the static-analysis plugins when they are configured ([21](21-scanners-and-basics.md)).
 - **Licence identification** is by distinctive phrases and identifiers, not a legal comparison; anything else is reported as unidentified. A package classifier that names only a family (`BSD License`) is not reported when another declaration identifies a licence in that family (`BSD-3-Clause`).

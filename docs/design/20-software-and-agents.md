@@ -131,7 +131,7 @@ New controls: **AC-6** (least privilege: permissions, root user, capabilities), 
 - **Container layers** are inspected as separate archives. Whiteouts are not applied, so a file deleted in a later layer is still inspected (the conservative choice). zstd-compressed layers are recognised and reported as not assessed (no zstd in the standard library). Image signatures (cosign, Notation) are not verified yet (phase 1d).
 - **RPM databases** are recognised but not parsed: RHEL, AlmaLinux and Fedora images have no OS package components yet.
 - **Installed Python packages** are listed but their `RECORD` is not verified (installers rewrite it); only wheels are.
-- **Environment markers** are not evaluated against a target; conditional requirements are reported at low severity instead. Target matching arrives with runtime profiles (1b).
+- **Environment markers** are not evaluated against a target; conditional requirements are reported at low severity instead. Runtime profiles ([23](23-offline-and-runtime.md)) now describe the target, but markers are not yet evaluated against them ([roadmap](../roadmap.md)).
 - **Node installed packages** cannot be checked against lockfile integrity (npm keeps no hash of an installed package). Ship tarballs, or an offline mirror, for integrity.
 - **Vulnerability matching**, SAST, secret scanning and egress checks are not done by these handlers; see [21](21-scanners-and-basics.md) and [23](23-offline-and-runtime.md).
-- **Other ecosystems** (Go modules, Cargo, Maven, NuGet, Conda) are inventoried by the generic handler only.
+- **Other ecosystems:** Go modules, Cargo, Maven (Gradle locks) and NuGet are covered since [29](29-more-ecosystems.md); Conda, Ruby gems, PHP Composer and Swift are inventoried by the generic handler only.

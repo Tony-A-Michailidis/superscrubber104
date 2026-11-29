@@ -171,7 +171,7 @@ Until an item is built, the tool records the gap: a check that could not run is 
 
 ## Upkeep
 
-* Keep the "known limits" of the design documents in step with what is built. Doc 19 still lists OpenSSF model signatures, target compatibility and custom-code scanning as not yet done, and doc 20 lists other ecosystems as generic only and vulnerability, secret and egress checks as not done; docs 21, 23, 24 and 29 built them since.
+* Keep the "known limits" of the design documents in step with what is built, as each item here is done.
 * Release 0.2.0: the changelog's Unreleased section holds the request commands, Zarf completeness, the SkillSpector plugin and the noise fixes from the second trial.
 * Re-run [the first real delivery](../examples/demo/real-delivery.md) with the current code; its numbers predate many fixes.
 * Add the scanners, SkillSpector included, to the pinned [ai-trial](../examples/ai-trial/README.md) run, as a standing benchmark.
