@@ -73,6 +73,7 @@ def test_offline_readiness(tmp_path: Path) -> None:
         "deploy/Dockerfile#line 2",  # the build installs
         "deploy/entrypoint.sh#line 2",  # ollama pull
         "images/app.tar#image registry.example.org/team/app:1.0",  # pulls when it starts
+        "venv/lib/python3.12/site-packages/lib/hub.py#line 1",  # installed code: checked too
     } == downloads
     hub = next(f for f in found["offline.download.runtime"] if f.subject.display.endswith("line 8"))
     assert hub.detail["model"] == "example-org/missing-model"
@@ -108,7 +109,14 @@ def test_offline_readiness(tmp_path: Path) -> None:
         ("docs.vendor-tools.io", None),
         ("localhost", "local, reserved or documentation host"),  # listed, marked
     ]
-    assert not any("site-packages" in d for fs in rules.values() for d, _ in fs)
+    # third-party code is checked like the delivery's own, and marked for the policy
+    installed = [
+        f
+        for fs in found.values()
+        for f in fs
+        if f.subject.artifact and "site-packages" in f.subject.artifact.path
+    ]
+    assert installed and all(f.attributes["origin"] == "third-party package" for f in installed)
 
 
 def test_offline_check_command(tmp_path: Path) -> None:
@@ -144,7 +152,7 @@ def test_comments_and_tests_keep_their_severity_and_say_so(tmp_path: Path) -> No
     severity = by_file["app/llm.py"].severity
     assert severity is not Severity.LOW and "context" not in by_file["app/llm.py"].attributes
     assert by_file["app/notes.py"].severity is severity
-    assert by_file["app/notes.py"].attributes["context"] == "comment or docstring"
+    assert by_file["app/notes.py"].attributes["looksLike"] == "comment or docstring"
     assert by_file["app/tests/test_llm.py"].severity is severity
     assert by_file["app/tests/test_llm.py"].attributes["context"] == "test or example path"
 
@@ -175,10 +183,10 @@ def test_python_docstrings_are_marked_not_lowered(tmp_path: Path) -> None:
     by_file = {f.subject.display.split("#")[0]: f for f in found}
     assert set(by_file) == {"app/factory.py", "app/hosts.py", "app/broken.py"}  # none dropped
     assert len({f.severity for f in found}) == 1  # one severity for all: none lowered
-    assert by_file["app/factory.py"].attributes["context"] == "comment or docstring"
+    assert by_file["app/factory.py"].attributes["looksLike"] == "comment or docstring"
     assert by_file["app/factory.py"].detail["lines"] == [1, 6, 10]
     for name in ("app/hosts.py", "app/broken.py"):
-        assert "context" not in by_file[name].attributes
+        assert "looksLike" not in by_file[name].attributes
 
 
 def test_code_decides_when_a_file_also_mentions_it_in_prose(tmp_path: Path) -> None:
@@ -191,11 +199,11 @@ def test_code_decides_when_a_file_also_mentions_it_in_prose(tmp_path: Path) -> N
     result = inspect(write(tmp_path / "d", {"app/client.py": text}))
     found = findings_of(result)
     [cloud] = found["offline.endpoint.cloud-ai"]
-    assert "context" not in cloud.detail
+    assert "looksLike" not in cloud.detail
     assert cloud.detail["lines"] == [3] and cloud.detail["proseLines"] == [1, 2]
     # a model named only in a comment is still reported as not delivered, and says where
     hub = [f for f in found["offline.download.runtime"] if f.detail.get("model")]
-    assert [(f.detail["model"], f.attributes["context"]) for f in hub] == [
+    assert [(f.detail["model"], f.attributes["looksLike"]) for f in hub] == [
         ("example-org/tiny-chat", "comment or docstring")
     ]
     assert hub[0].severity is not Severity.LOW

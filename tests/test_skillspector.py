@@ -256,7 +256,8 @@ def test_a_folder_inside_another_is_scanned_once(tmp_path: Path) -> None:
         },
     )
     roots, archived = skill_roots(inspect(root).analysis)
-    assert (roots, archived) == (["mcp/files"], [])
+    # a skill installed under node_modules is scanned too: what is installed is what runs
+    assert (roots, archived) == (["mcp/files", "node_modules/x/skills/y"], [])
 
 
 def test_incomplete_analysis_is_a_gap_and_tests_are_low(

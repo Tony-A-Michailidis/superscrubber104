@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from superscrubber104.core.model import Severity
+from superscrubber104.core.model import Result, Severity
 from superscrubber104.text import scan_text
 from tests.models_helpers import artifact, findings_of, inspect
 from tests.software_fixtures import FAKE_TOKEN, write
@@ -289,7 +289,15 @@ def test_naming_the_sdk_is_not_being_a_server(tmp_path: Path) -> None:
     capabilities = {
         f.subject.display.split("#")[0] for f in findings_of(result)["mcp.server.capability"]
     }
-    assert capabilities == {"src/server.ts"}
+    # a client is not a server; a file that names the server SDK without importing it still
+    # gets a server's checks (a renamed or dynamic import hides that way), marked a mention
+    assert capabilities == {"src/server.ts", "scripts/sdk-watch.mjs"}
+    mention = [
+        f
+        for f in findings_of(result)["mcp.server.capability"]
+        if f.subject.display.startswith("scripts/")
+    ]
+    assert all(f.attributes["mcpEvidence"] == "mention" for f in mention)
 
 
 def test_only_folders_with_a_skill_md_are_agent_skills(tmp_path: Path) -> None:
@@ -377,3 +385,24 @@ def test_an_mcp_client_is_recorded_as_a_client(tmp_path: Path) -> None:
     meta = {a.ref.path: a.metadata for a in result.analysis.artifacts}
     assert meta["app/client.py"]["mcpClient"]["transports"] == ["stdio", "streamable-http"]
     assert meta["web/client.ts"]["mcpClient"] == {"language": "javascript", "transports": ["sse"]}
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "---\nname: x\nallowed-tools: &all Bash\ntools: *all\n---\nBody.\n",  # aliases: refused
+        "---\nname: [unclosed\n---\nBody.\n",  # not YAML
+        "---\nname: x\nallowed-tools: Bash\nBody that never closes the front matter.\n",
+        "---\n- a list\n---\nBody.\n",  # not a mapping
+    ],
+)
+def test_unreadable_front_matter_is_not_assessed(tmp_path: Path, front: str) -> None:
+    """An agent's own loader may read what ours refuses, tool grants included: never taken as
+    empty, the permission check is recorded as not assessed."""
+    result = inspect(write(tmp_path / "p", {".claude/skills/x/SKILL.md": front}))
+    gaps = [
+        f
+        for f in findings_of(result).get("agent.permissions.broad", [])
+        if f.result is Result.NOT_ASSESSED
+    ]
+    assert len(gaps) == 1 and gaps[0].not_assessed_reason

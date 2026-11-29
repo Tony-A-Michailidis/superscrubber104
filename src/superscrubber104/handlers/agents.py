@@ -33,6 +33,7 @@ from superscrubber104.core.yamlio import load_untrusted_yaml
 from superscrubber104.handlers.common import (
     TEST_CONTEXT,
     TEST_PATH,
+    THIRD_PARTY_ORIGIN,
     TooLarge,
     full_path,
     is_literal_secret,
@@ -41,6 +42,7 @@ from superscrubber104.handlers.common import (
     name_of,
     read_json,
     read_text,
+    third_party,
 )
 from superscrubber104.text import scan_text
 
@@ -105,12 +107,13 @@ _MCP_PY = re.compile(
     r")",
     re.M,
 )
-# An import of the server SDK, not a mention of it: release tooling names the packages in
-# comments and lists, and a client imports @modelcontextprotocol/sdk/client.
+# An import of the server SDK. A file that only names it (release tooling lists the packages)
+# still gets a server's checks, marked mcpEvidence: mention; a client imports .../sdk/client.
 _JS_IMPORT = r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s*)"""
 _MCP_JS = re.compile(
     _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk(?!/client)|server)\b""", re.M
 )
+_MCP_JS_MENTION = re.compile(r"@modelcontextprotocol/(?:sdk(?!/client)|server)\b")
 # Any other import of the SDK. In Python it is a client only with clear client evidence
 # (ClientSession, mcp.client, fastmcp's Client); anything else that imports the SDK (mcp.types
 # alone, a bare `import mcp`) may be a server and gets a server's checks.
@@ -275,18 +278,27 @@ def _check_prompt(ctx: Context, view: ArtifactView, text: str, locator: str | No
         ctx.recorder.passed("agent.prompt.hidden-characters")
 
 
-def _front_matter(text: str) -> tuple[dict[str, Any], str]:
-    """YAML front matter and the body. Aliases are refused; bad front matter is ignored."""
+def _front_matter(text: str) -> tuple[dict[str, Any], str, str | None]:
+    """YAML front matter, the body, and why the front matter could not be read, if it could not.
+
+    Front matter that is unterminated, larger than 256 KiB, not YAML, uses aliases (refused) or is
+    not a mapping is never taken as empty: an agent's own loader may read what this one cannot,
+    tool grants included, so the checks that depend on it are recorded as not assessed.
+    """
     if not text.startswith("---"):
-        return {}, text
+        return {}, text, None
     end = text.find("\n---", 3)
-    if end < 0 or end > 256 * 1024:
-        return {}, text
+    if end < 0:
+        return {}, text, "front matter is opened with --- but never closed"
+    if end > 256 * 1024:
+        return {}, text, "front matter is larger than 256 KiB"
     try:
         data = load_untrusted_yaml(text[3:end])
-    except yaml.YAMLError:
-        data = None
-    return (data if isinstance(data, dict) else {}), text[end + 4 :]
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        return {}, text[end + 4 :], f"front matter is not readable YAML: {exc}"[:300]
+    if data is not None and not isinstance(data, dict):
+        return {}, text[end + 4 :], "front matter is not a mapping"
+    return (data or {}), text[end + 4 :], None
 
 
 def _tools_list(value: object) -> list[str]:
@@ -516,7 +528,14 @@ def _settings(view: ArtifactView, ctx: Context) -> Inspection:
 def _markdown_agent_file(kind: str) -> Callable[[ArtifactView, Context], Inspection]:
     def handle(view: ArtifactView, ctx: Context) -> Inspection:
         text = read_text(view)
-        meta, _ = _front_matter(text)
+        meta, _, problem = _front_matter(text)
+        if problem:
+            ctx.recorder.not_assessed(
+                ("agent.permissions.broad",),
+                Subject.of_artifact(view.ref, locator="front matter"),
+                tool=TOOL,
+                reason=problem,
+            )
         _check_prompt(ctx, view, text)
         tools = _tools_list(meta.get("allowed-tools") or meta.get("tools"))
         broad = [t for t in tools if _broad_tool(t)]
@@ -606,7 +625,7 @@ def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
     is_client = (
         _python_mcp_role(text) == "client"
         if language == "python"
-        else bool(_MCP_CLIENT_JS.search(text)) and not _MCP_JS.search(text)
+        else bool(_MCP_CLIENT_JS.search(text)) and not _MCP_JS_MENTION.search(text)
     )
     if not is_client:
         return Inspection(kind="unclassified")
@@ -621,8 +640,11 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
     text = read_text(view, 4 << 20)
     language = "python" if name_of(view.ref).endswith(".py") else "javascript"
     is_server = (
-        _python_mcp_role(text) == "server" if language == "python" else bool(_MCP_JS.search(text))
+        _python_mcp_role(text) == "server"
+        if language == "python"
+        else bool(_MCP_JS_MENTION.search(text))
     )
+    mentioned = language == "javascript" and not _MCP_JS.search(text)
     if not is_server:
         return Inspection(kind="unclassified")
     tools = _mcp_tools(text, language)
@@ -654,6 +676,10 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
         attributes = {"capability": capability, "language": language}
         if test_path:  # where it is, for the policy: never a lower severity here
             detail["context"] = attributes["context"] = TEST_CONTEXT
+        if mentioned:  # names the server SDK without importing it
+            detail["mcpEvidence"] = attributes["mcpEvidence"] = "mention"
+        if third_party(view.ref):
+            detail["origin"] = attributes["origin"] = THIRD_PARTY_ORIGIN
         ctx.recorder.fail(
             "mcp.server.capability",
             Subject.of_artifact(view.ref, locator=locator),
@@ -720,10 +746,10 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
         or ("/hooks/" in path and "/.claude/" in path)
     ):
         return _script
-    if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")) and view.size < 4 << 20:
+    if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")):
         head = view.head(65536).decode("utf-8", "replace")
         role = _python_mcp_role(head) if lowered.endswith(".py") else None
-        if role == "server" or (role is None and _MCP_JS.search(head)):
+        if role == "server" or (role is None and _MCP_JS_MENTION.search(head)):
             return _mcp_server
         if role == "client" or (role is None and _MCP_CLIENT_JS.search(head)):
             return _mcp_client

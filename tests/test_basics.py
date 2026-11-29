@@ -300,4 +300,4 @@ def test_published_packages_own_examples_keep_their_severity(tmp_path: Path) -> 
         "wheels/pkg-1.0-py3-none-any.whl!/pkg/types.py",
     ):
         assert found[path].severity is Severity.MEDIUM, path
-        assert found[path].attributes["context"] == "third-party package"
+        assert found[path].attributes["origin"] == "third-party package"

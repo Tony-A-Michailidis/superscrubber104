@@ -12,7 +12,7 @@ Infrastructure code is what will run with the most privilege on the high side. T
 | Terraform | `*.tf`, `.terraform.lock.hcl`, provider packages in a filesystem mirror | remote modules installed in `.terraform/modules`; provider hashes |
 | Ansible | `requirements.yml` | collections and roles installed alongside |
 
-**Where it looks.** Anywhere in the delivery, including inside plain archives: deployment files usually arrive zipped. It does not look inside container image layers or installed packages (`node_modules`, `site-packages`), because what is baked into an image is not applied to the cluster. Checks that need the files beside a file (vendored charts, installed modules, roles) cannot run inside an archive and are recorded there as **not assessed**.
+**Where it looks.** Anywhere in the delivery, including inside plain archives: deployment files usually arrive zipped. It looks inside container image layers and installed packages (`node_modules`, `site-packages`) too: a manifest there is usually not applied to the cluster, but nothing is trusted for where it sits. A file too large to read is recorded as not assessed. Checks that need the files beside a file (vendored charts, installed modules, roles) cannot run inside an archive and are recorded there as **not assessed**.
 
 ## 30.1 Workload posture
 

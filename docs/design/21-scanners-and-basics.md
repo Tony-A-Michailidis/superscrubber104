@@ -23,7 +23,7 @@ The secrets handler reads **every text artifact**, wherever it sits: project fil
 * `looksLike: placeholder or example`: a vendor's documented example (`AKIAIOSFODNN7EXAMPLE`), an obvious dummy, a placeholder, a low-entropy value, or a value shaped like a variable name (`GIT_AUTH_HEADER`, as BuildKit provenance names build secrets).
 * `looksLike: Hugging Face evaluation receipt`: a JWT that is the value of a model card's `verifyToken` and whose payload holds only `hash` and `version`.
 * `context: test or example path`: under test, example, fixture and docs paths (including `__tests__/`, `*.test.*`, `*.spec.*`) and in files named `example*` or `sample*`.
-* `context: third-party package`: a published package's own files (a wheel's members, `site-packages`, `dist-packages`, `node_modules`, Python's standard library inside an image), where such strings are usually documentation examples (urllib's and pydantic's docstrings in a real trial).
+* `origin: third-party package`: a published package's own files (a wheel's members, `site-packages`, `dist-packages`, `node_modules`, Python's standard library inside an image), where such strings are usually documentation examples (urllib's and pydantic's docstrings in a real trial).
 
 A live key in a test file or in a vendored package is still a live key, so each keeps its severity.
 
@@ -94,7 +94,7 @@ The KEV feed is a data-only plugin (no binary) so that it gets the same pinning,
 
 ### Semgrep and Bandit (static analysis)
 
-Static analysis looks at the delivery's **own** code: top-level source files, scripts, agent hooks and skills, MCP servers and model custom code (`modeling_*.py`). Code under `site-packages`, `node_modules` and virtual environments is left out. It is third-party code, covered by the vulnerability scan, and running static analysis over other people's libraries produces noise nobody reviews. Source inside a zipped project (an archive that is not a package or an image) is recorded as not assessed: deliver it unpacked.
+Static analysis looks at **every** source file on disk: the delivery's own files, scripts, agent hooks and skills, MCP servers and clients, model custom code (`modeling_*.py`), and third-party code under `site-packages`, `node_modules` and virtual environments too, whose findings carry `origin: third-party package`. A tampered library is exactly where a payload would hide, and the vulnerability scan only knows published flaws, not a planted one. Source inside any archive (a zipped project, a wheel, an npm tarball, an image) is recorded as not assessed until static analysis reaches inside archives ([roadmap](../roadmap.md)).
 
 * **Semgrep** (`semgrep scan`) runs with the pinned local rules directory as `--config`, `--metrics=off` and `--disable-version-check`; its version is read with `semgrep --version --disable-version-check` too, since without it Semgrep retries its online version check against the closed proxy for about 100 seconds. It never fetches rules from a registry, and a rules directory holding an unpinned rule file is refused like an unpinned ClamAV signature. Severity: `ERROR` high, `WARNING` medium, `INFO` low.
 * **Bandit** runs its built-in tests over Python files. Severity is Bandit's, never lowered. Each finding has the attributes `confidence` (the scanner's) and, under test paths, `context: test or example path`, as Semgrep's do.
@@ -152,4 +152,4 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 - **ClamAV** reports the archive that contains a detection, not the member.
 - **Trivy:** a root filesystem inside a non-image archive is not scanned; lockfile entries without a distribution in the delivery are not scanned (they are reported as unresolvable). Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
 - **SkillSpector** runs static only (no LLM), and its SC4 vulnerability lookup uses only its built-in list offline. Its launcher is pinned, not every file of its environment. One run per skill folder is slow on large skills (13.5 minutes for 27 folders). Its findings on legitimate skills are numerous; see the real run above.
-- **Static analysis** sees only top-level first-party files. Semgrep's native Windows support is limited; run it on Linux, macOS or WSL. Neither tool was run in development (the same stand-in approach as the other scanners).
+- **Static analysis** sees every source file on disk, but not source inside archives, which is recorded as not assessed. Semgrep's native Windows support is limited; run it on Linux, macOS or WSL. Neither tool was run in development (the same stand-in approach as the other scanners).

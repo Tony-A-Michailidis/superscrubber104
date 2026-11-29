@@ -35,7 +35,7 @@ $ superscrubber104 pack delivery --request request.yaml --key keys/pack.key --po
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
   
-  63 of 214 rules exercised, 255 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
+  63 of 214 rules exercised, 260 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
   ... (3 more lines)
   verdict: PASSED
   [exit 0]
@@ -54,7 +54,7 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
   
-  79 of 214 rules exercised, 314 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
+  79 of 214 rules exercised, 319 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
   ... (5 more lines)
   verdict: PASSED
   [exit 0]
@@ -104,7 +104,7 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
   
-  83 of 214 rules exercised, 316 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
+  83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
   verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
   wrote:    import-2/assessment.verify.json
   wrote:    import-2/analysis.verify.json

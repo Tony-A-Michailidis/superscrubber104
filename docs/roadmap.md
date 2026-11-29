@@ -81,7 +81,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Secrets in git history (packfiles), in binaries, and encoded or split credentials | found by shape in text only | [21](design/21-scanners-and-basics.md) |
 | Prompt injection found by meaning (a paraphrased instruction), with a pinned local model | by pattern, plus every invisible character | [20](design/20-software-and-agents.md) |
 | MCP servers written with the Go, Java, C#, Rust and Kotlin SDKs recognised as servers (tools, capabilities, SkillSpector) | Python and JavaScript/TypeScript only; other servers are inventoried and scanned as ordinary code | [20](design/20-software-and-agents.md) |
-| A Python MCP server recognised however it imports the SDK (`import mcp` and later `mcp.server`) | recognised by a server-side import (`mcp.server…`, `ServerSession`, `stdio_server`, FastMCP) | [20](design/20-software-and-agents.md) |
 
 ## Coverage: infrastructure, IDEs and VM images
 

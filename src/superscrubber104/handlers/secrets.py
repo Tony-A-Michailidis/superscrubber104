@@ -22,7 +22,13 @@ from dataclasses import dataclass
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
-from superscrubber104.handlers.common import TEST_CONTEXT, TEST_PATH, full_path
+from superscrubber104.handlers.common import (
+    TEST_CONTEXT,
+    TEST_PATH,
+    THIRD_PARTY_ORIGIN,
+    full_path,
+    third_party,
+)
 
 TOOL = ToolRef("superscrubber104.secrets", __version__)
 _LIMIT = 256 << 20
@@ -139,25 +145,13 @@ def _hf_verify_token(line: str, match: re.Match[str]) -> bool:
     return isinstance(claims, dict) and bool(claims) and set(claims) <= _VERIFY_CLAIMS
 
 
-# A published package's own files (a wheel's members, site-packages, node_modules, Python's standard
-# library inside an image): a credential-shaped string there is usually the publisher's
-# documentation example. Recorded at full severity with the context, for the policy to weigh.
-_THIRD_PARTY = re.compile(
-    r"(^|/)(site-packages|dist-packages|node_modules)/|(^|/)usr/(local/)?lib/python3[\d.]*/"
-    r"|\.(whl|egg)!/|\.tgz!/package/"
-)
-THIRD_PARTY_CONTEXT = "third-party package"
 PLACEHOLDER = "placeholder or example"
 RECEIPT = "Hugging Face evaluation receipt"
 
 
 def _context(ref: ArtifactRef) -> str | None:
-    """Where a hit is: a test or example, or a published package's own file (policy weighs it)."""
-    if TEST_PATH.search(full_path(ref)):
-        return TEST_CONTEXT
-    if _THIRD_PARTY.search(ref.display):
-        return THIRD_PARTY_CONTEXT
-    return None
+    """Whether a hit is in a test or example (an attribute for the policy, never a filter)."""
+    return TEST_CONTEXT if TEST_PATH.search(full_path(ref)) else None
 
 
 def _blocks(view: ArtifactView) -> Iterator[bytes]:
@@ -344,6 +338,8 @@ class SecretsHandler:
             detail["context"] = attributes["context"] = test_path
         if looks:  # what it looks like: for the policy, never a reason to drop it
             detail["looksLike"] = attributes["looksLike"] = looks
+        if third_party(view.ref):  # a published package's own file, usually its documentation
+            detail["origin"] = attributes["origin"] = THIRD_PARTY_ORIGIN
         ctx.recorder.fail(
             "secret.detected",
             Subject.of_artifact(view.ref, locator=f"line {line}"),

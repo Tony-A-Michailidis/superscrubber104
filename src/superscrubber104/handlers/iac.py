@@ -38,7 +38,6 @@ from superscrubber104.handlers.common import (
     read_json,
     read_text,
 )
-from superscrubber104.handlers.offline import deployable
 from superscrubber104.handlers.packages.locked import (
     component,
     distribution_claim,
@@ -88,8 +87,8 @@ def _kind(view: ArtifactView) -> str | None:
         return "terraform.config"
     if _TF_ZIP.match(name) or (_TF_BINARY.match(name) and path.count("/") >= 5):
         return "terraform.provider"
-    if view.size > _LIMIT or not deployable(view.ref):
-        return None
+    # every file wherever it is (installed packages and image layers included), however large:
+    # one too large to read is recorded as not assessed by inspect
     if name == "Chart.yaml":
         return "helm.chart"
     if _COMPOSE.match(lower):

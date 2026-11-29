@@ -283,12 +283,15 @@ def test_manifests_inside_archives_are_checked(tmp_path: Path) -> None:
     chart = b"apiVersion: v2\nname: a\nversion: 1.0.0\ndependencies:\n  - {name: r, version: 1.0.0, repository: 'https://x'}\n"
     files: dict[str, bytes | str] = {
         "deploy.zip": _archive({"k8s/app.yaml": DEPLOYMENT.encode(), "chart/Chart.yaml": chart}),
-        # what is baked into an image layer or installed as a dependency is not applied
+        # what is installed as a dependency is checked too: no hiding place
         "site/node_modules/pkg/deploy.yaml": DEPLOYMENT,
     }
     result = inspect(write(tmp_path / "d", files))
     privileged = _failing(result, "iac.workload.privileged")
-    assert list(privileged) == ["deploy.zip!/k8s/app.yaml#Deployment/web"]
+    assert sorted(privileged) == [
+        "deploy.zip!/k8s/app.yaml#Deployment/web",
+        "site/node_modules/pkg/deploy.yaml#Deployment/web",
+    ]
     gaps = [
         f.subject.display
         for f in result.assessment.findings

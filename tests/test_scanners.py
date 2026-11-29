@@ -628,7 +628,14 @@ def test_static_analysis_of_first_party_code(
     fails = {
         (f.subject.display, f.attributes["scanner"]): f for f in found if f.result is Result.FAIL
     }
-    assert set(fails) == {("app/main.py#line 3", "semgrep"), ("app/main.py#line 1", "bandit")}
+    assert set(fails) == {
+        ("app/main.py#line 3", "semgrep"),
+        ("app/main.py#line 1", "bandit"),
+        ("venv/lib/python3.12/site-packages/lib/mod.py#line 1", "bandit"),  # installed: scanned
+    }
+    installed = fails[("venv/lib/python3.12/site-packages/lib/mod.py#line 1", "bandit")]
+    assert installed.attributes["origin"] == "third-party package"
+    assert "origin" not in fails[("app/main.py#line 1", "bandit")].attributes
     semgrep = fails[("app/main.py#line 3", "semgrep")]
     assert semgrep.severity is Severity.HIGH
     # portable rule ids: never the operator's directory, the same on every host
@@ -642,7 +649,7 @@ def test_static_analysis_of_first_party_code(
     gaps = {f.subject.display for f in found if f.result is Result.NOT_ASSESSED}
     assert gaps == {"old/project.zip"}
     scanned = [a for c in tools.commands("semgrep") if c[0] == "scan" for a in c]
-    assert not any("site-packages" in a for a in scanned)
+    assert any("site-packages" in a for a in scanned)
     assert any(a.endswith("app.ts") for a in scanned) and "--metrics=off" in scanned
     # asked without it, the real Semgrep waits about 100 s on its online version check
     assert ["--version", "--disable-version-check"] in tools.commands("semgrep")

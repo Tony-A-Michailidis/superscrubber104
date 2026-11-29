@@ -35,12 +35,14 @@ from typing import ClassVar
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, ArtifactRef, Severity, Subject
 from superscrubber104.core.policy import PluginPolicy
-from superscrubber104.handlers.common import TEST_CONTEXT, TEST_PATH
+from superscrubber104.handlers.common import (
+    TEST_CONTEXT,
+    TEST_PATH,
+    THIRD_PARTY_ORIGIN,
+    third_party,
+)
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target, files_under
 
-_DEPENDENCY = re.compile(
-    r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git)(/|$)"
-)
 _PROJECT_FILES = ("package.json", "pyproject.toml")
 _SEVERITY = {
     "CRITICAL": Severity.CRITICAL,
@@ -81,9 +83,7 @@ _PRECEDENCE = ("skill", "mcp-server", "mcp-client")
 
 
 def has_skills(analysis: Analysis) -> bool:
-    return any(
-        _target(a.kinds) and not _DEPENDENCY.search(a.ref.display) for a in analysis.artifacts
-    )
+    return any(_target(a.kinds) for a in analysis.artifacts)
 
 
 def _parent(path: str) -> str:
@@ -105,9 +105,7 @@ def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
     top = [a for a in analysis.artifacts if not a.ref.member]
     paths = {a.ref.path for a in top}
     roots: dict[str, set[str]] = {}
-    for artifact in top:
-        if _DEPENDENCY.search(artifact.ref.path):
-            continue
+    for artifact in top:  # installed packages included: what is installed is what runs
         target = _target(artifact.kinds)
         if target == "skill":
             roots.setdefault(_parent(artifact.ref.path), set()).add(target)
@@ -131,13 +129,7 @@ def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
             continue
         held = set().union(*(t for r, t in roots.items() if _inside(r, root)))
         chosen[root] = next(t for t in _PRECEDENCE if t in held)
-    archived = sorted(
-        {
-            a.ref.path
-            for a in analysis.artifacts
-            if a.ref.member and _target(a.kinds) and not _DEPENDENCY.search(a.ref.display)
-        }
-    )
+    archived = sorted({a.ref.path for a in analysis.artifacts if a.ref.member and _target(a.kinds)})
     return chosen, archived
 
 
@@ -314,6 +306,11 @@ class SkillSpector:
                     "target": target,
                     **({"confidence": "low"} if low_confidence else {}),
                     **({"context": TEST_CONTEXT} if test_path else {}),
+                    **(
+                        {"origin": THIRD_PARTY_ORIGIN}
+                        if third_party(ArtifactRef(path or root))
+                        else {}
+                    ),
                 },
                 severity=severity,
                 discriminator=f"{key}:{seen[key]}",

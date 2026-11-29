@@ -1,9 +1,10 @@
 """Offline readiness: what a delivery will try to fetch, report or call once it runs.
 
-This reads the delivery's own code and configuration (source, notebooks, scripts, Dockerfiles,
-Compose and Kubernetes manifests, ``.env`` and settings files). Third-party code (``site-packages``,
-``node_modules``, wheels, image layers) is left out: libraries are full of download code paths
-that the application may never take, so what matters is what the application itself calls.
+This reads all code and configuration (source, notebooks, scripts, Dockerfiles, Compose and
+Kubernetes manifests, ``.env`` and settings files), wherever it is and however large: third-party
+code (``site-packages``, ``node_modules``, wheels, image layers) is checked too, its findings
+marked ``origin: third-party package``, because a tampered library is where a call home would
+hide. Past 8 MiB a file is recorded as not assessed for the rest.
 
 Clear-cut cases are findings here: a snapshot download, ``torch.hub``, ``nltk.download``,
 ``ollama pull``, installs in scripts and Dockerfiles, telemetry switched on, cloud AI hosts and
@@ -22,14 +23,16 @@ from dataclasses import dataclass
 
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
-from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
+from superscrubber104.core.model import UNCLASSIFIED, Severity, Subject, ToolRef
 from superscrubber104.handlers.common import (
     PROSE_CONTEXT,
     TEST_CONTEXT,
     TEST_PATH,
+    THIRD_PARTY_ORIGIN,
     full_path,
     name_of,
     read_text,
+    third_party,
 )
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
@@ -81,11 +84,13 @@ _LOCKFILES = frozenset(
         "pylock.toml",
     ]
 )
-_DEPENDENCY = re.compile(
-    r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git|vendor)/"
+_RULES = (
+    "offline.download.runtime",
+    "offline.telemetry.enabled",
+    "offline.endpoint.cloud-ai",
+    "offline.network.public-service",
+    "offline.endpoint.external",
 )
-_PACKAGE_ARCHIVES = (".whl", ".tgz", ".egg", ".jar", ".nupkg", ".gem", ".crate", ".tar.gz", ".zip")
-_LAYER = re.compile(r"(^|/)(layer\.tar|blobs/sha256/[0-9a-f]{64})$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,34 +294,6 @@ def _role(view: ArtifactView) -> str | None:
     return None
 
 
-_INSTALLED = re.compile(
-    r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git)/"
-)
-
-
-def deployable(ref: ArtifactRef) -> bool:
-    """Configuration someone would apply: anywhere in the delivery, archives included, except
-    inside installed packages and container image layers (what is baked into an image is not
-    applied to the cluster)."""
-    parts = (ref.path, *ref.member)
-    return not any(_INSTALLED.search(f"/{p}") for p in parts) and not any(
-        _LAYER.search(p) for p in parts[:-1]
-    )
-
-
-def first_party(ref: ArtifactRef) -> bool:
-    """The delivery's own files: not third-party packages, not inside packages or image layers."""
-    parts = (ref.path, *ref.member)
-    if any(_DEPENDENCY.search(f"/{p}") for p in parts):
-        return False
-    if ref.member:
-        if ref.path.lower().endswith(_PACKAGE_ARCHIVES) and not ref.path.lower().endswith(".zip"):
-            return False
-        if any(_LAYER.search(p) for p in parts[:-1]):
-            return False
-    return True
-
-
 def _docstrings(text: str) -> set[int]:
     """The lines of a Python file's docstrings: prose, like comments, recorded with that context.
 
@@ -351,7 +328,7 @@ class _Hit:
 
 
 def _ref(key: str, value: str, number: int, prose: bool) -> dict[str, object]:
-    return {key: value, "line": number, **({"context": PROSE_CONTEXT} if prose else {})}
+    return {key: value, "line": number, **({"looksLike": PROSE_CONTEXT} if prose else {})}
 
 
 def _host(host: str, line: int, prose: bool) -> dict[str, object]:
@@ -361,7 +338,7 @@ def _host(host: str, line: int, prose: bool) -> dict[str, object]:
     elif _QUIET_HOSTS.search(host):
         entry["hostKind"] = "local, reserved or documentation host"
     if prose:
-        entry["context"] = PROSE_CONTEXT
+        entry["looksLike"] = PROSE_CONTEXT
     return entry
 
 
@@ -379,14 +356,20 @@ class OfflineHandler:
     kinds: frozenset[str] = frozenset()
 
     def detect(self, artifact: ArtifactView) -> Detection | None:
-        if _role(artifact) and first_party(artifact.ref) and artifact.size <= _LIMIT:
-            return Detection(UNCLASSIFIED, 0)
-        return None
+        # every file of a role, wherever it is: third-party code and image layers included
+        return Detection(UNCLASSIFIED, 0) if _role(artifact) else None
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         role = _role(artifact)
         assert role is not None  # noqa: S101 - only called after detect()
         text = read_text(artifact, _LIMIT)
+        if artifact.size > _LIMIT:  # what lies past the limit is a recorded gap, never skipped
+            ctx.recorder.not_assessed(
+                _RULES,
+                Subject.of_artifact(artifact.ref),
+                tool=TOOL,
+                reason=f"only the first {_LIMIT >> 20} MiB of {artifact.size} bytes was read",
+            )
         hits: dict[tuple[str, str], list[_Hit]] = {}
         if role == "vscode":
             self._vscode(artifact, text, ctx)
@@ -438,6 +421,7 @@ class OfflineHandler:
                         hosts[host] = (number, in_prose)
         self._record(ctx, artifact, hits)
         if hosts:
+            origin = {"origin": THIRD_PARTY_ORIGIN} if third_party(artifact.ref) else {}
             ctx.recorder.fail(
                 "offline.endpoint.external",
                 Subject.of_artifact(artifact.ref),
@@ -445,8 +429,9 @@ class OfflineHandler:
                 detail={
                     "what": f"names {len(hosts)} host(s)",
                     "hosts": [_host(h, n, p) for h, (n, p) in sorted(hosts.items())][:30],
+                    **origin,
                 },
-                attributes={"impact": "informational"},
+                attributes={"impact": "informational", **origin},
             )
         else:
             ctx.recorder.passed("offline.endpoint.external")
@@ -486,10 +471,14 @@ class OfflineHandler:
                 detail["proseLines"] = [h.number for h in found if h.prose][:50]
             if shown.pattern.fix:
                 detail["fix"] = dict(shown.pattern.fix)
-            context = TEST_CONTEXT if test_path else None if code else PROSE_CONTEXT
             attributes = {"impact": shown.pattern.impact, "what": what}
-            if context:  # for the policy to weigh: never a lower severity here
-                detail["context"] = attributes["context"] = context
+            # for the policy to weigh, each on its own: never a lower severity here
+            if test_path:
+                detail["context"] = attributes["context"] = TEST_CONTEXT
+            if not code:
+                detail["looksLike"] = attributes["looksLike"] = PROSE_CONTEXT
+            if third_party(view.ref):
+                detail["origin"] = attributes["origin"] = THIRD_PARTY_ORIGIN
             ctx.recorder.fail(
                 rule,
                 Subject.of_artifact(view.ref, locator=f"line {shown.number}"),

@@ -62,7 +62,7 @@ WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
 WARN            not assessed: malware.detected  [f6490e189d646738]
                 bundle: the check did not run: no malware scanner is configured (plugins.clamav)
 ...
-83 of 214 rules exercised, 316 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
+83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
 verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
 ```
 

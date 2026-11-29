@@ -43,8 +43,30 @@ TEST_PATH = re.compile(
     r"|(^|/)(examples?|samples?)[-_.][^/]*$"
 )
 TEST_CONTEXT = "test or example path"
-# Text that only documents (a comment, a Python docstring): still checked, at low severity
+# Text that only documents (a comment, a Python docstring): checked like code, and marked
 PROSE_CONTEXT = "comment or docstring"
+# Content the delivery did not write: installed packages, virtual environments, vendored code, a
+# package archive's members, an image layer's files, Python's standard library. It is checked like
+# everything else; findings carry the attribute ``origin`` with this value, for the policy to weigh.
+THIRD_PARTY_ORIGIN = "third-party package"
+_DEPENDENCY_DIRS = re.compile(
+    r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git|vendor)(/|$)"
+)
+_PACKAGE_ARCHIVES = (".whl", ".tgz", ".egg", ".jar", ".nupkg", ".gem", ".crate", ".tar.gz")
+_LAYER = re.compile(r"(^|/)(layer\.tar|blobs/sha256/[0-9a-f]{64})$")
+_SYSTEM_PYTHON = re.compile(r"(^|/)usr/(local/)?lib/python3[\d.]*/")
+
+
+def third_party(ref: ArtifactRef) -> bool:
+    """Whether ``ref`` is content the delivery did not write (see THIRD_PARTY_ORIGIN)."""
+    parts = (ref.path, *ref.member)
+    if any(_DEPENDENCY_DIRS.search(p) for p in parts):
+        return True
+    if ref.member and (
+        ref.path.lower().endswith(_PACKAGE_ARCHIVES) or any(_LAYER.search(p) for p in parts[:-1])
+    ):
+        return True
+    return bool(_SYSTEM_PYTHON.search(full_path(ref)))
 
 
 def full_path(ref: ArtifactRef) -> str:

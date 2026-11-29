@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Artifact, Severity, Subject, ToolRef, Unit, UnitKind
+from superscrubber104.handlers.common import THIRD_PARTY_ORIGIN, third_party
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
 _TRUE = frozenset({"1", "true", "yes", "on"})
@@ -155,11 +156,17 @@ def _present_locally(model: str, artifacts: Sequence[Artifact], units: Sequence[
     return False
 
 
+def _origin(artifact: Artifact) -> dict[str, str]:
+    """Marks installed and vendored code, for the policy to weigh; it is checked all the same."""
+    return {"origin": THIRD_PARTY_ORIGIN} if third_party(artifact.ref) else {}
+
+
 def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Context) -> None:
     recorder = ctx.recorder
     settings = _settings(artifacts)
     users: dict[str, Artifact] = {}
-    for artifact in artifacts:
+    # the delivery's own code is named when it uses the library; installed code otherwise
+    for artifact in sorted(artifacts, key=lambda a: third_party(a.ref)):
         libraries = _offline(artifact).get("libraries")
         for library in libraries if isinstance(libraries, list) else []:
             users.setdefault(str(library), artifact)
@@ -175,8 +182,8 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             need.rule,
             Subject.of_artifact(user.ref),
             tool=TOOL,
-            detail={"what": need.what, "fix": dict(need.fix)},
-            attributes={"impact": need.impact, "what": need.what},
+            detail={"what": need.what, "fix": dict(need.fix), **_origin(user)},
+            attributes={"impact": need.impact, "what": need.what, **_origin(user)},
             severity=need.severity,
             discriminator=need.what,
         )
@@ -187,7 +194,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             model = str(ref.get("id")) if isinstance(ref, dict) else ""
             if not model or _present_locally(model, artifacts, units):
                 continue
-            prose = ref.get("context")  # named only in a comment or docstring: policy weighs it
+            prose = ref.get("looksLike")  # named only in a comment or docstring: policy weighs it
             recorder.fail(
                 "offline.download.runtime",
                 Subject.of_artifact(artifact.ref, locator=f"line {ref.get('line')}"),
@@ -196,12 +203,14 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                     "what": "loads a model or dataset from the hub that is not in the delivery",
                     "model": model,
                     "fix": {"HF_HUB_OFFLINE": "1"},
-                    **({"context": prose} if prose else {}),
+                    **({"looksLike": prose} if prose else {}),
+                    **_origin(artifact),
                 },
                 attributes={
                     "impact": "will-break",
                     "what": "hub model not delivered",
-                    **({"context": prose} if prose else {}),
+                    **({"looksLike": prose} if prose else {}),
+                    **_origin(artifact),
                 },
                 discriminator=f"hub:{model}",
             )
@@ -217,7 +226,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             if (name, tag) in names or tag in digests:
                 recorder.passed("offline.registry.external")
                 continue
-            prose = entry.get("context")  # named only in a comment: policy weighs it
+            prose = entry.get("looksLike")  # named only in a comment: policy weighs it
             recorder.fail(
                 "offline.registry.external",
                 Subject.of_artifact(artifact.ref, locator=f"line {entry.get('line')}"),
@@ -225,12 +234,14 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                 detail={
                     "image": reference,
                     "registry": _registry(name),
-                    **({"context": prose} if prose else {}),
+                    **({"looksLike": prose} if prose else {}),
+                    **_origin(artifact),
                 },
                 attributes={
                     "impact": "will-break",
                     "what": "image not delivered",
-                    **({"context": prose} if prose else {}),
+                    **({"looksLike": prose} if prose else {}),
+                    **_origin(artifact),
                 },
                 discriminator=reference,
             )

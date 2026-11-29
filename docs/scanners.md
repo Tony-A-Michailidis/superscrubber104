@@ -185,7 +185,7 @@ plugins:
     timeout: 1h
 ```
 
-superscrubber104 runs `semgrep scan --config <rules> --json --output <file> --metrics=off --disable-version-check --quiet [args...] <files...>` over the delivery's own top-level source files, scripts, MCP servers, agent hooks and model custom code, in batches. Third-party code under `site-packages`, `node_modules` and virtual environments is left out; the vulnerability scan covers it.
+superscrubber104 runs `semgrep scan --config <rules> --json --output <file> --metrics=off --disable-version-check --quiet [args...] <files...>` over every source file on disk, in batches: the delivery's own source, scripts, MCP servers and clients, agent hooks and model custom code, and third-party code under `site-packages`, `node_modules` and virtual environments, marked `origin: third-party package`. Source inside archives is recorded as not assessed.
 
 Each finding has the attributes `scanner`, `ruleId` and `category`. `ruleId` is the rule's own id. Semgrep prefixes ids with the directory the rules were loaded from (`home.user.tools.semgrep.rules.python.lang...`); superscrubber104 removes that prefix, so the evidence does not carry the operator's directory and a rule has the same id on every host. `category` comes from the rule's metadata (`security`, `correctness`, `maintainability`, `best-practice`, ...); every Bandit finding is `security`.
 
@@ -212,8 +212,9 @@ superscrubber104 never lowers a finding's severity or drops a finding because of
 | Attribute | Value | On |
 |---|---|---|
 | `context` | `test or example path` | secrets, offline checks, MCP server capabilities, SkillSpector, Semgrep, Bandit |
-| `context` | `third-party package` | secrets |
-| `context` | `comment or docstring` | offline checks (endpoints, hub models, images) |
+| `origin` | `third-party package` | secrets, offline checks, MCP server capabilities, SkillSpector, Semgrep, Bandit |
+| `looksLike` | `comment or docstring` | offline checks (endpoints, hub models, images, hosts) |
+| `mcpEvidence` | `mention` | MCP server capabilities of a JavaScript file that names the server SDK without importing it |
 | `context` | `root filesystem` | archive links and setuid bits in an image layer or rootfs |
 | `looksLike` | `placeholder or example`, `Hugging Face evaluation receipt` | secrets |
 | `confidence` | `low` (and the scanner's own values) | SkillSpector, Semgrep, Bandit |
@@ -227,7 +228,7 @@ rules:
     where: { looksLike: "placeholder or example" }
     disposition: warn                  # still recorded, still in the report
   - rule: "offline.*"
-    where: { context: "comment or docstring" }
+    where: { looksLike: "comment or docstring" }
     disposition: warn
 ```
 
@@ -246,7 +247,7 @@ plugins:
     args: ["--skip", "B101"]               # optional: your site's choices
 ```
 
-superscrubber104 runs `bandit -f json -q -o <file> [args...] <files...>` over the same first-party Python files. Bandit's severity is used as it is; its confidence is the attribute `confidence`.
+superscrubber104 runs `bandit -f json -q -o <file> [args...] <files...>` over the same Python files, third-party ones included. Bandit's severity is used as it is; its confidence is the attribute `confidence`.
 
 Static-analysis findings are `sast.finding` at the severity the tool reports. Many sites treat them as a review item rather than a blocker:
 
@@ -285,7 +286,7 @@ plugins:
     # files: {exfiltration.yar: "…"}
 ```
 
-What superscrubber104 scans, each as a folder: every agent skill (a folder with a `SKILL.md`), and the package root of every MCP server and MCP client (the nearest folder above the code with a `package.json` or `pyproject.toml`). Each finding has the attribute `target` (`skill`, `mcp-server` or `mcp-client`) for policy `where` clauses. A client application is scanned whole, which can take a long time for a large one. A folder inside another one being scanned is covered by it; dependencies (`node_modules`, virtual environments) are left out; skills inside an archive are recorded as not assessed. For each folder:
+What superscrubber104 scans, each as a folder: every agent skill (a folder with a `SKILL.md`), and the package root of every MCP server and MCP client (the nearest folder above the code with a `package.json` or `pyproject.toml`). Each finding has the attribute `target` (`skill`, `mcp-server` or `mcp-client`) for policy `where` clauses. A client application is scanned whole, which can take a long time for a large one. A folder inside another one being scanned is covered by it. Skills and servers installed as dependencies (`node_modules`, virtual environments) are scanned too, marked `origin: third-party package`: what is installed is what runs. Skills inside an archive are recorded as not assessed. For each folder:
 
 ```
 skillspector scan <folder> --format json [--yara-rules-dir <database>] [args...] --no-llm

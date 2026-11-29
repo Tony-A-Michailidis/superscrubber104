@@ -1,10 +1,11 @@
-"""Static analysis of first-party code: Semgrep (many languages) and Bandit (Python).
+"""Static analysis of every source file: Semgrep (many languages) and Bandit (Python).
 
-What is scanned is the delivery's own code: source files, scripts, agent hooks and skills, MCP
-servers and model custom code (``modeling_*.py``), as top-level files. Third-party code under
-``site-packages``, ``node_modules`` and virtual environments is left out: it is covered by the
-vulnerability scan, and static analysis of other people's libraries is noise. Source inside an
-archive that is not a package or an image (a zipped project) is recorded as not assessed.
+What is scanned is all source on disk: the delivery's own files, scripts, agent hooks and skills,
+MCP servers and clients, model custom code (``modeling_*.py``) and third-party code in
+``site-packages``, ``node_modules`` and virtual environments too, whose findings carry
+``origin: third-party package`` for the policy to weigh. A tampered library is exactly where a
+payload would hide. Source inside any archive (a zipped project, a wheel, an npm tarball, an image)
+is recorded as not assessed until static analysis reaches inside archives.
 
 Semgrep is given only local rules, from the pinned rules directory, with metrics and the version
 check off; it never fetches rules from a registry. Bandit uses its built-in tests.
@@ -20,13 +21,14 @@ from typing import ClassVar
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, Severity, Subject
 from superscrubber104.core.policy import PluginPolicy
-from superscrubber104.handlers.common import TEST_CONTEXT, TEST_PATH
+from superscrubber104.handlers.common import (
+    TEST_CONTEXT,
+    TEST_PATH,
+    THIRD_PARTY_ORIGIN,
+    third_party,
+)
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target, files_under
 
-_DEPENDENCY = re.compile(
-    r"(^|/)(site-packages|dist-packages|node_modules|\.venv|venv|\.tox|__pycache__|\.git)(/|$)"
-)
-_PACKAGE_KINDS = ("python.wheel", "python.sdist", "npm.tarball", "container.image.archive")
 _SOURCE_KINDS = (
     "source.",
     "executable.script",
@@ -44,13 +46,11 @@ def _is_source(kinds: Sequence[str]) -> bool:
 def source_targets(
     analysis: Analysis, targets: Sequence[Target], suffixes: tuple[str, ...] | None = None
 ) -> list[Target]:
-    """First-party source among the top-level files."""
+    """Every source file among the top-level files, third-party code included (marked origin)."""
     by_path = {t.ref.path: t for t in targets}
     chosen = []
     for artifact in analysis.artifacts:
         if artifact.ref.member or not _is_source(artifact.kinds):
-            continue
-        if _DEPENDENCY.search(artifact.ref.path):
             continue
         if suffixes and not artifact.ref.path.lower().endswith(suffixes):
             continue
@@ -60,22 +60,13 @@ def source_targets(
 
 
 def has_source(analysis: Analysis) -> bool:
-    return any(
-        _is_source(a.kinds) and not _DEPENDENCY.search(a.ref.path) for a in analysis.artifacts
-    )
+    return any(_is_source(a.kinds) for a in analysis.artifacts)
 
 
 def archived_source(analysis: Analysis) -> list[str]:
-    """Top-level archives (not packages or images) that hold source code."""
-    kinds = {a.ref.path: a.kinds for a in analysis.artifacts if not a.ref.member}
-    holders = {
-        a.ref.path
-        for a in analysis.artifacts
-        if a.ref.member and _is_source(a.kinds) and not _DEPENDENCY.search(a.ref.member[-1])
-    }
-    return sorted(
-        p for p in holders if not any(k.startswith(_PACKAGE_KINDS) for k in kinds.get(p, ()))
-    )
+    """Top-level archives that hold source code: packages and images too. Static analysis does
+    not reach inside archives yet, so each is recorded as not assessed, never left out."""
+    return sorted({a.ref.path for a in analysis.artifacts if a.ref.member and _is_source(a.kinds)})
 
 
 def _list(value: object) -> list[object]:
@@ -160,6 +151,7 @@ class _Sast:
                             if TEST_PATH.search(target.ref.display)
                             else {}
                         ),
+                        **({"origin": THIRD_PARTY_ORIGIN} if third_party(target.ref) else {}),
                     },
                     severity=severity,
                     discriminator=f"{self.name}:{result['rule']}:{result['line']}",
