@@ -386,3 +386,37 @@ def test_lockfiles_inside_archives_still_form_units(tmp_path: Path) -> None:
     unit = _unit(result, "go-environment")
     assert unit.root.display == "source.zip!/app/go.sum"
     assert (unit.attributes["resolved"], unit.attributes["hashChecked"]) == (1, 1)
+
+
+def test_a_jar_whose_identity_is_unknown_is_a_gap_and_shaded_libraries_are_listed(
+    tmp_path: Path,
+) -> None:
+    """No identity means no vulnerability match: that is a recorded gap, never an unknown left
+    silent. A shaded jar's merged libraries are components, so they are checked too."""
+    manifest = {"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\n"}
+
+    def props(group: str, name: str, version: str) -> dict[str, bytes]:
+        body = f"groupId={group}\nartifactId={name}\nversion={version}\n".encode()
+        return {f"META-INF/maven/{group}/{name}/pom.properties": body}
+
+    files: dict[str, bytes | str] = {
+        "lib/bare.jar": _zip({**manifest, "a/B.class": b"\xca\xfe"}),
+        "lib/fat.jar": _zip(
+            {**manifest, **props("org.example", "a", "1.0"), **props("org.other", "b", "2.0")}
+        ),
+        "lib/padded.jar": _zip(
+            {**manifest, "META-INF/maven/x/y/pom.properties": b"groupId=x\n" + b"#" * (70 << 10)}
+        ),
+    }
+    result = inspect(write(tmp_path / "d", files))
+    gaps = {
+        f.subject.display: str(f.not_assessed_reason)
+        for f in result.assessment.findings
+        if f.rule == "vuln.component.known" and f.result is Result.NOT_ASSESSED
+    }
+    assert set(gaps) == set(files)
+    assert "no pom.properties" in gaps["lib/bare.jar"]
+    assert "shaded" in gaps["lib/fat.jar"]
+    assert "larger than" in gaps["lib/padded.jar"]
+    purls = {c.purl for c in result.analysis.components}
+    assert {"pkg:maven/org.example/a@1.0", "pkg:maven/org.other/b@2.0"} <= purls

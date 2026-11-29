@@ -116,8 +116,18 @@ def _properties(text: str) -> dict[str, str]:
     return out
 
 
-def _jar_identity(view: ArtifactView) -> tuple[Coordinates | None, bool, str | None]:
-    """(coordinates from the jar's own pom.properties, whether it is signed, a read error)."""
+@dataclass(frozen=True)
+class _JarIdentity:
+    coordinates: Coordinates | None  # the jar's own identity, when exactly one is recorded
+    signed: bool
+    problem: str | None  # why its identity is unknown: a recorded gap, never left silent
+    embedded: tuple[Coordinates, ...] = ()  # every library recorded inside it (shaded jars)
+
+
+def _jar_identity(view: ArtifactView) -> _JarIdentity:
+    """The jar's identity from its pom.properties, and every identity recorded inside it."""
+    found: list[Coordinates] = []
+    unreadable: list[str] = []
     try:
         with view.open() as stream, zipfile.ZipFile(stream) as archive:
             names = archive.namelist()
@@ -127,16 +137,34 @@ def _jar_identity(view: ArtifactView) -> tuple[Coordinates | None, bool, str | N
                 for n in names
                 if n.startswith("META-INF/maven/") and n.endswith("/pom.properties")
             ]
-            # A shaded jar carries the pom.properties of everything merged into it: no single
-            # identity can be read from those.
-            if len(poms) != 1 or archive.getinfo(poms[0]).file_size > _PROPERTIES_LIMIT:
-                return None, signed, None
-            props = _properties(archive.read(poms[0]).decode("utf-8", "replace"))
+            for pom in poms:
+                if archive.getinfo(pom).file_size > _PROPERTIES_LIMIT:
+                    unreadable.append(f"{pom} is larger than {_PROPERTIES_LIMIT} bytes")
+                    continue
+                props = _properties(archive.read(pom).decode("utf-8", "replace"))
+                if props.get("groupId") and props.get("artifactId") and props.get("version"):
+                    found.append(
+                        Coordinates(props["groupId"], props["artifactId"], props["version"])
+                    )
+                else:
+                    unreadable.append(f"{pom} lacks groupId, artifactId or version")
     except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, NotImplementedError) as exc:
-        return None, False, str(exc)[:300]
-    if props.get("groupId") and props.get("artifactId") and props.get("version"):
-        return Coordinates(props["groupId"], props["artifactId"], props["version"]), signed, None
-    return None, signed, None
+        return _JarIdentity(None, False, f"the jar could not be read: {exc}"[:300])
+    embedded = tuple(sorted(set(found), key=lambda c: (c.group, c.artifact, c.version)))
+    if len(poms) == 1 and len(found) == 1:
+        return _JarIdentity(found[0], signed, None, embedded)
+    if not poms:
+        problem = "the jar records no pom.properties"
+    elif len(poms) > 1:
+        # a shaded jar: everything merged into it is listed, but its own identity is unknown
+        problem = (
+            f"the jar records {len(poms)} pom.properties (shaded); its own identity is unknown"
+        )
+    else:
+        problem = "; ".join(unreadable)
+    if unreadable and len(poms) > 1:
+        problem += "; " + "; ".join(unreadable)
+    return _JarIdentity(None, signed, problem[:300], embedded)
 
 
 def _kind(view: ArtifactView) -> str | None:
@@ -229,11 +257,16 @@ class JvmHandler:
 
     def _artifact(self, view: ArtifactView, ctx: Context, kind: str) -> Inspection:
         coordinates, signed, error = None, False, None
+        embedded: tuple[Coordinates, ...] = ()
         if kind == "java.archive":
-            coordinates, signed, error = _jar_identity(view)
+            identity = _jar_identity(view)
+            coordinates, signed, error = identity.coordinates, identity.signed, identity.problem
+            embedded = identity.embedded
         else:
             try:
                 coordinates = pom_coordinates(read_bytes(view, _POM_LIMIT))
+                if coordinates is None:
+                    error = "the pom does not give groupId, artifactId and version"
             except TooLarge as exc:
                 error = str(exc)
         path = full_path(view.ref)
@@ -257,8 +290,14 @@ class JvmHandler:
                 ctx.recorder.passed("package.checksum-mismatch")
         if coordinates is None and kind == "java.archive" and (pom := _maven_layout_pom(path)):
             sibling = view.resolve(pom)  # a jar without pom.properties, beside its pom
-            if sibling is not None and sibling.size <= _POM_LIMIT:
+            if sibling is None:
+                error = f"{error}; no pom beside it" if error else "no pom beside it"
+            elif sibling.size > _POM_LIMIT:
+                error = f"{error}; the pom beside it is larger than {_POM_LIMIT} bytes"
+            else:
                 coordinates = pom_coordinates(read_bytes(sibling, _POM_LIMIT))
+                if coordinates is not None:
+                    error = None
         metadata = {
             "group": coordinates.group if coordinates else None,
             "artifact": coordinates.artifact if coordinates else None,
@@ -266,11 +305,25 @@ class JvmHandler:
             "signedJar": signed if kind == "java.archive" else None,
             "error": error,
         }
+        # every library recorded inside the jar is a component, so it is checked for known
+        # vulnerabilities too (a shaded jar hides its dependencies otherwise)
+        inner = tuple(
+            component(view, c.artifact, c.version, maven_purl(c))
+            for c in embedded
+            if c != coordinates
+        )
         if coordinates is None:
-            return Inspection(kind=kind, metadata={"maven": metadata})
+            # no identity, no vulnerability match: a recorded gap, never an unknown left silent
+            ctx.recorder.not_assessed(
+                ("vuln.component.known",),
+                Subject.of_artifact(view.ref),
+                tool=TOOL,
+                reason=f"its Maven identity is unknown: {error or 'not recorded'}"[:300],
+            )
+            return Inspection(kind=kind, metadata={"maven": metadata}, components=inner)
         purl = maven_purl(coordinates)
         components = (
-            (component(view, coordinates.artifact, coordinates.version, purl),)
+            (component(view, coordinates.artifact, coordinates.version, purl), *inner)
             if kind == "java.archive"
             else ()
         )
