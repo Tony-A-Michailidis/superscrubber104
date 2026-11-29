@@ -218,12 +218,15 @@ def _tar(dirs: list[str], links: dict[str, str], files: dict[str, int]) -> bytes
 
 
 def test_root_filesystem_links_and_setuid(tmp_path: Path) -> None:
-    # Base images use absolute links and setuid binaries; inside a rootfs that is normal.
+    # Base images use absolute links and setuid binaries. Inside a rootfs that is usual, but it
+    # is recorded all the same, at the rule's severity, with the context for the policy.
     rootfs = _tar(["bin", "etc", "usr", "lib"], {"bin/sh": "/bin/busybox"}, {"bin/busybox": 0o4755})
     found = findings_of(inspect(write(tmp_path / "d", {"rootfs.tar": rootfs})))
-    assert "archive.member.link-escape" not in found
+    [link] = found["archive.member.link-escape"]
     [setuid] = found["archive.member.setuid"]
-    assert setuid.severity is Severity.LOW
+    for finding in (link, setuid):
+        assert finding.severity is not Severity.LOW
+        assert finding.attributes["context"] == "root filesystem"
 
     # The same link in an ordinary archive points out of it.
     plain = _tar(["app"], {"app/escape": "/etc/passwd"}, {"app/run": 0o755})

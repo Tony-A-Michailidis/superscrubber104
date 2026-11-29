@@ -342,8 +342,8 @@ def test_capability_noise_is_kept_quiet(tmp_path: Path) -> None:
     assert not any(path in ("servers/quiet.ts", "servers/quiet.py") for path, _ in capabilities)
     assert ("servers/token.ts", "credentials") in capabilities
     shell = capabilities[("servers/tests/test_ops.py", "shell")]
-    assert shell.severity is Severity.LOW
-    assert shell.detail["context"] == "test or example path"
+    assert shell.severity is Severity.HIGH  # a test that starts a shell still starts one
+    assert shell.attributes["context"] == "test or example path"
 
 
 def test_an_mcp_client_is_recorded_as_a_client(tmp_path: Path) -> None:
@@ -354,7 +354,9 @@ def test_an_mcp_client_is_recorded_as_a_client(tmp_path: Path) -> None:
         "app/client.py": "from mcp import ClientSession, MCPError\n"
         "from mcp.client.stdio import stdio_client\n"
         "from mcp.client.streamable_http import streamable_http_client\n" + run,
-        "app/types_only.py": "from mcp.types import CallToolResult\n" + run,
+        # no clear client evidence: may be a server, so it gets the server checks
+        "srv/types_only.py": "from mcp.types import CallToolResult\n" + run,
+        "srv/bare.py": "import mcp\nserver = mcp.server.Server('x')\n" + run,
         "app/fast_client.py": "from fastmcp import Client\n" + run,
         "web/client.ts": 'import { Client } from "@modelcontextprotocol/sdk/client/index.js";\n'
         'import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";\n',

@@ -39,7 +39,6 @@ from superscrubber104.core.model import (
     ArtifactRef,
     Component,
     EntryType,
-    Severity,
     Subject,
     ToolRef,
     UnitClaim,
@@ -59,6 +58,7 @@ RUNTIME = ToolRef(
     __version__,
     {"python": platform.python_version(), "zstd": "yes" if ZSTD else "no"},
 )
+ROOTFS_CONTEXT = "root filesystem"
 _ROOTFS_DIRS = frozenset(
     {"bin", "sbin", "etc", "usr", "lib", "lib64", "var", "opt", "root", "home"}
 )
@@ -357,19 +357,18 @@ class Analyzer:
                     deferred.append(("archive.member.setuid", ref, {"mode": oct(member.mode)}))
                 self._member(ref, member, depth, budget)
 
-        # In a root filesystem (an image layer, a rootfs tarball) a link target resolves inside
-        # that filesystem, so it cannot escape it, and setuid binaries such as passwd are normal.
+        # In a root filesystem (an image layer, a rootfs tarball) a link target usually resolves
+        # inside that filesystem and setuid binaries such as passwd are normal. Recorded all the
+        # same, at the rule's severity, with the context for the policy to weigh.
         rootfs = len(top_level & _ROOTFS_DIRS) >= 3
         for rule, ref, detail in deferred:
-            if rootfs and rule == "archive.member.link-escape":
-                continue
             failed[rule] += 1
             recorder.fail(
                 rule,
                 Subject.of_artifact(ref),
                 tool=TOOL,
-                detail=detail | ({"context": "root filesystem"} if rootfs else {}),
-                severity=Severity.LOW if rootfs else None,
+                detail=detail | ({"context": ROOTFS_CONTEXT} if rootfs else {}),
+                attributes={"context": ROOTFS_CONTEXT} if rootfs else None,
             )
         for rule in ARCHIVE_MEMBER_RULES:
             recorder.passed(rule, total - failed[rule])

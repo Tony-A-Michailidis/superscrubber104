@@ -91,7 +91,8 @@ def test_unresolvable_and_mismatched_requirements(tmp_path: Path) -> None:
     assert result.assessment.summary.verdict is Verdict.REFUSED
     unresolvable = {f.detail["kind"]: f for f in found["python.environment.unresolvable"]}
     assert [m["name"] for m in unresolvable["required"].detail["missing"]] == ["missinglib"]
-    assert unresolvable["conditional"].severity is Severity.LOW
+    assert unresolvable["conditional"].severity is Severity.HIGH  # not lowered: kind says so
+    assert unresolvable["conditional"].attributes["kind"] == "conditional"
     assert unresolvable["required"].severity is Severity.HIGH
 
 
@@ -253,7 +254,8 @@ def test_installed_environment(tmp_path: Path) -> None:
     assert env.attributes["packages"] == ["requests==2.32.3"]
     assert env.attributes["virtualenv"]["version"] == "3.12.4"
     [pth] = findings_of(result)["python.package.pth-file"]
-    assert pth.severity is Severity.INFO  # the standard setuptools file
+    # the standard setuptools file runs code at start-up like any other: its name is noted
+    assert pth.severity is Severity.HIGH and pth.attributes["knownName"] == "true"
     assert [c.purl for c in result.analysis.components if c.type is ComponentType.LIBRARY] == [
         "pkg:pypi/requests@2.32.3"
     ]

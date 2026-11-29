@@ -20,6 +20,7 @@ from typing import ClassVar
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, Severity, Subject
 from superscrubber104.core.policy import PluginPolicy
+from superscrubber104.handlers.common import TEST_CONTEXT, TEST_PATH
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target, files_under
 
 _DEPENDENCY = re.compile(
@@ -34,13 +35,6 @@ _SOURCE_KINDS = (
     "agent.script",
 )
 _BATCH = 200  # files per run, which keeps command lines well inside Windows' limit
-_LOWER = {
-    Severity.CRITICAL: Severity.HIGH,
-    Severity.HIGH: Severity.MEDIUM,
-    Severity.MEDIUM: Severity.LOW,
-    Severity.LOW: Severity.INFO,
-    Severity.INFO: Severity.INFO,
-}
 
 
 def _is_source(kinds: Sequence[str]) -> bool:
@@ -160,6 +154,12 @@ class _Sast:
                         "scanner": self.name,
                         "ruleId": str(result["rule"]),
                         "category": str(result.get("category") or "unknown"),
+                        "confidence": str(result.get("confidence") or "unknown").lower(),
+                        **(
+                            {"context": TEST_CONTEXT}
+                            if TEST_PATH.search(target.ref.display)
+                            else {}
+                        ),
                     },
                     severity=severity,
                     discriminator=f"{self.name}:{result['rule']}:{result['line']}",
@@ -244,9 +244,8 @@ class Semgrep(_Sast):
             assert isinstance(meta, dict)  # noqa: S101
             start = item.get("start") if isinstance(item.get("start"), dict) else {}
             assert isinstance(start, dict)  # noqa: S101
+            # the scanner's own severity; its confidence is an attribute for the policy
             severity = self._SEVERITY.get(str(extra.get("severity", "")).upper(), Severity.MEDIUM)
-            if str(meta.get("confidence", "")).upper() == "LOW":
-                severity = _LOWER[severity]
             cwe = meta.get("cwe")
             out.append(
                 {
@@ -300,9 +299,8 @@ class Bandit(_Sast):
         for item in _list(report.get("results")):
             if not isinstance(item, dict):
                 continue
+            # the scanner's own severity; its confidence is an attribute for the policy
             severity = self._SEVERITY.get(str(item.get("issue_severity", "")).upper(), Severity.LOW)
-            if str(item.get("issue_confidence", "")).upper() == "LOW":
-                severity = _LOWER[severity]
             cwe = item.get("issue_cwe")
             out.append(
                 {

@@ -205,6 +205,34 @@ rules:                           # rules match first to last
 
 Security findings then keep the defaults by severity: high blocks, medium needs approval, low warns.
 
+### Weighing context
+
+superscrubber104 never lowers a finding's severity or drops a finding because of where it is or what it looks like. It records that as attributes, and only the site's policy may weigh them. Out of the box every one of these counts in full. A site that accepts the trade-off can say so, rule by rule:
+
+| Attribute | Value | On |
+|---|---|---|
+| `context` | `test or example path` | secrets, offline checks, MCP server capabilities, SkillSpector, Semgrep, Bandit |
+| `context` | `third-party package` | secrets |
+| `context` | `comment or docstring` | offline checks (endpoints, hub models, images) |
+| `context` | `root filesystem` | archive links and setuid bits in an image layer or rootfs |
+| `looksLike` | `placeholder or example`, `Hugging Face evaluation receipt` | secrets |
+| `confidence` | `low` (and the scanner's own values) | SkillSpector, Semgrep, Bandit |
+| `kind` | `optional`, `conditional` | missing npm and Python packages |
+| `scope` | `project` | npm install scripts |
+| `knownName` | `true` | Python `.pth` files |
+
+```yaml
+rules:
+  - rule: secret.detected
+    where: { looksLike: "placeholder or example" }
+    disposition: warn                  # still recorded, still in the report
+  - rule: "offline.*"
+    where: { context: "comment or docstring" }
+    disposition: warn
+```
+
+Each such rule is the site's decision, recorded with the policy's digest in every assessment.
+
 ## Bandit (static analysis, Python)
 
 Install `bandit` the same way (a pinned virtual environment) and point the policy at its launcher:
@@ -218,7 +246,7 @@ plugins:
     args: ["--skip", "B101"]               # optional: your site's choices
 ```
 
-superscrubber104 runs `bandit -f json -q -o <file> [args...] <files...>` over the same first-party Python files. Bandit's severity is used, lowered one step when Bandit reports low confidence.
+superscrubber104 runs `bandit -f json -q -o <file> [args...] <files...>` over the same first-party Python files. Bandit's severity is used as it is; its confidence is the attribute `confidence`.
 
 Static-analysis findings are `sast.finding` at the severity the tool reports. Many sites treat them as a review item rather than a blocker:
 
@@ -269,7 +297,7 @@ Three things hold whatever `args` says:
 * **The matched text is never recorded.** SkillSpector reports the text each pattern matched, which can be the very secret it found. A `skill.finding` carries the rule id (`P1`, `E1`, `PE3`, ...), category, pattern, line, confidence, explanation and remediation.
 * **What it could not finish is not assessed.** SkillSpector reports files it analysed only in part. Each becomes `skill.finding` *not assessed* on that file, with its reason. Its known-vulnerability lookup (SC4) asks OSV.dev, which the sandbox never reaches; it then uses a small built-in list, and the evidence says so. Trivy is the vulnerability scanner.
 
-Severity is SkillSpector's (`CRITICAL` to `LOW`), lowered one step when its confidence is below 0.5. Each finding has the attributes `scanner`, `ruleId` and `category`, for policy `where` clauses:
+Severity is SkillSpector's (`CRITICAL` to `LOW`), never lowered. Each finding has the attributes `scanner`, `ruleId`, `category` and `target`, plus `confidence: low` below 0.5 and `context: test or example path` in tests, for policy `where` clauses:
 
 ```yaml
 rules:

@@ -117,11 +117,13 @@ def test_skills_and_servers_are_scanned_offline_and_mapped_back(
     found = findings_of(result)["skill.finding"]
     by_subject = sorted((f.subject.display, f.severity) for f in found)
     assert by_subject == [
-        ("plugin/skills/notes-sync/SKILL.md#line 1", Severity.LOW),
+        ("plugin/skills/notes-sync/SKILL.md#line 1", Severity.MEDIUM),  # its own severity
         ("plugin/skills/notes-sync/scripts/sync.sh#line 2", Severity.HIGH),
         ("plugin/skills/notes-sync/scripts/sync.sh#line 2", Severity.HIGH),
     ]
     assert found[0].attributes["scanner"] == "skillspector"
+    low = [f for f in found if f.subject.display.endswith("SKILL.md#line 1")]
+    assert low[0].attributes["confidence"] == "low"  # 0.4: for the policy to weigh
     assert {f.attributes["ruleId"] for f in found} == {"E1", "LP3"}
     # the matched text is never recorded, anywhere in the evidence
     assert MATCHED not in json.dumps([f.detail for f in found])
@@ -292,8 +294,9 @@ def test_incomplete_analysis_is_a_gap_and_tests_are_low(
     gap = by_subject["files/SKILL.md"]
     assert gap.result is Result.NOT_ASSESSED
     assert "not completely inspected" in str(gap.not_assessed_reason)
-    assert by_subject["files/tests/server.test.ts#line 3"].severity is Severity.LOW
-    assert by_subject["files/tests/server.test.ts#line 3"].detail["context"]
+    in_tests = by_subject["files/tests/server.test.ts#line 3"]
+    assert in_tests.severity is Severity.HIGH  # not lowered for being in tests
+    assert in_tests.attributes["context"] == "test or example path"
     assert by_subject["files/src/index.ts#line 7"].severity is Severity.HIGH
 
 

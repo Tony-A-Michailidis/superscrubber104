@@ -49,13 +49,6 @@ _SEVERITY = {
     "LOW": Severity.LOW,
     "INFO": Severity.INFO,
 }
-_LOWER = {
-    Severity.CRITICAL: Severity.HIGH,
-    Severity.HIGH: Severity.MEDIUM,
-    Severity.MEDIUM: Severity.LOW,
-    Severity.LOW: Severity.INFO,
-    Severity.INFO: Severity.INFO,
-}
 _TEXT = 300  # explanation and remediation are kept, truncated; the matched text never is
 # Issues that say an analysis was incomplete (AE1: "Incomplete referenced artifact analysis")
 _INCOMPLETE = frozenset({"AE1"})
@@ -284,15 +277,12 @@ class SkillSpector:
                     + (_str(issue.get("explanation")) or "a referenced artifact")[:_TEXT],
                 )
                 continue
+            # SkillSpector's own severity, as it reported it. Its confidence, and whether the file
+            # is a test or example, are recorded for the policy to weigh; neither lowers it here.
             severity = _SEVERITY.get(str(issue.get("severity", "")).upper(), Severity.MEDIUM)
             confidence = issue.get("confidence")
-            if isinstance(confidence, int | float) and confidence < 0.5:
-                severity = _LOWER[severity]
-            # a server's or skill's own tests and examples: recorded, at low severity, as for
-            # secrets and MCP server capabilities
+            low_confidence = isinstance(confidence, int | float) and confidence < 0.5
             test_path = path is not None and bool(TEST_PATH.search(path))
-            if test_path:
-                severity = Severity.LOW
             if path is not None:
                 flagged.add(path)
                 subject = Subject.of_artifact(
@@ -322,6 +312,8 @@ class SkillSpector:
                     "ruleId": rule,
                     "category": _str(issue.get("category")) or "unknown",
                     "target": target,
+                    **({"confidence": "low"} if low_confidence else {}),
+                    **({"context": TEST_CONTEXT} if test_path else {}),
                 },
                 severity=severity,
                 discriminator=f"{key}:{seen[key]}",

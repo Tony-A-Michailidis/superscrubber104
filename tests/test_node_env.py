@@ -67,7 +67,8 @@ def test_offline_mirror_of_tarballs(tmp_path: Path) -> None:
     found = findings_of(result)
     unresolvable = {f.detail["kind"]: f for f in found["node.environment.unresolvable"]}
     assert [m["name"] for m in unresolvable["required"].detail["missing"]] == ["absent"]
-    assert unresolvable["optional"].severity is Severity.LOW
+    assert unresolvable["optional"].severity is Severity.HIGH  # not lowered: kind says optional
+    assert unresolvable["optional"].attributes["kind"] == "optional"
     env = _env(result, "app")
     assert any(
         m.role == "tarball" and m.artifact.path == "mirror/left-pad-1.3.0.tgz" for m in env.members
@@ -103,7 +104,9 @@ def test_install_scripts(tmp_path: Path) -> None:
     }
     found = findings_of(inspect(write(tmp_path / "d", files)))
     scripts = {f.subject.display: f for f in found["npm.package.install-script"]}
-    assert scripts["app/package.json"].severity is Severity.LOW  # the project's own script
+    # the project's own script runs at install time just the same: same severity, its scope says whose
+    assert scripts["app/package.json"].severity is Severity.MEDIUM
+    assert scripts["app/package.json"].attributes["scope"] == "project"
     assert scripts["app/node_modules/evil/package.json"].severity is Severity.MEDIUM
     assert (
         "node-gyp" in scripts["app/node_modules/native/package.json"].detail["scripts"]["install"]

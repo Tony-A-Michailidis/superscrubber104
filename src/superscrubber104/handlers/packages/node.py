@@ -33,7 +33,6 @@ from superscrubber104.core.model import (
     Component,
     ComponentType,
     LicenseRef,
-    Severity,
     Subject,
     ToolRef,
     UnitKind,
@@ -129,8 +128,7 @@ def _record_scripts(ctx: Context, view: ArtifactView, scripts: dict[str, str], s
             Subject.of_artifact(view.ref),
             tool=TOOL,
             detail={"scripts": scripts, "scope": scope},
-            attributes={"scope": scope},
-            severity=Severity.LOW if scope == "project" else None,
+            attributes={"scope": scope},  # the project's own or a dependency's: policy weighs it
         )
     else:
         ctx.recorder.passed("npm.package.install-script")

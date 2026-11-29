@@ -35,7 +35,6 @@ from superscrubber104.core.model import (
     Component,
     ComponentType,
     LicenseRef,
-    Severity,
     Subject,
     ToolRef,
     UnitKind,
@@ -228,7 +227,7 @@ def _check_pth(ctx: Context, ref: ArtifactRef, name: str, text: str) -> None:
             "lines": lines[:10],
             "note": "a standard packaging file name" if known else None,
         },
-        severity=Severity.INFO if known else None,
+        attributes={"knownName": "true" if known else "false"},  # policy weighs it
         discriminator=name,
     )
 

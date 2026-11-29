@@ -187,7 +187,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             model = str(ref.get("id")) if isinstance(ref, dict) else ""
             if not model or _present_locally(model, artifacts, units):
                 continue
-            prose = ref.get("context")  # named only in a comment or docstring
+            prose = ref.get("context")  # named only in a comment or docstring: policy weighs it
             recorder.fail(
                 "offline.download.runtime",
                 Subject.of_artifact(artifact.ref, locator=f"line {ref.get('line')}"),
@@ -198,8 +198,11 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                     "fix": {"HF_HUB_OFFLINE": "1"},
                     **({"context": prose} if prose else {}),
                 },
-                attributes={"impact": "will-break", "what": "hub model not delivered"},
-                severity=Severity.LOW if prose else None,
+                attributes={
+                    "impact": "will-break",
+                    "what": "hub model not delivered",
+                    **({"context": prose} if prose else {}),
+                },
                 discriminator=f"hub:{model}",
             )
 
@@ -214,7 +217,7 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             if (name, tag) in names or tag in digests:
                 recorder.passed("offline.registry.external")
                 continue
-            prose = entry.get("context")  # named only in a comment
+            prose = entry.get("context")  # named only in a comment: policy weighs it
             recorder.fail(
                 "offline.registry.external",
                 Subject.of_artifact(artifact.ref, locator=f"line {entry.get('line')}"),
@@ -224,7 +227,10 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
                     "registry": _registry(name),
                     **({"context": prose} if prose else {}),
                 },
-                attributes={"impact": "will-break", "what": "image not delivered"},
-                severity=Severity.LOW if prose else None,
+                attributes={
+                    "impact": "will-break",
+                    "what": "image not delivered",
+                    **({"context": prose} if prose else {}),
+                },
                 discriminator=reference,
             )

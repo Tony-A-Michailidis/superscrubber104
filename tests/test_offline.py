@@ -103,9 +103,10 @@ def test_offline_readiness(tmp_path: Path) -> None:
     }
     assert rules["offline.network.public-service"][0][0] == "deploy/network.yaml#line 2"
     [external] = found["offline.endpoint.external"]
-    assert [h["host"] for h in external.detail["hosts"]] == [
-        "api.anthropic.com",
-        "docs.vendor-tools.io",
+    assert [(h["host"], h.get("hostKind")) for h in external.detail["hosts"]] == [
+        ("api.anthropic.com", None),
+        ("docs.vendor-tools.io", None),
+        ("localhost", "local, reserved or documentation host"),  # listed, marked
     ]
     assert not any("site-packages" in d for fs in rules.values() for d, _ in fs)
 
@@ -124,8 +125,9 @@ def test_offline_check_command(tmp_path: Path) -> None:
     assert json.loads(result.output)["verdict"] == "passed"
 
 
-def test_comments_are_low_and_tests_are_low(tmp_path: Path) -> None:
-    """Seen on a real delivery: api.openai.com in comments and in test files, at full severity."""
+def test_comments_and_tests_keep_their_severity_and_say_so(tmp_path: Path) -> None:
+    """Seen on a real delivery: api.openai.com in comments and in test files. Each is recorded
+    at the rule's severity with its context; only a site's policy may weigh it lighter."""
     call = 'client = OpenAI()  # talks to its vendor\nr = requests.post("https://api.openai.com/v1/chat")\n'
     result = inspect(
         write(
@@ -139,16 +141,15 @@ def test_comments_are_low_and_tests_are_low(tmp_path: Path) -> None:
     )
     found = findings_of(result).get("offline.endpoint.cloud-ai", [])
     by_file = {f.subject.display.split("#")[0]: f for f in found}
-    # a comment is documentation, not a call: still recorded, at low severity
-    assert by_file["app/notes.py"].severity is Severity.LOW
-    assert by_file["app/notes.py"].detail["context"] == "comment or docstring"
-    assert "context" not in by_file["app/llm.py"].detail
-    assert by_file["app/llm.py"].severity is not Severity.LOW
-    assert by_file["app/tests/test_llm.py"].severity is Severity.LOW
-    assert by_file["app/tests/test_llm.py"].detail["context"]
+    severity = by_file["app/llm.py"].severity
+    assert severity is not Severity.LOW and "context" not in by_file["app/llm.py"].attributes
+    assert by_file["app/notes.py"].severity is severity
+    assert by_file["app/notes.py"].attributes["context"] == "comment or docstring"
+    assert by_file["app/tests/test_llm.py"].severity is severity
+    assert by_file["app/tests/test_llm.py"].attributes["context"] == "test or example path"
 
 
-def test_python_docstrings_are_prose_and_low(tmp_path: Path) -> None:
+def test_python_docstrings_are_marked_not_lowered(tmp_path: Path) -> None:
     """Seen on a real delivery: factories whose docstrings name api.openai.com."""
     documented = (
         '"""Chat factory for the real OpenAI endpoint (api.openai.com)."""\n\n'
@@ -173,11 +174,11 @@ def test_python_docstrings_are_prose_and_low(tmp_path: Path) -> None:
     found = findings_of(result).get("offline.endpoint.cloud-ai", [])
     by_file = {f.subject.display.split("#")[0]: f for f in found}
     assert set(by_file) == {"app/factory.py", "app/hosts.py", "app/broken.py"}  # none dropped
-    assert by_file["app/factory.py"].severity is Severity.LOW
-    assert by_file["app/factory.py"].detail["context"] == "comment or docstring"
+    assert len({f.severity for f in found}) == 1  # one severity for all: none lowered
+    assert by_file["app/factory.py"].attributes["context"] == "comment or docstring"
     assert by_file["app/factory.py"].detail["lines"] == [1, 6, 10]
     for name in ("app/hosts.py", "app/broken.py"):
-        assert by_file[name].severity is not Severity.LOW
+        assert "context" not in by_file[name].attributes
 
 
 def test_code_decides_when_a_file_also_mentions_it_in_prose(tmp_path: Path) -> None:
@@ -190,12 +191,35 @@ def test_code_decides_when_a_file_also_mentions_it_in_prose(tmp_path: Path) -> N
     result = inspect(write(tmp_path / "d", {"app/client.py": text}))
     found = findings_of(result)
     [cloud] = found["offline.endpoint.cloud-ai"]
-    assert cloud.severity is not Severity.LOW and "context" not in cloud.detail
+    assert "context" not in cloud.detail
     assert cloud.detail["lines"] == [3] and cloud.detail["proseLines"] == [1, 2]
-    # a model named only in a comment is still reported as not delivered, at low severity
+    # a model named only in a comment is still reported as not delivered, and says where
     hub = [f for f in found["offline.download.runtime"] if f.detail.get("model")]
-    assert [(f.detail["model"], f.severity, f.detail["context"]) for f in hub] == [
-        ("example-org/tiny-chat", Severity.LOW, "comment or docstring")
+    assert [(f.detail["model"], f.attributes["context"]) for f in hub] == [
+        ("example-org/tiny-chat", "comment or docstring")
     ]
+    assert hub[0].severity is not Severity.LOW
     [hosts] = found["offline.endpoint.external"]
     assert hosts.detail["hosts"] == [{"host": "api.openai.com", "line": 3}]  # code line kept
+
+
+def test_every_host_is_listed_and_marked(tmp_path: Path) -> None:
+    """Local, reserved and documentation hosts and IP addresses were left out of the host list;
+    an IP address was never matched at all. Each is listed now, marked."""
+    text = (
+        'A = "http://10.0.0.5:8000/v1"\n'
+        'B = "http://localhost:11434"\n'
+        'C = "https://docs.example.com/x"\n'
+        'D = "https://w3.org/ns"\n'
+        'E = "https://models.example.net.cdn.io/x"\n'
+    )
+    result = inspect(write(tmp_path / "d", {"app/hosts.py": text}))
+    [found] = findings_of(result)["offline.endpoint.external"]
+    hosts = {h["host"]: h.get("hostKind") for h in found.detail["hosts"]}
+    assert hosts == {
+        "10.0.0.5": "IP address",
+        "localhost": "local, reserved or documentation host",
+        "docs.example.com": "local, reserved or documentation host",
+        "w3.org": "local, reserved or documentation host",
+        "models.example.net.cdn.io": None,
+    }

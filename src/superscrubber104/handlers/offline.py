@@ -34,8 +34,8 @@ from superscrubber104.handlers.common import (
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
 _LIMIT = 8 << 20
-# A line that is only a comment cannot call or download anything: what it names is still
-# recorded, at low severity, with the context PROSE_CONTEXT.
+# A line that is only a comment cannot call or download anything, but what it names is recorded
+# all the same, at the rule's severity, with the context PROSE_CONTEXT for the policy to weigh.
 _COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s|;)")
 H, M, L = Severity.HIGH, Severity.MEDIUM, Severity.LOW
 
@@ -243,7 +243,12 @@ _CODE_SETTINGS = (
         "offline",
     ),
 )
-_URL_HOST = re.compile(r"https?://(?P<host>[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?::\d+)?")
+# Every host a URL names: domain names, IPv4 addresses and localhost. None is left out; local,
+# reserved and documentation hosts and IP addresses are marked, for the reader and the policy.
+_URL_HOST = re.compile(
+    r"https?://(?P<host>[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?"
+)
+_IP_ADDRESS = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _QUIET_HOSTS = re.compile(
     r"(^|\.)(localhost|local|internal|lan|intranet|corp|home\.arpa|example\.(com|org|net)|test|invalid"
     r"|w3\.org|json-schema\.org|schema\.org|purl\.org|xmlns\.com|openxmlformats\.org|spdx\.org"
@@ -313,7 +318,7 @@ def first_party(ref: ArtifactRef) -> bool:
 
 
 def _docstrings(text: str) -> set[int]:
-    """The lines of a Python file's docstrings: prose, like comments, kept at low severity.
+    """The lines of a Python file's docstrings: prose, like comments, recorded with that context.
 
     ``ast.parse`` only parses; nothing is imported or run. A file that does not parse (a
     template, another Python version, a hostile file) keeps every line.
@@ -347,6 +352,17 @@ class _Hit:
 
 def _ref(key: str, value: str, number: int, prose: bool) -> dict[str, object]:
     return {key: value, "line": number, **({"context": PROSE_CONTEXT} if prose else {})}
+
+
+def _host(host: str, line: int, prose: bool) -> dict[str, object]:
+    entry: dict[str, object] = {"host": host, "line": line}
+    if _IP_ADDRESS.match(host):
+        entry["hostKind"] = "IP address"
+    elif _QUIET_HOSTS.search(host):
+        entry["hostKind"] = "local, reserved or documentation host"
+    if prose:
+        entry["context"] = PROSE_CONTEXT
+    return entry
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -417,8 +433,6 @@ class OfflineHandler:
             if role in ("code", "config", "shell", "manifest", "dockerfile"):
                 for match in _URL_HOST.finditer(line):
                     host = match["host"].lower()
-                    if _QUIET_HOSTS.search(host) or re.match(r"^[\d.]+$", host):
-                        continue
                     # the first line in code if there is one, else the first in prose
                     if host not in hosts or (hosts[host][1] and not in_prose):
                         hosts[host] = (number, in_prose)
@@ -429,11 +443,8 @@ class OfflineHandler:
                 Subject.of_artifact(artifact.ref),
                 tool=TOOL,
                 detail={
-                    "what": f"names {len(hosts)} external host(s)",
-                    "hosts": [
-                        {"host": h, "line": n, **({"context": PROSE_CONTEXT} if p else {})}
-                        for h, (n, p) in sorted(hosts.items())
-                    ][:30],
+                    "what": f"names {len(hosts)} host(s)",
+                    "hosts": [_host(h, n, p) for h, (n, p) in sorted(hosts.items())][:30],
                 },
                 attributes={"impact": "informational"},
             )
@@ -464,7 +475,7 @@ class OfflineHandler:
         test_path = bool(TEST_PATH.search(full_path(view.ref)))
         for (rule, what), found in sorted(hits.items()):
             code = [h for h in found if not h.prose]
-            # code decides; a mention only in comments or docstrings is recorded at low severity
+            # code decides what is shown; a mention only in comments or docstrings says so
             shown = (code or found)[0]
             detail: dict[str, object] = {
                 "what": what,
@@ -476,15 +487,16 @@ class OfflineHandler:
             if shown.pattern.fix:
                 detail["fix"] = dict(shown.pattern.fix)
             context = TEST_CONTEXT if test_path else None if code else PROSE_CONTEXT
-            if context:
-                detail["context"] = context
+            attributes = {"impact": shown.pattern.impact, "what": what}
+            if context:  # for the policy to weigh: never a lower severity here
+                detail["context"] = attributes["context"] = context
             ctx.recorder.fail(
                 rule,
                 Subject.of_artifact(view.ref, locator=f"line {shown.number}"),
                 tool=TOOL,
                 detail=detail,
-                attributes={"impact": shown.pattern.impact, "what": what},
-                severity=Severity.LOW if context else shown.pattern.severity,
+                attributes=attributes,
+                severity=shown.pattern.severity,
                 discriminator=what,
             )
             recorded.add(rule)

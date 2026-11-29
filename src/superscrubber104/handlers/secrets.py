@@ -102,7 +102,11 @@ def _entropy(value: str) -> float:
 
 
 def _plausible(kind: _Kind, match: re.Match[str]) -> bool:
-    """Drop documentation examples, placeholders and low-entropy values."""
+    """False for what looks like a documentation example, a placeholder or a low-entropy value.
+
+    Such a value is still recorded, at the same severity, with ``looksLike`` saying why it may
+    be harmless: whether it is, is the site's policy to decide, not this check's.
+    """
     value = match.group("value") or match.group("urlpass")
     if value is None:  # a typed token: only documented examples and dummies are dropped
         return not _EXAMPLE.search(match.group(0))
@@ -118,7 +122,7 @@ _VERIFY_CLAIMS = frozenset({"hash", "version"})
 
 
 def _hf_verify_token(line: str, match: re.Match[str]) -> bool:
-    """A Hugging Face evaluation receipt, not a credential.
+    """A Hugging Face evaluation receipt rather than a credential: recorded, with ``looksLike``.
 
     Model cards record verified evaluation results with a ``verifyToken``: a JWT Hugging Face
     signs over the result's hash, public by design. Both must hold, so that a real token cannot
@@ -136,17 +140,19 @@ def _hf_verify_token(line: str, match: re.Match[str]) -> bool:
 
 
 # A published package's own files (a wheel's members, site-packages, node_modules, Python's standard
-# library inside an image): a credential-shaped string there is the publisher's content, usually a
-# documentation example, not the delivery's leak. Recorded, at low severity, as for tests.
+# library inside an image): a credential-shaped string there is usually the publisher's
+# documentation example. Recorded at full severity with the context, for the policy to weigh.
 _THIRD_PARTY = re.compile(
     r"(^|/)(site-packages|dist-packages|node_modules)/|(^|/)usr/(local/)?lib/python3[\d.]*/"
     r"|\.(whl|egg)!/|\.tgz!/package/"
 )
 THIRD_PARTY_CONTEXT = "third-party package"
+PLACEHOLDER = "placeholder or example"
+RECEIPT = "Hugging Face evaluation receipt"
 
 
 def _context(ref: ArtifactRef) -> str | None:
-    """Why a hit here is low: a test or example, or a published package's own file."""
+    """Where a hit is: a test or example, or a published package's own file (policy weighs it)."""
     if TEST_PATH.search(full_path(ref)):
         return TEST_CONTEXT
     if _THIRD_PARTY.search(ref.display):
@@ -310,10 +316,14 @@ class SecretsHandler:
                 elif rest.startswith("-----") and not rest[5:].strip(_PEM_END):
                     header = kind  # only a real key body counts
                 continue
-            if kind.name == "jwt" and _hf_verify_token(line, match):
-                continue
-            if _plausible(kind, match):
-                found += self._record(ctx, view, number, kind, test_path, len(match[0]))
+            looks = (
+                RECEIPT
+                if kind.name == "jwt" and _hf_verify_token(line, match)
+                else None
+                if _plausible(kind, match)
+                else PLACEHOLDER
+            )
+            found += self._record(ctx, view, number, kind, test_path, len(match[0]), looks)
         return found, header
 
     def _record(
@@ -324,19 +334,23 @@ class SecretsHandler:
         kind: _Kind,
         test_path: str | None,
         length: int | None = None,
+        looks: str | None = None,
     ) -> int:
         detail: dict[str, object] = {"type": kind.name, "line": line}
+        attributes = {"type": kind.name}
         if length is not None:
             detail["length"] = length
-        if test_path:
-            detail["context"] = test_path
+        if test_path:  # where it is: for the policy, never a lower severity here
+            detail["context"] = attributes["context"] = test_path
+        if looks:  # what it looks like: for the policy, never a reason to drop it
+            detail["looksLike"] = attributes["looksLike"] = looks
         ctx.recorder.fail(
             "secret.detected",
             Subject.of_artifact(view.ref, locator=f"line {line}"),
             tool=TOOL,
             detail=detail,
-            attributes={"type": kind.name},
-            severity=Severity.LOW if test_path else kind.severity,
+            attributes=attributes,
+            severity=kind.severity,
             discriminator=f"{kind.name}:{line}",
         )
         return 1

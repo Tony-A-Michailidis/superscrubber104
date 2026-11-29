@@ -635,7 +635,9 @@ def test_static_analysis_of_first_party_code(
     assert semgrep.attributes["ruleId"] == "python.lang.security.audit.subprocess-shell-true"
     assert semgrep.attributes["category"] == "security"
     assert fails[("app/main.py#line 1", "bandit")].attributes["category"] == "security"
-    assert fails[("app/main.py#line 1", "bandit")].severity is Severity.INFO  # low, low confidence
+    bandit = fails[("app/main.py#line 1", "bandit")]
+    assert bandit.severity is Severity.LOW  # Bandit's own severity, not lowered for confidence
+    assert bandit.attributes["confidence"] == "low"
     assert fails[("app/main.py#line 1", "bandit")].detail["cwe"] == "CWE-502"
     gaps = {f.subject.display for f in found if f.result is Result.NOT_ASSESSED}
     assert gaps == {"old/project.zip"}

@@ -16,7 +16,6 @@ from superscrubber104.core.canonical import JSON
 from superscrubber104.core.interfaces import Assembly, Context
 from superscrubber104.core.model import (
     ArtifactRef,
-    Severity,
     Subject,
     SubjectKind,
     ToolRef,
@@ -165,17 +164,16 @@ class _Environment:
         recorder, subject = self.ctx.recorder, _subject(self.root)
         if not self.mismatched:
             recorder.passed("node.environment.integrity-mismatch")
-        for items, severity, which in (
-            (self.missing, None, "required"),
-            (self.optional_missing, Severity.LOW, "optional"),
-        ):
+        # an optional package missing is recorded at the same severity: whether the target needs
+        # it is the policy's call, by the attribute kind
+        for items, which in ((self.missing, "required"), (self.optional_missing, "optional")):
             if items:
                 recorder.fail(
                     "node.environment.unresolvable",
                     subject,
                     tool=TOOL,
                     detail={"missing": items[:200], "count": len(items), "kind": which},
-                    severity=severity,
+                    attributes={"kind": which},
                     discriminator=which,
                 )
         if not self.missing and not self.optional_missing:

@@ -111,9 +111,25 @@ _JS_IMPORT = r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s*)"
 _MCP_JS = re.compile(
     _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk(?!/client)|server)\b""", re.M
 )
-# Any other import of the SDK: an MCP client, which calls servers and passes their tools'
-# descriptions and results to a model.
+# Any other import of the SDK. In Python it is a client only with clear client evidence
+# (ClientSession, mcp.client, fastmcp's Client); anything else that imports the SDK (mcp.types
+# alone, a bare `import mcp`) may be a server and gets a server's checks.
 _MCP_CLIENT_PY = re.compile(r"^\s*(?:from|import)\s+(?:mcp|fastmcp)\b", re.M)
+_CLIENT_EVIDENCE_PY = re.compile(
+    r"\bClientSession\b|\bmcp\.client\b|^\s*from\s+fastmcp(?:\.client\b[\w.]*)?\s+import\s+\(?[^\n]*\bClient\b",
+    re.M,
+)
+
+
+def _python_mcp_role(text: str) -> str | None:
+    """'server', 'client' or None for Python text; when in doubt, 'server' (the stricter checks)."""
+    if _MCP_PY.search(text):
+        return "server"
+    if not _MCP_CLIENT_PY.search(text):
+        return None
+    return "client" if _CLIENT_EVIDENCE_PY.search(text) else "server"
+
+
 _MCP_CLIENT_JS = re.compile(
     _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk/client|client)\b""", re.M
 )
@@ -587,8 +603,12 @@ def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
     """
     text = read_text(view, 4 << 20)
     language = "python" if name_of(view.ref).endswith(".py") else "javascript"
-    marker = _MCP_CLIENT_PY if language == "python" else _MCP_CLIENT_JS
-    if not marker.search(text):
+    is_client = (
+        _python_mcp_role(text) == "client"
+        if language == "python"
+        else bool(_MCP_CLIENT_JS.search(text)) and not _MCP_JS.search(text)
+    )
+    if not is_client:
         return Inspection(kind="unclassified")
     transports = sorted(name for name, regex in _TRANSPORTS.items() if regex.search(text))
     return Inspection(
@@ -600,8 +620,10 @@ def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
 def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
     text = read_text(view, 4 << 20)
     language = "python" if name_of(view.ref).endswith(".py") else "javascript"
-    marker = _MCP_PY if language == "python" else _MCP_JS
-    if not marker.search(text):
+    is_server = (
+        _python_mcp_role(text) == "server" if language == "python" else bool(_MCP_JS.search(text))
+    )
+    if not is_server:
         return Inspection(kind="unclassified")
     tools = _mcp_tools(text, language)
     for name, description in tools:
@@ -609,7 +631,7 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
             _check_prompt(ctx, view, description, locator=f"tool {name}")
     found = []
     # A server's own tests and tooling spawn processes and write files to exercise it; what they
-    # do is recorded, at low severity.
+    # do is recorded like the server's, with the context, for the policy to weigh.
     test_path = bool(TEST_PATH.search(full_path(view.ref)))
     for capability, (severity, patterns) in _CAPABILITIES.items():
         match = patterns[language].search(text)
@@ -629,15 +651,16 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
             # The code is elsewhere (a helper module); the tool names still say what it does.
             evidence, locator = {"toolNames": named[:20]}, "tool names"
         detail: dict[str, object] = {"capability": capability, "evidence": evidence}
-        if test_path:
-            detail["context"] = TEST_CONTEXT
+        attributes = {"capability": capability, "language": language}
+        if test_path:  # where it is, for the policy: never a lower severity here
+            detail["context"] = attributes["context"] = TEST_CONTEXT
         ctx.recorder.fail(
             "mcp.server.capability",
             Subject.of_artifact(view.ref, locator=locator),
             tool=TOOL,
             detail=detail,
-            attributes={"capability": capability, "language": language},
-            severity=Severity.LOW if test_path else severity,
+            attributes=attributes,
+            severity=severity,
             discriminator=capability,
         )
     summary = {"language": language, "tools": [n for n, _ in tools], "capabilities": found}
@@ -699,9 +722,10 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
         return _script
     if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")) and view.size < 4 << 20:
         head = view.head(65536).decode("utf-8", "replace")
-        if _MCP_PY.search(head) or _MCP_JS.search(head):
+        role = _python_mcp_role(head) if lowered.endswith(".py") else None
+        if role == "server" or (role is None and _MCP_JS.search(head)):
             return _mcp_server
-        if _MCP_CLIENT_PY.search(head) or _MCP_CLIENT_JS.search(head):
+        if role == "client" or (role is None and _MCP_CLIENT_JS.search(head)):
             return _mcp_client
     return None
 

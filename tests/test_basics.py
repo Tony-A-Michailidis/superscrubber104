@@ -60,16 +60,45 @@ def test_secrets_are_found_but_never_recorded(tmp_path: Path) -> None:
         'api_key = "${API_KEY}"',
         'PASSWORD = "<your-password-here>"',
         'secret: "xxxxxxxxxxxx"',
-        'HEADER = b"-----BEGIN RSA PRIVATE KEY-----\\n"  # a constant in a parser',
         "url = 'https://user:${PASS}@example.org/'",
     ],
 )
-def test_placeholders_and_parser_constants_are_quiet(tmp_path: Path, text: str) -> None:
+def test_placeholders_are_recorded_and_say_so(tmp_path: Path, text: str) -> None:
+    """A placeholder is never dropped: recorded at full severity, marked for the policy."""
     result = inspect(write(tmp_path / "d", {"app/config.py": text + "\n"}))
+    [found] = findings_of(result)["secret.detected"]
+    assert found.severity is not Severity.LOW
+    assert found.attributes["looksLike"] == "placeholder or example"
+
+
+def test_only_the_sites_policy_weighs_context(tmp_path: Path) -> None:
+    """Without a rule, a placeholder and a key in tests count in full; a site's own where-rule is
+    what lets them warn, and the finding is still recorded."""
+    files = {
+        "app/config.py": 'password = "changeme123"\n',
+        "app/tests/test_keys.py": f'KEY = "{AWS_KEY}"\n',
+    }
+    lenient = (
+        "rules:\n"
+        "  - {rule: secret.detected, where: {looksLike: 'placeholder or example'}, disposition: warn}\n"
+        "  - {rule: secret.detected, where: {context: 'test or example path'}, disposition: warn}\n"
+    )
+    for policy, expected in (("", {"block", "require-approval"}), (lenient, {"warn"})):
+        result = inspect(write(tmp_path / f"d{len(policy)}", files), policy_yaml=policy)
+        ids = {f.id for f in findings_of(result)["secret.detected"]}
+        assert len(ids) == 2  # both recorded either way
+        decided = {d.disposition.value for d in result.assessment.decisions if d.finding in ids}
+        assert decided == expected, policy
+
+
+def test_a_parser_constant_is_not_a_key(tmp_path: Path) -> None:
+    # a PEM header with no key body after it holds no key at all
+    text = 'HEADER = b"-----BEGIN RSA PRIVATE KEY-----\\n"  # a constant in a parser\n'
+    result = inspect(write(tmp_path / "d", {"app/config.py": text}))
     assert "secret.detected" not in findings_of(result)
 
 
-def test_test_paths_are_low_and_layers_are_searched(tmp_path: Path) -> None:
+def test_test_paths_keep_their_severity_and_layers_are_searched(tmp_path: Path) -> None:
     layer = {"etc/os-release": "ID=debian\n", "root/.aws/credentials": f"key = {AWS_KEY}\n"}
     result = inspect(
         write(
@@ -82,7 +111,9 @@ def test_test_paths_are_low_and_layers_are_searched(tmp_path: Path) -> None:
     )
     found = findings_of(result)["secret.detected"]
     by_path = {f.subject.artifact.display: f for f in found if f.subject.artifact}
-    assert by_path["lib/tests/test_client.py"].severity is Severity.LOW
+    in_tests = by_path["lib/tests/test_client.py"]
+    assert in_tests.severity is Severity.HIGH  # a live key in a test is a live key
+    assert in_tests.attributes["context"] == "test or example path"
     [layered] = [f for f in found if f.subject.artifact and f.subject.artifact.member]
     assert layered.subject.artifact.member[-1] == "root/.aws/credentials"
     assert layered.severity is Severity.HIGH
@@ -168,11 +199,14 @@ def test_secrets_in_very_long_lines(tmp_path: Path) -> None:
     }
 
 
-def test_a_value_that_names_a_secret_is_not_one(tmp_path: Path) -> None:
+def test_a_value_that_names_a_secret_is_recorded_and_says_so(tmp_path: Path) -> None:
     # BuildKit provenance records which build secrets were mounted, by name.
     statement = '{"args": {"git.authheadersecret": "GIT_AUTH_HEADER", "secret": "MY_API_KEY_2"}}'
     found = findings_of(inspect(write(tmp_path / "d", {"provenance.json": statement})))
-    assert "secret.detected" not in found
+    assert found["secret.detected"]
+    assert all(
+        f.attributes["looksLike"] == "placeholder or example" for f in found["secret.detected"]
+    )
 
 
 def test_javascript_test_files_are_test_paths(tmp_path: Path) -> None:
@@ -182,7 +216,8 @@ def test_javascript_test_files_are_test_paths(tmp_path: Path) -> None:
     }
     found = findings_of(inspect(write(tmp_path / "d", files)))["secret.detected"]
     assert len(found) == 3
-    assert all(f.severity is Severity.LOW for f in found)
+    assert all(f.severity is not Severity.LOW for f in found)
+    assert all(f.attributes["context"] == "test or example path" for f in found)
 
 
 def _jwt(claims: dict[str, object]) -> str:
@@ -196,8 +231,9 @@ def _jwt(claims: dict[str, object]) -> str:
     return f"{part({'alg': 'EdDSA', 'typ': 'JWT'})}.{part(claims)}." + "s1gnaTure" * 4
 
 
-def test_hugging_face_evaluation_receipts_are_not_secrets(tmp_path: Path) -> None:
-    """Model cards carry signed, public verifyToken receipts (``{"hash", "version"}``)."""
+def test_hugging_face_evaluation_receipts_are_recorded_and_say_so(tmp_path: Path) -> None:
+    """Model cards carry signed, public verifyToken receipts (``{"hash", "version"}``): recorded
+    like any token, marked as a receipt for the policy; a session token under the key is not."""
     receipt = _jwt({"hash": "7f28c1b66cba" * 5, "version": 1})
     session = _jwt({"sub": "admin", "exp": 1999999999, "scope": "write"})
     card = (
@@ -215,18 +251,29 @@ def test_hugging_face_evaluation_receipts_are_not_secrets(tmp_path: Path) -> Non
         )
     )
     found = _secrets(result)
-    # the receipt under verifyToken is quiet; a session token under the same key is not
     assert set(found) == {
+        "model/README.md#line 7",
         "model/README.md#line 8",
         "app/auth.yaml#line 1",
         "app/auth.yaml#line 2",
     }
     assert {s["type"] for v in found.values() for s in v} == {"jwt"}
+    looks = {
+        f.subject.display: f.attributes.get("looksLike")
+        for f in findings_of(result)["secret.detected"]
+    }
+    # only the receipt under verifyToken is marked; the same receipt elsewhere is not
+    assert looks == {
+        "model/README.md#line 7": "Hugging Face evaluation receipt",
+        "model/README.md#line 8": None,
+        "app/auth.yaml#line 1": None,
+        "app/auth.yaml#line 2": None,
+    }
 
 
-def test_published_packages_own_examples_are_low(tmp_path: Path) -> None:
+def test_published_packages_own_examples_keep_their_severity(tmp_path: Path) -> None:
     """Seen on a real delivery: docstring examples in pydantic's wheel and in the Python standard
-    library inside an image, reported as medium secrets needing approval."""
+    library inside an image. Recorded at full severity, marked for the policy to weigh."""
     import io
     import zipfile
 
@@ -252,5 +299,5 @@ def test_published_packages_own_examples_are_low(tmp_path: Path) -> None:
         "ui/node_modules/pkg/index.js",
         "wheels/pkg-1.0-py3-none-any.whl!/pkg/types.py",
     ):
-        assert found[path].severity is Severity.LOW, path
-        assert found[path].detail["context"] == "third-party package"
+        assert found[path].severity is Severity.MEDIUM, path
+        assert found[path].attributes["context"] == "third-party package"

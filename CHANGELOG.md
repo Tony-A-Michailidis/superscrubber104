@@ -15,14 +15,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Fixed
 
 - A second real trial (DistilBERT SST-2 in five formats, its dataset, the official MCP servers) took blockers from 8 to 5 and approvals from 49 to 29 with these fixes:
-  - Hugging Face `verifyToken` evaluation receipts in model cards are not reported as secrets (only when the payload is just `hash` and `version`).
+  - Hugging Face `verifyToken` evaluation receipts in model cards are marked as such (only when the payload is just `hash` and `version`).
   - Only an import of the MCP server SDK makes a file MCP server code, not a mention of the package in a comment or list.
   - A format folder with its own config (`onnx/`) is one package, a variant of its repository; Keras `save_weights` files (`tf_model.h5`) and rust-bert's `rust_model.ot` count as weights.
   - A variant's inherited licence is decided once, on its repository.
   - Trivy with nothing at all to scan is recorded as not assessed, not as zero vulnerabilities.
 - Noise and accuracy from the first real delivery:
-  - A cloud AI endpoint, hub model or image named only in a comment or a Python docstring is recorded at low severity with the context "comment or docstring"; one in a test or example is low severity too. When code names it as well, the code decides.
-  - Secret-shaped documentation examples inside installed third-party packages (`site-packages`, `node_modules`, wheels) are low severity, with the context "third-party package".
+  - A cloud AI endpoint, hub model or image named only in a comment or a Python docstring is marked "comment or docstring". When code names it as well, the code's line is shown and the comment lines listed.
+  - Secret-shaped strings inside installed third-party packages (`site-packages`, `node_modules`, wheels) are marked "third-party package".
   - A fine-tuned model is named after its folder, not the parent repository its config's `_name_or_path` names; that value is kept as `configNameOrPath`, and provenance and the SBOM purl no longer claim the parent's repository.
 - Only the first copy of a duplicated archive member was inspected; every copy is now. Zarf packages and Hauler hauls holding two different copies of one file get `package.member.conflicting-copies` (critical, final).
 - A label (Hauler's `kind` annotation, a `.sig` tag) could turn a real image into a "signature" and switch off its image checks. Content now decides.
@@ -36,6 +36,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Security
 
+- **No finding is lowered or dropped by the tool any more.** Several checks used to lower a finding's severity, or drop it, because of where it was or what it looked like: secrets in tests and third-party packages, placeholders, low-entropy values and evaluation receipts; offline hits in tests; MCP server capabilities in tests; SkillSpector, Semgrep and Bandit results with low confidence or in tests; links and setuid bits in root filesystems; the project's own npm install scripts; known `.pth` files; missing optional npm packages and conditional Python requirements; local hosts and IP addresses in the host list (IP addresses were never matched at all). Each now keeps its severity and carries the context as an attribute, which only a site's policy may weigh ([docs/scanners.md](docs/scanners.md#weighing-context)). Python code that imports the MCP SDK without clear client evidence gets an MCP server's checks.
 - The GitHub Actions in CI and the release workflow are pinned by commit hash, not by tag.
 
 ## [0.1.0] - 2026-11-20

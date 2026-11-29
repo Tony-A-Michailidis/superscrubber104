@@ -19,7 +19,6 @@ from superscrubber104.core.canonical import JSON
 from superscrubber104.core.interfaces import Assembly, Context
 from superscrubber104.core.model import (
     ArtifactRef,
-    Severity,
     Subject,
     SubjectKind,
     ToolRef,
@@ -198,12 +197,15 @@ class _Resolution:
         recorder, subject = self.ctx.recorder, _subject(self.root)
         if not self.mismatched:
             recorder.passed("python.environment.hash-mismatch")
-        for items, severity, which in (
-            (self.missing, None, "required"),
-            (self.conditional, Severity.LOW, "conditional"),
-        ):
+        # a conditional requirement missing is recorded at the same severity: whether its markers
+        # apply to the target is the policy's call, by the attribute kind
+        for items, which in ((self.missing, "required"), (self.conditional, "conditional")):
             if items:
-                note = "environment markers may not apply to the target" if severity else None
+                note = (
+                    "environment markers may not apply to the target"
+                    if which != "required"
+                    else None
+                )
                 recorder.fail(
                     "python.environment.unresolvable",
                     subject,
@@ -214,7 +216,7 @@ class _Resolution:
                         "kind": which,
                         "note": note,
                     },
-                    severity=severity,
+                    attributes={"kind": which},
                     discriminator=which,
                 )
         if not self.missing and not self.conditional:
