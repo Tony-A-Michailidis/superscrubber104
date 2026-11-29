@@ -295,3 +295,25 @@ def test_incomplete_analysis_is_a_gap_and_tests_are_low(
     assert by_subject["files/tests/server.test.ts#line 3"].severity is Severity.LOW
     assert by_subject["files/tests/server.test.ts#line 3"].detail["context"]
     assert by_subject["files/src/index.ts#line 7"].severity is Severity.HIGH
+
+
+def test_plugins_check_lines_up_its_longer_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from click.testing import CliRunner
+
+    from superscrubber104.cli import main
+
+    tools = FakeTools(monkeypatch)
+    tools.handlers["skillspector"] = Stand({})
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        "apiVersion: superscrubber104/v1alpha1\nkind: Policy\nmetadata: {name: site, version: '1'}\n"
+        + _policy(tmp_path / "tools"),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(main, ["plugins", "check", "--policy", str(policy)])
+    assert result.exit_code == 0, result.output
+    assert "skillspector ready" in result.output
+    assert "             version  2.13.4" in result.output  # under the name's full width
+    assert tools.commands("skillspector") == [["--version"]]  # nothing was scanned

@@ -436,9 +436,10 @@ def plugins_check(policy: Path) -> None:
         click.echo("The policy configures no plugins (see docs/scanners.md).")
     empty = Analysis.create(TOOL, [], [], [])
     statuses = run_scanners(session.ctx, [], empty, preflight_only=True)
+    width = max([8, *(len(s.name) for s in statuses)])  # skillspector is longer than most
     for status in statuses:
         state = "ready" if status.present and status.reason is None else "NOT USABLE"
-        click.echo(f"{status.name:<8} {state}")
+        click.echo(f"{status.name:<{width}} {state}")
         for label, value in (
             ("version", status.version),
             ("database", status.data_version),
@@ -453,7 +454,7 @@ def plugins_check(policy: Path) -> None:
             ("reason", status.reason),
         ):
             if value:
-                click.echo(f"         {label:<9}{value}")
+                click.echo(f"{'':<{width}} {label:<9}{value}")
     assessment = session.finish(
         Stage.INSPECT, manifest_digest=None, content_hashes={}, plugins=statuses
     )
