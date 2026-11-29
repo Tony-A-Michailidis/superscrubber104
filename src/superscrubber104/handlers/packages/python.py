@@ -274,6 +274,13 @@ def _wheel(view: ArtifactView, ctx: Context) -> Inspection:
     filename = name_of(view.ref)
     parsed = parse_wheel_name(filename)
     if parsed is None:
+        unreadable(
+            ctx,
+            view,
+            TOOL,
+            ("python.", "package.", "vuln.component.known"),
+            "the wheel's file name does not follow the wheel naming rules",
+        )
         return Inspection(kind="unclassified")
     with view.open() as stream, zipfile.ZipFile(stream) as archive:
         names = archive.namelist()
@@ -385,6 +392,13 @@ def site_root(ref: ArtifactRef) -> ArtifactRef:
 def _installed(view: ArtifactView, ctx: Context) -> Inspection:
     meta = parse_metadata(read_text(view, _METADATA_LIMIT), "METADATA")
     if meta is None:
+        unreadable(
+            ctx,
+            view,
+            TOOL,
+            ("python.", "vuln.component.known"),
+            "the installed package's METADATA has no readable name and version",
+        )
         return Inspection(kind="unclassified")
     component = _component(meta, view.ref, "installed", None)
     if meta.licences:

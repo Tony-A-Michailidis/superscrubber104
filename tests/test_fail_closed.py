@@ -273,3 +273,56 @@ def test_sigstore_bundles_of_any_shape_raise_only_bundle_errors() -> None:
         for variant in _variants(document, seed, per_path=len(SUBSTITUTES)):
             with contextlib.suppress(BundleError):
                 parse_bundle(json.dumps(variant).encode(), artifact=b"artifact")
+
+
+# --- files a handler is asked about but cannot make sense of: a gap, never silence ---------------
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "rule"),
+    [
+        (".mcp.json", '{"mcpServers": []}', "mcp.server.runtime-fetch"),  # no server readable
+        (".mcp.json", '{"mcpServers": {"ok": {"command": "x"}, "bad": "y"}}', "mcp.server.remote"),
+        (".claude/settings.json", "[1, 2]", "agent.permissions.broad"),
+        ("web/package.json", '["not", "an", "object"]', "npm.package.install-script"),
+        ("wheels/not_a_wheel_name.whl", None, "vuln.component.known"),
+        ("models/weights.pt", None, "model.pickle.unknown-import"),
+        (
+            ".ollama/models/manifests/registry.ollama.ai/library/x/latest",
+            '{"layers": 1}',
+            "model.package.file-missing",
+        ),
+    ],
+)
+def test_a_file_named_like_something_it_cannot_be_read_as_is_a_gap(
+    tmp_path: Path, path: str, content: str | None, rule: str
+) -> None:
+    data: bytes | str = content if content is not None else _zip_bytes({"x/other.bin": b"\0"})
+    result = inspect(write(tmp_path / "d", {path: data}))
+    gaps = {
+        f.rule
+        for f in result.assessment.findings
+        if f.result is Result.NOT_ASSESSED and f.subject.display.startswith(path)
+    }
+    assert rule in gaps, gaps
+
+
+def test_json_in_any_folder_named_manifests_is_not_an_ollama_gap(tmp_path: Path) -> None:
+    """Kubernetes keeps manifests in folders of that name: only an Ollama store's are Ollama's."""
+    result = inspect(write(tmp_path / "d", {"deploy/manifests/app.json": '{"kind": "Service"}'}))
+    assert not [
+        f
+        for f in result.assessment.findings
+        if f.result is Result.NOT_ASSESSED and f.rule.startswith("model.")
+    ]

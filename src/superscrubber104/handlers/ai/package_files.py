@@ -569,7 +569,7 @@ class PackageFileHandler:
             return Inspection(
                 kind="unclassified", metadata={"modelFile": {"unreadable": str(exc)[:200]}}
             )
-        if result is None:
+        if result is None:  # not a model file after all: generic checks still cover it
             return Inspection(kind="unclassified")
         kind, role, facts, metadata = result
         root = facts.pop("_root", None)

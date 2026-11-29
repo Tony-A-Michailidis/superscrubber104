@@ -333,11 +333,36 @@ def _servers(data: Mapping[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _unread_servers(data: Any) -> int:
+    """Server entries that are not objects, which _servers cannot read."""
+    for path in (("mcpServers",), ("servers",), ("mcp", "servers")):
+        node: Any = data
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            return sum(1 for v in node.values() if not isinstance(v, dict))
+    return 0
+
+
 def _mcp_config(view: ArtifactView, ctx: Context) -> Inspection:
     data = read_json(view, 4 << 20)
     servers = _servers(data) if isinstance(data, dict) else {}
     if not servers:
+        # named like an MCP configuration, but no server could be read from it: an agent's own
+        # loader may read what this one cannot, so it is a gap, never an empty configuration
+        unreadable(
+            ctx, view, TOOL, ("mcp.",), "no MCP server could be read from this configuration"
+        )
         return Inspection(kind="unclassified")
+    skipped = _unread_servers(data)
+    if skipped:
+        unreadable(
+            ctx,
+            view,
+            TOOL,
+            ("mcp.",),
+            f"{skipped} server entr{'y' if skipped == 1 else 'ies'} not an object, not read",
+        )
     recorder = ctx.recorder
     inventory = []
     for name, server in sorted(servers.items()):
@@ -442,6 +467,7 @@ def _mcp_config(view: ArtifactView, ctx: Context) -> Inspection:
 def _settings(view: ArtifactView, ctx: Context) -> Inspection:
     data = read_json(view, 4 << 20)
     if not isinstance(data, dict):
+        unreadable(ctx, view, TOOL, ("agent.",), "agent settings are not a JSON object")
         return Inspection(kind="unclassified")
     recorder = ctx.recorder
     permissions = mapping(data.get("permissions"))

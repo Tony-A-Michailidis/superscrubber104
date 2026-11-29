@@ -141,6 +141,7 @@ def _record_scripts(ctx: Context, view: ArtifactView, scripts: dict[str, str], s
 def _package_json(view: ArtifactView, ctx: Context) -> Inspection:
     manifest = read_json(view, 8 << 20)
     if not isinstance(manifest, dict):
+        unreadable(ctx, view, TOOL, ("npm.", "node."), "package.json is not a JSON object")
         return Inspection(kind="unclassified")
     path = full_path(view.ref)
     if view.ref.member and path == "package/package.json":
@@ -242,6 +243,10 @@ def _tarball(view: ArtifactView, ctx: Context) -> Inspection:
         else (match["version"] if match else None)
     )
     if not (isinstance(name, str) and isinstance(version, str)):
+        # no identity, no vulnerability match: a recorded gap
+        unreadable(
+            ctx, view, TOOL, ("vuln.component.known",), "the package's name or version is unknown"
+        )
         return Inspection(kind="unclassified")
     if not problem:  # a package that could not be read has its gap recorded above
         _record_scripts(ctx, view, _install_scripts(manifest, False), "dependency")

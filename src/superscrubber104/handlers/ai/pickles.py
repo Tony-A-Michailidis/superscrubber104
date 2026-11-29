@@ -24,6 +24,7 @@ from superscrubber104.core.model import Subject, UnitClaim
 from superscrubber104.formats import pickle_scan
 from superscrubber104.handlers.ai.common import SHARD, TOOL, claim, name_of
 from superscrubber104.handlers.ai.weights import shard_facts, weight_role
+from superscrubber104.handlers.common import unreadable
 
 # .ot: TorchScript saved through libtorch bindings (tch, rust-bert).
 TORCH_SUFFIXES = (".pt", ".pth", ".bin", ".ckpt", ".pt2", ".ptl", ".tar", ".ot")
@@ -245,6 +246,15 @@ class TorchZipHandler:
         elif "data.pkl" in bases:
             kind, fmt = "model.pytorch.zip", "pytorch-zip"
         else:
+            # a PyTorch-named zip whose pickle is not where PyTorch keeps it: never assumed clean
+            unreadable(
+                ctx,
+                artifact,
+                TOOL,
+                ("model.pickle.", "model.format."),
+                "a PyTorch-named zip without data.pkl, constants.pkl or code/: its pickles "
+                "were not located",
+            )
             return Inspection(kind="unclassified")
         _code_capable(ctx, artifact, fmt)
         records = sum(1 for n in names if re.search(r"/data/\d+$", n))

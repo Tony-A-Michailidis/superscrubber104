@@ -44,6 +44,12 @@ def _full(view: ArtifactView) -> str:
 _TEXT_LIMIT = 16 << 20
 
 
+def _in_store(view: ArtifactView) -> bool:
+    """Under an Ollama store (``.ollama/models``, ``registry.ollama.ai``): other folders named
+    manifests (Kubernetes keeps them so) hold JSON that is simply not an Ollama manifest."""
+    return "ollama" in _full(view).lower()
+
+
 class OllamaManifestHandler:
     name = "ollama"
     version = "1"
@@ -64,16 +70,33 @@ class OllamaManifestHandler:
         try:
             manifest = json.loads(read_bytes(artifact, 1 << 20))
         except (ValueError, OSError) as exc:  # a manifest is a few kilobytes; never skipped
-            unreadable(ctx, artifact, TOOL, ("model.",), f"manifest unreadable: {exc}")
+            if _in_store(artifact):
+                unreadable(ctx, artifact, TOOL, ("model.",), f"manifest unreadable: {exc}")
             return Inspection(kind="unclassified")
         layers = manifest.get("layers") if isinstance(manifest, dict) else None
         if not isinstance(layers, list) or manifest.get("schemaVersion") != 2:
+            if _in_store(artifact):  # in an Ollama store: not a manifest it can read is a gap
+                unreadable(
+                    ctx,
+                    artifact,
+                    TOOL,
+                    ("model.",),
+                    "under manifests/ but not a version 2 manifest",
+                )
             return Inspection(kind="unclassified")
         if not any(
             isinstance(layer, dict)
             and str(layer.get("mediaType", "")).startswith("application/vnd.ollama")
             for layer in layers
         ):
+            if _in_store(artifact):
+                unreadable(
+                    ctx,
+                    artifact,
+                    TOOL,
+                    ("model.",),
+                    "a manifest under manifests/ with no Ollama layer",
+                )
             return Inspection(kind="unclassified")
 
         full = _full(artifact)
