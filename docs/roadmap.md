@@ -80,6 +80,8 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Every PDF stream inflated; encrypted PDFs | object streams only | [21](design/21-scanners-and-basics.md) |
 | Secrets in git history (packfiles), in binaries, and encoded or split credentials | found by shape in text only | [21](design/21-scanners-and-basics.md) |
 | Prompt injection found by meaning (a paraphrased instruction), with a pinned local model | by pattern, plus every invisible character | [20](design/20-software-and-agents.md) |
+| MCP servers written with the Go, Java, C#, Rust and Kotlin SDKs recognised as servers (tools, capabilities, SkillSpector) | Python and JavaScript/TypeScript only; other servers are inventoried and scanned as ordinary code | [20](design/20-software-and-agents.md) |
+| A Python MCP server recognised however it imports the SDK (`import mcp` and later `mcp.server`) | recognised by a server-side import (`mcp.server…`, `ServerSession`, `stdio_server`, FastMCP) | [20](design/20-software-and-agents.md) |
 
 ## Coverage: infrastructure, IDEs and VM images
 
@@ -119,6 +121,7 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | qemu-img and osslsigncode run for real | tested against stand-ins only | [32](design/32-vm-images.md), [33](design/33-patching-and-feeds.md) |
 | ClamAV detections named by archive member | the archive that holds the detection is named | [21](design/21-scanners-and-basics.md) |
 | SkillSpector runs in parallel (27 folders took 13.5 minutes) | one folder at a time | [21](design/21-scanners-and-basics.md) |
+| Extra folders for SkillSpector chosen in the policy (an agent application the site wants checked as well) | only agent skills and MCP servers' package roots | [21](design/21-scanners-and-basics.md) |
 | Static analysis of source inside archives and below the top level of packages | top-level first-party files; zipped projects not assessed | [21](design/21-scanners-and-basics.md) |
 | Semgrep on Windows | run it on Linux, macOS or WSL | [21](design/21-scanners-and-basics.md) |
 
