@@ -15,17 +15,19 @@ Nothing is installed and no script is run.
 """
 
 import base64
+import gzip
 import hashlib
 import json
 import re
 import tarfile
 from collections.abc import Callable
-from typing import Any
+from typing import IO, Any, cast
 from urllib.parse import quote
 
 import yaml
 
 from superscrubber104 import __version__
+from superscrubber104.archive import ARCHIVE_ERRORS, capped
 from superscrubber104.checks.licences import check_licences
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import (
@@ -56,7 +58,8 @@ _TARBALL = re.compile(r"^(?P<name>.+?)-(?P<version>\d+\.\d+\.\d+[^/]*?)\.tgz$")
 _REMOTE = re.compile(
     r"^(?:git\+|git:|github:|gitlab:|bitbucket:|https?://(?!registry\.)[^/]+/.+\.git)"
 )
-_TARBALL_LIMIT = 256 << 20
+_TARBALL_EXPANDED_LIMIT = 4 << 30  # expansion cap, not a size gate
+_MANIFEST_LIMIT = 64 << 20
 
 
 def npm_purl(name: str, version: str) -> str:
@@ -200,22 +203,33 @@ def _tarball(view: ArtifactView, ctx: Context) -> Inspection:
             sha512.update(block)
             sha1.update(block)
     manifest: dict[str, Any] = {}
-    if view.size <= _TARBALL_LIMIT:
-        try:
-            with view.open() as stream, tarfile.open(fileobj=stream, mode="r:gz") as archive:
-                for member in archive:
-                    if (
-                        member.isfile()
-                        and member.name.removeprefix("./").count("/") == 1
-                        and member.name.endswith("/package.json")
-                    ):
-                        handle = archive.extractfile(member)
-                        if handle is not None and member.size < 8 << 20:
-                            loaded = json.loads(handle.read())
-                            manifest = loaded if isinstance(loaded, dict) else {}
-                        break
-        except (tarfile.TarError, ValueError, OSError, EOFError):
-            manifest = {}
+    # Any size, streamed with an expansion cap. What cannot be read is a recorded gap: an
+    # unreadable package must never pass the install-script check by having none to show.
+    problem: str | None = "the package has no package.json at its top level"
+    try:
+        with view.open() as raw, gzip.GzipFile(fileobj=raw) as expanded:
+            bounded = capped(cast(IO[bytes], expanded), _TARBALL_EXPANDED_LIMIT)
+            archive = tarfile.open(fileobj=bounded, mode="r|")  # noqa: SIM115 - closes with raw
+            for member in archive:
+                if (
+                    member.isfile()
+                    and member.name.removeprefix("./").count("/") == 1
+                    and member.name.endswith("/package.json")
+                ):
+                    handle = archive.extractfile(member)
+                    if handle is None or member.size > _MANIFEST_LIMIT:
+                        problem = f"package.json ({member.size} bytes) could not be read"
+                    else:
+                        loaded = json.loads(handle.read())
+                        manifest = loaded if isinstance(loaded, dict) else {}
+                        problem = (
+                            None if isinstance(loaded, dict) else "package.json is not an object"
+                        )
+                    break
+    except ARCHIVE_ERRORS as exc:
+        problem = f"the tarball could not be read: {exc}"[:300]
+    if problem:
+        unreadable(ctx, view, TOOL, ("npm.", "package."), problem)
     match = _TARBALL.match(name_of(view.ref))
     name = (
         manifest.get("name")
@@ -229,7 +243,8 @@ def _tarball(view: ArtifactView, ctx: Context) -> Inspection:
     )
     if not (isinstance(name, str) and isinstance(version, str)):
         return Inspection(kind="unclassified")
-    _record_scripts(ctx, view, _install_scripts(manifest, False), "dependency")
+    if not problem:  # a package that could not be read has its gap recorded above
+        _record_scripts(ctx, view, _install_scripts(manifest, False), "dependency")
     purl = npm_purl(name, version)
     declared = _licence(manifest)
     component = Component(

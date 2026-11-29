@@ -22,7 +22,7 @@ from superscrubber104.formats.golang import (
     parse_modules_txt,
     zip_hash,
 )
-from superscrubber104.handlers.common import full_path, name_of, read_bytes, read_text
+from superscrubber104.handlers.common import full_path, name_of, read_bytes, read_text, unreadable
 from superscrubber104.handlers.packages.locked import (
     component,
     distribution_claim,
@@ -65,7 +65,14 @@ class GoHandler:
             return self._go_sum(artifact)
         module, version, _ = cache_entry(full_path(artifact.ref)) or ("", "", "")
         if kind == "go.module-mod":
-            if artifact.size > _MOD_LIMIT:
+            if artifact.size > _MOD_LIMIT:  # never skipped: its hash cannot be checked, a gap
+                unreadable(
+                    ctx,
+                    artifact,
+                    TOOL,
+                    ("environment.lock.", "package.checksum-mismatch"),
+                    f"go.mod is implausibly large ({artifact.size} bytes) and was not hashed",
+                )
                 summary = {"module": module, "error": "go.mod is implausibly large"}
                 return Inspection(kind=kind, metadata={"goModule": summary})
             digest = mod_hash(read_bytes(artifact, _MOD_LIMIT))

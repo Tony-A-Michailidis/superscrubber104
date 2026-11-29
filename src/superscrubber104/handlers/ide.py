@@ -60,7 +60,7 @@ _PLATFORM_MODULES = re.compile(r"^(com\.intellij\.modules\.|com\.intellij$)")
 def _kind(view: ArtifactView) -> str | None:
     name = name_of(view.ref)
     path = full_path(view.ref)
-    if name == "package.json" and view.size <= 16 << 20:
+    if name == "package.json":  # any size: one too large to read is a recorded gap
         head = view.head(1 << 16)
         if b'"engines"' in head and b'"vscode"' in head and b'"publisher"' in head:
             return "ide.vscode-extension"

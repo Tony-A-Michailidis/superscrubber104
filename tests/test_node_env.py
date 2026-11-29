@@ -172,3 +172,23 @@ def test_source_recognition(tmp_path: Path) -> None:
     [minified_finding] = findings_of(result)["source.minified"]
     assert minified_finding.subject.display == "web/app.min.js"
     assert minified_finding.severity is Severity.INFO
+
+
+def test_an_unreadable_tarball_never_passes_the_install_script_check(tmp_path: Path) -> None:
+    """A tarball that could not be read used to record a pass for 'no install scripts': it had
+    none to show. It is a recorded gap now."""
+    import gzip
+
+    files = {
+        "mirror/left-pad-1.3.0.tgz": gzip.compress(b"this is not a tar archive at all" * 64),
+        "mirror/right-pad-1.0.0.tgz": b"\x1f\x8b not even gzip",
+    }
+    result = inspect(write(tmp_path / "d", files))
+    gaps = {
+        f.subject.display
+        for f in result.assessment.findings
+        if f.rule == "npm.package.install-script" and f.result.value == "not-assessed"
+    }
+    assert gaps == set(files)
+    [coverage] = [c for c in result.assessment.coverage if c.rule == "npm.package.install-script"]
+    assert coverage.passed == 0 and coverage.not_assessed == 2  # no false pass

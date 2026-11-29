@@ -141,6 +141,13 @@ class CargoHandler:
                         handle = archive.extractfile(member)
                         if handle is not None and member.size <= _MANIFEST_LIMIT:
                             manifest = tomllib.loads(handle.read().decode("utf-8", "replace"))
+                        else:  # its build settings are unknown: a gap, never an empty manifest
+                            ctx.recorder.not_assessed(
+                                ("package.build-hooks",),
+                                Subject.of_artifact(view.ref),
+                                tool=TOOL,
+                                reason=f"Cargo.toml ({member.size} bytes) could not be read",
+                            )
         except (*ARCHIVE_ERRORS, tomllib.TOMLDecodeError) as exc:
             ctx.recorder.not_assessed(
                 ("package.build-hooks",),

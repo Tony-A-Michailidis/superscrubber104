@@ -117,7 +117,7 @@ def _kind(view: ArtifactView) -> str | None:
     if _LIST_NAMES.match(name) and b"\0" not in view.head(4096):
         # The text check keeps out binaries with the same names (coreutils' sha256sum).
         return "upstream.checksum-list"
-    if _sidecar(name) and view.size <= 4096 and _looks_like_checksums(view.head(256)):
+    if _sidecar(name) and _looks_like_checksums(view.head(256)):  # any size: inspect records a gap
         return "upstream.checksum-list"
     if lower.endswith(_SIGNATURE_SUFFIXES) and _is_signature(view.head(256)):
         stem = name.rsplit(".", 1)[0]
