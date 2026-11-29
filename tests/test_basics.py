@@ -222,3 +222,35 @@ def test_hugging_face_evaluation_receipts_are_not_secrets(tmp_path: Path) -> Non
         "app/auth.yaml#line 2",
     }
     assert {s["type"] for v in found.values() for s in v} == {"jwt"}
+
+
+def test_published_packages_own_examples_are_low(tmp_path: Path) -> None:
+    """Seen on a real delivery: docstring examples in pydantic's wheel and in the Python standard
+    library inside an image, reported as medium secrets needing approval."""
+    import io
+    import zipfile
+
+    line = f'DB_PASSWORD = "{PASSWORD}"\n'
+    wheel = io.BytesIO()
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("pkg/types.py", line)
+    result = inspect(
+        write(
+            tmp_path / "d",
+            {
+                "app/settings.py": line,
+                "venv/lib/python3.12/site-packages/pkg/types.py": line,
+                "ui/node_modules/pkg/index.js": line,
+                "wheels/pkg-1.0-py3-none-any.whl": wheel.getvalue(),
+            },
+        )
+    )
+    found = {f.subject.display.split("#")[0]: f for f in findings_of(result)["secret.detected"]}
+    assert found["app/settings.py"].severity is Severity.MEDIUM  # the delivery's own: unchanged
+    for path in (
+        "venv/lib/python3.12/site-packages/pkg/types.py",
+        "ui/node_modules/pkg/index.js",
+        "wheels/pkg-1.0-py3-none-any.whl!/pkg/types.py",
+    ):
+        assert found[path].severity is Severity.LOW, path
+        assert found[path].detail["context"] == "third-party package"

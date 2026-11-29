@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
-from superscrubber104.core.model import UNCLASSIFIED, Severity, Subject, ToolRef
+from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
 from superscrubber104.handlers.common import TEST_CONTEXT, TEST_PATH, full_path
 
 TOOL = ToolRef("superscrubber104.secrets", __version__)
@@ -135,6 +135,25 @@ def _hf_verify_token(line: str, match: re.Match[str]) -> bool:
     return isinstance(claims, dict) and bool(claims) and set(claims) <= _VERIFY_CLAIMS
 
 
+# A published package's own files (a wheel's members, site-packages, node_modules, Python's standard
+# library inside an image): a credential-shaped string there is the publisher's content, usually a
+# documentation example, not the delivery's leak. Recorded, at low severity, as for tests.
+_THIRD_PARTY = re.compile(
+    r"(^|/)(site-packages|dist-packages|node_modules)/|(^|/)usr/(local/)?lib/python3[\d.]*/"
+    r"|\.(whl|egg)!/|\.tgz!/package/"
+)
+THIRD_PARTY_CONTEXT = "third-party package"
+
+
+def _context(ref: ArtifactRef) -> str | None:
+    """Why a hit here is low: a test or example, or a published package's own file."""
+    if TEST_PATH.search(full_path(ref)):
+        return TEST_CONTEXT
+    if _THIRD_PARTY.search(ref.display):
+        return THIRD_PARTY_CONTEXT
+    return None
+
+
 def _blocks(view: ArtifactView) -> Iterator[bytes]:
     """Whole lines, in blocks of about ``_BLOCK`` bytes, up to ``_LIMIT``."""
     carry = b""
@@ -233,7 +252,7 @@ class SecretsHandler:
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         recorder = ctx.recorder
-        test_path = bool(TEST_PATH.search(full_path(artifact.ref)))
+        test_path = _context(artifact.ref)
         found = 0
         pending_key: tuple[int, _Kind] | None = None
         first_line = 1  # line number of the current block's first line
@@ -270,7 +289,13 @@ class SecretsHandler:
         return Inspection(kind=UNCLASSIFIED)
 
     def _line(
-        self, ctx: Context, view: ArtifactView, number: int, line: str, test_path: bool, found: int
+        self,
+        ctx: Context,
+        view: ArtifactView,
+        number: int,
+        line: str,
+        test_path: str | None,
+        found: int,
     ) -> tuple[int, _Kind | None]:
         """Record what one line holds. Returns the new count, and a private-key header that
         stands alone on its line (its body, on the next line, decides whether it is a key)."""
@@ -297,14 +322,14 @@ class SecretsHandler:
         view: ArtifactView,
         line: int,
         kind: _Kind,
-        test_path: bool,
+        test_path: str | None,
         length: int | None = None,
     ) -> int:
         detail: dict[str, object] = {"type": kind.name, "line": line}
         if length is not None:
             detail["length"] = length
         if test_path:
-            detail["context"] = TEST_CONTEXT
+            detail["context"] = test_path
         ctx.recorder.fail(
             "secret.detected",
             Subject.of_artifact(view.ref, locator=f"line {line}"),

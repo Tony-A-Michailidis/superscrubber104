@@ -122,3 +122,24 @@ def test_offline_check_command(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["offline-check", str(clean), "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["verdict"] == "passed"
+
+
+def test_comments_are_not_calls_and_tests_are_low(tmp_path: Path) -> None:
+    """Seen on a real delivery: api.openai.com in comments and in test files, at full severity."""
+    call = 'client = OpenAI()  # talks to its vendor\nr = requests.post("https://api.openai.com/v1/chat")\n'
+    result = inspect(
+        write(
+            tmp_path / "d",
+            {
+                "app/llm.py": "from openai import OpenAI\n" + call,
+                "app/notes.py": "# See https://api.openai.com/v1/chat for the hosted version.\nx = 1\n",
+                "app/tests/test_llm.py": "from openai import OpenAI\n" + call,
+            },
+        )
+    )
+    found = findings_of(result).get("offline.endpoint.cloud-ai", [])
+    by_file = {f.subject.display.split("#")[0]: f for f in found}
+    assert "app/notes.py" not in by_file  # a comment is documentation, not a call
+    assert by_file["app/llm.py"].severity is not Severity.LOW
+    assert by_file["app/tests/test_llm.py"].severity is Severity.LOW
+    assert by_file["app/tests/test_llm.py"].detail["context"]

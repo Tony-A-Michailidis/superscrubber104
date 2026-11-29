@@ -22,10 +22,18 @@ from dataclasses import dataclass
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
-from superscrubber104.handlers.common import full_path, name_of, read_text
+from superscrubber104.handlers.common import (
+    TEST_CONTEXT,
+    TEST_PATH,
+    full_path,
+    name_of,
+    read_text,
+)
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
 _LIMIT = 8 << 20
+# A line that is only a comment cannot call or download anything: a URL there is documentation.
+_COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s|;)")
 H, M, L = Severity.HIGH, Severity.MEDIUM, Severity.LOW
 
 _CODE = frozenset(
@@ -335,6 +343,8 @@ class OfflineHandler:
         stages: set[str] = set()
         hosts: dict[str, int] = {}
         for number, line in _lines(text):
+            if role != "notebook" and _COMMENT.match(line):
+                continue
             for pattern in patterns:
                 if pattern.regex.search(line):
                     hits.setdefault((pattern.rule, pattern.what), []).append(
@@ -403,6 +413,8 @@ class OfflineHandler:
         hits: dict[tuple[str, str], list[tuple[int, str, _Pattern]]],
     ) -> None:
         recorded = set()
+        # A project's own tests and examples: recorded, at low severity, as for secrets
+        test_path = bool(TEST_PATH.search(full_path(view.ref)))
         for (rule, what), found in sorted(hits.items()):
             number, line, pattern = found[0]
             detail: dict[str, object] = {
@@ -412,13 +424,15 @@ class OfflineHandler:
             }
             if pattern.fix:
                 detail["fix"] = dict(pattern.fix)
+            if test_path:
+                detail["context"] = TEST_CONTEXT
             ctx.recorder.fail(
                 rule,
                 Subject.of_artifact(view.ref, locator=f"line {number}"),
                 tool=TOOL,
                 detail=detail,
                 attributes={"impact": pattern.impact, "what": what},
-                severity=pattern.severity,
+                severity=Severity.LOW if test_path else pattern.severity,
                 discriminator=what,
             )
             recorded.add(rule)
