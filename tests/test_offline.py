@@ -143,3 +143,30 @@ def test_comments_are_not_calls_and_tests_are_low(tmp_path: Path) -> None:
     assert by_file["app/llm.py"].severity is not Severity.LOW
     assert by_file["app/tests/test_llm.py"].severity is Severity.LOW
     assert by_file["app/tests/test_llm.py"].detail["context"]
+
+
+def test_python_docstrings_are_prose(tmp_path: Path) -> None:
+    """Seen on a real delivery: factories whose docstrings name api.openai.com."""
+    documented = (
+        '"""Chat factory for the real OpenAI endpoint (api.openai.com)."""\n\n'
+        "class Factory:\n"
+        '    """Routes to the hosted service:\n\n    https://api.openai.com/v1\n    """\n\n'
+        "    def build(self):\n"
+        "        '''Uses api.openai.com unless a base URL is set.'''\n"
+        "        return self.base\n"
+    )
+    result = inspect(
+        write(
+            tmp_path / "d",
+            {
+                "app/factory.py": documented,
+                # a string that is not a docstring is a value the code uses
+                "app/hosts.py": '"""Hosts."""\nOPENAI_API_HOST = "api.openai.com"\n',
+                # a file that does not parse keeps every line
+                "app/broken.py": '"""Uses api.openai.com."""\ndef (:\n',
+            },
+        )
+    )
+    found = findings_of(result).get("offline.endpoint.cloud-ai", [])
+    files = {f.subject.display.split("#")[0] for f in found}
+    assert files == {"app/hosts.py", "app/broken.py"}

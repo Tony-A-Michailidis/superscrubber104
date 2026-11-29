@@ -14,6 +14,7 @@ manifests (are they delivered?), libraries with telemetry or on-demand downloads
 offline setting set anywhere?).
 """
 
+import ast
 import json
 import re
 from collections.abc import Iterator
@@ -309,6 +310,31 @@ def first_party(ref: ArtifactRef) -> bool:
     return True
 
 
+def _docstrings(text: str) -> set[int]:
+    """The lines of a Python file's docstrings: prose, like comments.
+
+    ``ast.parse`` only parses; nothing is imported or run. A file that does not parse (a
+    template, another Python version, a hostile file) keeps every line.
+    """
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return set()
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        first = node.body[0] if node.body else None
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+            and first.end_lineno is not None
+        ):
+            lines.update(range(first.lineno, first.end_lineno + 1))
+    return lines
+
+
 def _lines(text: str) -> Iterator[tuple[int, str]]:
     for number, line in enumerate(text.splitlines(), start=1):
         if len(line) <= 4096:
@@ -342,8 +368,10 @@ class OfflineHandler:
         images: list[dict[str, object]] = []
         stages: set[str] = set()
         hosts: dict[str, int] = {}
+        python = role == "code" and name_of(artifact.ref).lower().endswith((".py", ".pyi"))
+        prose = _docstrings(text) if python else set()
         for number, line in _lines(text):
-            if role != "notebook" and _COMMENT.match(line):
+            if role != "notebook" and (_COMMENT.match(line) or number in prose):
                 continue
             for pattern in patterns:
                 if pattern.regex.search(line):

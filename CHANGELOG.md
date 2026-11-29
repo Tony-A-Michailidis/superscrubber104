@@ -21,7 +21,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   - A variant's inherited licence is decided once, on its repository.
   - Trivy with nothing at all to scan is recorded as not assessed, not as zero vulnerabilities.
 - Noise and accuracy from the first real delivery:
-  - A cloud AI endpoint in a comment is not an offline-readiness finding; one in a test or example is low severity.
+  - A cloud AI endpoint in a comment or a Python docstring is not an offline-readiness finding; one in a test or example is low severity.
   - Secret-shaped documentation examples inside installed third-party packages (`site-packages`, `node_modules`, wheels) are low severity, with the context "third-party package".
   - A fine-tuned model is named after its folder, not the parent repository its config's `_name_or_path` names; that value is kept as `configNameOrPath`, and provenance and the SBOM purl no longer claim the parent's repository.
 - Only the first copy of a duplicated archive member was inspected; every copy is now. Zarf packages and Hauler hauls holding two different copies of one file get `package.member.conflicting-copies` (critical, final).
