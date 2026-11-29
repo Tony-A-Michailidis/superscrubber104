@@ -131,6 +131,21 @@ def _on_disk(directory: str, targets: Sequence[Target]) -> Path | None:
     return None
 
 
+def _offline(report: dict[str, object]) -> None:
+    """Refuse a report that says a language model took part, whatever the command asked for.
+
+    ``--no-llm`` should make this impossible; the report is checked anyway, because a
+    scanner is trusted no further than its own evidence. A model's judgement is neither
+    reproducible nor offline, and asking one meant sending the delivery's files away.
+    """
+    metadata = report.get("metadata")
+    if not isinstance(metadata, dict) or metadata.get("llm_requested") is not False:
+        raise ScanError("the report does not say the scan ran without a language model")
+    usage = metadata.get("inference_usage")
+    if usage:  # any record of a model call, even with llm_requested false
+        raise ScanError("the report records language-model calls")
+
+
 def _str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -185,6 +200,7 @@ class SkillSpector:
                 report = json.loads(completed.stdout)
                 if not isinstance(report, dict):
                     raise ScanError("the report is not a JSON object")
+                _offline(report)
             except (ScanError, ValueError) as exc:
                 failures += 1
                 ctx.recorder.error(

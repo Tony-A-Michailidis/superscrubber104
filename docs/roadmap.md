@@ -19,7 +19,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Signed reports from `superscrubber104 report` | inputs are covered by the bundle signature and the receipt; the rendered report is not signed | [25](design/25-reports-and-controls.md) |
 | A trusted time source for hosts whose clock cannot be relied on | the local clock, checked against the ledger and bundle times | [18](design/18-bundle-and-verification.md) |
 | Each scanner's whole environment pinned, not only its launcher (SkillSpector, Semgrep, Bandit) | the launcher is pinned | [21](design/21-scanners-and-basics.md) |
-| A SkillSpector report that used an LLM rejected, beyond always passing `--no-llm` | `--no-llm` is forced, last; the report is not checked | [21](design/21-scanners-and-basics.md) |
 | Scanner release signatures (Trivy's Sigstore bundle) verified by the tool | the operator verifies them on the connected side | [docs/scanners.md](scanners.md) |
 | Installed Python packages checked against their wheel's `RECORD` when the wheel is also delivered | installed packages are listed, their `RECORD` not verified (installers rewrite it) | [20](design/20-software-and-agents.md) |
 | Installed Node packages checked against a delivered tarball or mirror | matched by path and version; npm keeps no hash of an installed package | [20](design/20-software-and-agents.md) |

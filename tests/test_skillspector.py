@@ -182,6 +182,41 @@ def test_a_failed_run_is_an_error_and_a_gap(
     assert gap.result is Result.NOT_ASSESSED and gap.subject.display == "skills/broken"
 
 
+def test_a_report_that_used_a_language_model_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # --no-llm is always passed; a report saying a model took part anyway is not evidence
+    def with_metadata(metadata: dict[str, object]) -> str:
+        report = json.loads(_report([_issue("E1", "SKILL.md", 1, "HIGH", 0.9)]))
+        report["metadata"] = metadata
+        return json.dumps(report)
+
+    usage = [{"node": "semantic_security_discovery", "model": "example-model"}]
+    tools = FakeTools(monkeypatch)
+    tools.handlers["skillspector"] = Stand(
+        {
+            "asked": (1, with_metadata({"llm_requested": True})),
+            "called": (1, with_metadata({"llm_requested": False, "inference_usage": usage})),
+            "silent": (1, with_metadata({"skillspector_version": "2.13.4"})),
+            "offline": (1, with_metadata({"llm_requested": False, "inference_usage": []})),
+        }
+    )
+    names = ("asked", "called", "silent", "offline")
+    root = write(tmp_path / "d", {f"skills/{n}/SKILL.md": SKILL for n in names})
+    found = findings_of(inspect(root, policy_yaml=_policy(tmp_path / "tools"), plugins=True))
+    errors = {f.subject.display: str(f.detail) for f in found["plugin.scan.error"]}
+    assert set(errors) == {"skills/asked", "skills/called", "skills/silent"}
+    assert "language-model calls" in errors["skills/called"]
+    results = {(f.subject.display, f.result) for f in found["skill.finding"]}
+    # the refused reports' issues are not recorded: each folder is a gap instead
+    assert results == {
+        ("skills/asked", Result.NOT_ASSESSED),
+        ("skills/called", Result.NOT_ASSESSED),
+        ("skills/silent", Result.NOT_ASSESSED),
+        ("skills/offline/SKILL.md#line 1", Result.FAIL),
+    }
+
+
 def test_without_the_plugin_skills_are_a_recorded_gap(tmp_path: Path) -> None:
     root = write(tmp_path / "d", {"skills/notes-sync/SKILL.md": SKILL})
     [gap] = findings_of(inspect(root, plugins=True))["skill.finding"]

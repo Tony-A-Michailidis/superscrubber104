@@ -265,7 +265,7 @@ skillspector scan <folder> --format json [--yara-rules-dir <database>] [args...]
 
 Three things hold whatever `args` says:
 
-* **`--no-llm`, always, and last.** SkillSpector's default mode sends file contents to a hosted model. Nothing leaves the enclave, so only its static analysis runs.
+* **`--no-llm`, always, and last.** SkillSpector's default mode sends file contents to a hosted model. Nothing leaves the enclave, so only its static analysis runs. A report that says a model took part anyway (`metadata.llm_requested` not `false`, or any `inference_usage`) is refused: the run is an error and the folder is not assessed.
 * **The matched text is never recorded.** SkillSpector reports the text each pattern matched, which can be the very secret it found. A `skill.finding` carries the rule id (`P1`, `E1`, `PE3`, ...), category, pattern, line, confidence, explanation and remediation.
 * **What it could not finish is not assessed.** SkillSpector reports files it analysed only in part. Each becomes `skill.finding` *not assessed* on that file, with its reason. Its known-vulnerability lookup (SC4) asks OSV.dev, which the sandbox never reaches; it then uses a small built-in list, and the evidence says so. Trivy is the vulnerability scanner.
 
