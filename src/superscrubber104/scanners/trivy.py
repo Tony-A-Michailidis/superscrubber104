@@ -22,6 +22,7 @@ import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from superscrubber104.core.canonical import JSON
 from superscrubber104.core.interfaces import Context
@@ -60,6 +61,18 @@ class _Job:
     label: str
     args: tuple[str, ...]
     subject: ArtifactRef | None  # None: map through the SBOM
+    location: str = ""  # what Trivy was given on disk: never recorded, replaced by ``label``
+
+    def portable(self, target: object) -> str | None:
+        """Trivy's Target with the operator's on-disk location replaced by the delivery path:
+        the evidence names no machine path, and a finding's identity is the same everywhere."""
+        if not isinstance(target, str):
+            return None
+        if self.location:
+            posix = Path(self.location).as_posix()
+            for form in (self.location, posix, posix.lstrip("/")):
+                target = target.replace(form, self.label)
+        return target
 
 
 def _parse_time(value: object) -> datetime | None:
@@ -187,7 +200,14 @@ class Trivy:
             else:
                 location, prefix = target.location, artifact.ref.path
             covered.add(prefix)
-            jobs.append(_Job(prefix or ".", ("image", "--input", str(location)), artifact.ref))
+            jobs.append(
+                _Job(
+                    prefix or ".",
+                    ("image", "--input", str(location)),
+                    artifact.ref,
+                    str(location),
+                )
+            )
         for component in analysis.components:
             if component.type is not ComponentType.OPERATING_SYSTEM:
                 continue
@@ -212,7 +232,9 @@ class Trivy:
                 for _ in suffix.split("/"):
                     root = root.parent
                 covered.add(prefix)
-                jobs.append(_Job(prefix or ".", ("rootfs", str(root)), ArtifactRef(ref.path)))
+                jobs.append(
+                    _Job(prefix or ".", ("rootfs", str(root)), ArtifactRef(ref.path), str(root))
+                )
         packages = [
             c
             for c in analysis.components
@@ -233,7 +255,7 @@ class Trivy:
         if packages:
             sbom = ready.workdir / "delivery.cdx.json"
             sbom.write_text(json.dumps(sbom_document(packages)), encoding="utf-8")
-            jobs.append(_Job("packages", ("sbom", str(sbom)), None))
+            jobs.append(_Job("packages", ("sbom", str(sbom)), None, str(sbom)))
         if not jobs:  # no result is not a clean result: say why nothing was scanned
             ctx.recorder.not_assessed(
                 self.rules,
@@ -344,7 +366,7 @@ class Trivy:
                 "cvss": _cvss(vuln),
                 "title": str(vuln.get("Title") or "")[:300] or None,
                 "url": vuln.get("PrimaryURL"),
-                "target": result.get("Target"),
+                "target": job.portable(result.get("Target")),
                 "purl": ident.get("PURL"),
                 "alsoIn": [r.display for r in component.evidence[1:20]] if component else None,
             },
@@ -358,6 +380,6 @@ class Trivy:
                 "scanner": self.name,
             },
             severity=_SEVERITY.get(severity_name, Severity.MEDIUM),
-            discriminator=f"{vid}|{package}|{installed}|{result.get('Target')}",
+            discriminator=f"{vid}|{package}|{installed}|{job.portable(result.get('Target'))}",
         )
         return component.bom_ref if component else None

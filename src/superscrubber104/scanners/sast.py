@@ -127,11 +127,15 @@ class _Sast:
                     continue
                 flagged.add(target.ref.path)
                 if result.get("error"):
+                    # where the file sits on the operator's machine never reaches the evidence
+                    error = str(result["error"])
+                    for form in {str(target.location), Path(target.location).as_posix()}:
+                        error = error.replace(form, target.ref.display)
                     ctx.recorder.not_assessed(
                         self.rules,
                         Subject.of_artifact(target.ref),
                         tool=ready.tool,
-                        reason=f"{self.name}: {result['error']}"[:300],
+                        reason=f"{self.name}: {error}"[:300],
                     )
                     continue
                 severity = result["severity"]
@@ -253,8 +257,14 @@ class Semgrep(_Sast):
             )
         for error in _list(report.get("errors")):
             if isinstance(error, dict) and error.get("path"):
-                message = error.get("message") or error.get("type") or "error"
-                out.append({"path": error["path"], "error": str(message)[:200]})
+                message = str(error.get("message") or error.get("type") or "error")
+                # the operator's rules directory, dotted or as a path, never reaches the evidence
+                if prefix:
+                    message = message.replace(prefix, "")
+                if ready.policy.database is not None:
+                    for form in {str(ready.policy.database), ready.policy.database.as_posix()}:
+                        message = message.replace(form, "<rules>")
+                out.append({"path": error["path"], "error": message[:200]})
         return out
 
 

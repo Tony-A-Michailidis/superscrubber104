@@ -125,6 +125,16 @@ def scrubbed_environment(workdir: Path) -> dict[str, str]:
     return env
 
 
+def _masked(text: str, workdir: Path) -> str:
+    """A scanner's own words with the operator's folders masked: the evidence names no machine
+    path (the private working directory, then the home directory)."""
+    for folder, mask in ((workdir, "<scanner workdir>"), (Path.home(), "~")):
+        for form in {str(folder), folder.as_posix(), folder.as_posix().lstrip("/")}:
+            if len(form) > 1:
+                text = text.replace(form, mask)
+    return text
+
+
 def run_process(
     command: Sequence[str],
     *,
@@ -152,13 +162,13 @@ def run_process(
     except subprocess.TimeoutExpired as exc:
         raise ScanError(f"timed out after {int(timeout)}s") from exc
     except OSError as exc:
-        raise ScanError(f"could not start: {exc}") from exc
+        raise ScanError(_masked(f"could not start: {exc}", workdir)) from exc
     if out_path.stat().st_size > _OUTPUT_LIMIT:
         raise ScanError("output is larger than superscrubber104 will read")
     stdout = out_path.read_bytes().decode("utf-8", "replace")
     stderr = proc.stderr[-65536:].decode("utf-8", "replace")
     if proc.returncode not in ok:
-        tail = (stderr.strip() or stdout.strip())[-500:]
+        tail = _masked((stderr.strip() or stdout.strip())[-2000:], workdir)[-500:]
         raise ScanError(f"exit code {proc.returncode}: {tail}")
     return Completed(proc.returncode, stdout, stderr)
 

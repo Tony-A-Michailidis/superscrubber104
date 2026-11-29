@@ -340,9 +340,11 @@ def _trivy(fail_images: bool = False) -> Runner:
         if args[0] == "image":
             if fail_images:
                 return Completed(1, "", "FATAL image scan error")
+            # real Trivy 0.76 names an archive's target by the path it was given
+            given = Path(args[args.index("--input") + 1]).as_posix().lstrip("/")
             results = [
                 {
-                    "Target": "registry.example.org/team/app:1.0 (debian 12.7)",
+                    "Target": f"{given} (debian 12.7)",
                     "Class": "os-pkgs",
                     "Type": "debian",
                     "Vulnerabilities": [
@@ -424,6 +426,9 @@ def test_trivy_scans_images_rootfs_and_packages(
     assert image.subject.display == "images/app.tar#openssl@3.0.14-1"
     assert image.severity is Severity.CRITICAL
     assert (image.attributes["fixed"], image.attributes["kev"]) == ("true", "false")
+    # the operator's on-disk location never reaches the evidence or the finding's identity
+    assert image.detail["target"] == "images/app.tar (debian 12.7)"
+    assert tmp_path.name not in json.dumps(image.detail)
 
     package = vulns["GHSA-xxxx-yyyy-zzzz"]
     assert package.subject.artifact is not None
@@ -561,8 +566,14 @@ def _semgrep(args: Sequence[str]) -> Completed:
         for f in files
         if f.endswith("main.py")
     ]
+    # a rule that times out on a file: Semgrep names it with the rules directory, dotted
+    errors = [
+        {"path": f, "message": f"Timeout when running {prefix}python.slow-rule on {f}"}
+        for f in files
+        if f.endswith("slow.py")
+    ]
     output = Path(args[args.index("--output") + 1])
-    output.write_text(json.dumps({"results": results, "errors": []}), encoding="utf-8")
+    output.write_text(json.dumps({"results": results, "errors": errors}), encoding="utf-8")
     return Completed(0, "", "")
 
 
@@ -661,3 +672,43 @@ def test_sast_gap_only_when_there_is_source(tmp_path: Path) -> None:
     assert "sast.finding" not in found
     found = findings_of(inspect(write(tmp_path / "e", {"a.py": "x = 1\n"}), plugins=True))
     assert found["sast.finding"][0].result is Result.NOT_ASSESSED
+
+
+def test_semgrep_errors_never_carry_the_operators_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seen on a real run: a timeout's reason named the rules directory under the operator's home."""
+    tools = FakeTools(monkeypatch)
+    tools.handlers["semgrep"] = _semgrep
+    tools.handlers["bandit"] = _bandit
+    root = write(tmp_path / "d", {"app/slow.py": "x = 1\n"})
+    result = inspect(root, policy_yaml=_sast_policy(tmp_path / "tools"), plugins=True)
+    [gap] = [
+        f
+        for f in findings_of(result)["sast.finding"]
+        if f.result is Result.NOT_ASSESSED and f.subject.display == "app/slow.py"
+    ]
+    reason = str(gap.not_assessed_reason)
+    assert "python.slow-rule" in reason
+    assert "semgrep-rules" not in reason and tmp_path.name not in reason
+
+
+def test_scanner_errors_name_no_folder_of_the_operator(tmp_path: Path) -> None:
+    """A scanner's error output reaches the evidence: the working directory and the home
+    directory in it are masked."""
+    import sys
+
+    from superscrubber104.scanners.base import ScanError, run_process
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    code = (
+        "import os, pathlib, sys; "
+        "sys.stderr.write(f'cannot read {os.getcwd()}/x and {pathlib.Path.home()}/y'); "
+        "sys.exit(2)"
+    )
+    with pytest.raises(ScanError) as caught:
+        run_process([sys.executable, "-c", code], timeout=60, workdir=workdir)
+    message = str(caught.value)
+    assert "<scanner workdir>" in message
+    assert str(Path.home()) not in message and Path.home().as_posix() not in message
