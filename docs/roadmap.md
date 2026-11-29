@@ -171,7 +171,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 * Release 0.2.0: the changelog's Unreleased section holds the request commands, Zarf completeness, the SkillSpector plugin and the noise fixes from the second trial.
 * Re-run [the first real delivery](../examples/demo/real-delivery.md) with the current code; its numbers predate many fixes.
 * Add the scanners, SkillSpector included, to the pinned [ai-trial](../examples/ai-trial/README.md) run, as a standing benchmark.
-* Pin the GitHub Actions in CI by commit hash rather than by tag.
 
 ## Local setup and account housekeeping
 

@@ -20,6 +20,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   - A format folder with its own config (`onnx/`) is one package, a variant of its repository; Keras `save_weights` files (`tf_model.h5`) and rust-bert's `rust_model.ot` count as weights.
   - A variant's inherited licence is decided once, on its repository.
   - Trivy with nothing at all to scan is recorded as not assessed, not as zero vulnerabilities.
+- Noise and accuracy from the first real delivery:
+  - A cloud AI endpoint in a comment is not an offline-readiness finding; one in a test or example is low severity.
+  - Secret-shaped documentation examples inside installed third-party packages (`site-packages`, `node_modules`, wheels) are low severity, with the context "third-party package".
+  - A fine-tuned model is named after its folder, not the parent repository its config's `_name_or_path` names; that value is kept as `configNameOrPath`, and provenance and the SBOM purl no longer claim the parent's repository.
 - Only the first copy of a duplicated archive member was inspected; every copy is now. Zarf packages and Hauler hauls holding two different copies of one file get `package.member.conflicting-copies` (critical, final).
 - A label (Hauler's `kind` annotation, a `.sig` tag) could turn a real image into a "signature" and switch off its image checks. Content now decides.
 - Zarf and Hauler decompression honours the archive ratio limit, not only the 500 GiB size limit.
@@ -27,6 +31,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - An empty `checksums.txt` or `zarf.yaml` got the wrong reason; trust could miss a member with an escaped name; symlinks of a file in Zarf's temporary directory were not listed as host files.
 - `stage` copied a whole Zarf package or haul into the `oci` target for an image inside it; it now says how to push such images instead.
 - The source may not import `socket`, `ssl` or any other network module (ruff).
+
+### Security
+
+- The GitHub Actions in CI and the release workflow are pinned by commit hash, not by tag.
 
 ## [0.1.0] - 2026-11-20
 
