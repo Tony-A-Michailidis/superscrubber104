@@ -27,6 +27,7 @@ from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject, ToolRef, UnitClaim, UnitKind
 from superscrubber104.handlers.common import TooLarge, full_path, name_of, read_bytes, read_text
+from superscrubber104.handlers.packages import jarsign
 from superscrubber104.handlers.packages.locked import (
     component,
     digest_hex,
@@ -298,6 +299,9 @@ class JvmHandler:
                 coordinates = pom_coordinates(read_bytes(sibling, _POM_LIMIT))
                 if coordinates is not None:
                     error = None
+        # a signed jar: its signature, signature file, manifest and entries, against the pins
+        checked = jarsign.record(view, ctx, TOOL) if kind == "java.archive" and signed else ()
+        verified = {view.ref: checked} if checked else {}
         metadata = {
             "group": coordinates.group if coordinates else None,
             "artifact": coordinates.artifact if coordinates else None,
@@ -320,7 +324,9 @@ class JvmHandler:
                 tool=TOOL,
                 reason=f"its Maven identity is unknown: {error or 'not recorded'}"[:300],
             )
-            return Inspection(kind=kind, metadata={"maven": metadata}, components=inner)
+            return Inspection(
+                kind=kind, metadata={"maven": metadata}, components=inner, verifications=verified
+            )
         purl = maven_purl(coordinates)
         components = (
             (component(view, coordinates.artifact, coordinates.version, purl), *inner)
@@ -336,5 +342,9 @@ class JvmHandler:
             distribution_claim(view, KIND, "maven", file_key, coordinates.version, hashes, bom_ref),
         )
         return Inspection(
-            kind=kind, metadata={"maven": metadata}, components=components, claims=claims
+            kind=kind,
+            metadata={"maven": metadata},
+            components=components,
+            claims=claims,
+            verifications=verified,
         )

@@ -83,6 +83,27 @@ def x509_keys(ctx: Context, scope: str) -> list[tuple[str, object]]:
     return found
 
 
+def x509_certificates(ctx: Context, scope: str) -> list[tuple[str, x509.Certificate]]:
+    """(anchor name, certificate) for every certificate pinned for ``scope``, valid today by
+    the policy's dates: the anchors a CMS signature's chain must reach."""
+    today = ctx.now.date()
+    found: list[tuple[str, x509.Certificate]] = []
+    for key in ctx.policy.upstream:
+        if key.type is not UpstreamKeyType.X509 or key.validity.problem(today) is not None:
+            continue
+        if not any(fnmatchcase(scope, pattern) for pattern in key.scope):
+            continue
+        data = key.file.path.read_bytes()
+        for block in re.findall(
+            rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", data, re.S
+        ):
+            try:
+                found.append((key.name, x509.load_pem_x509_certificate(block)))
+            except ValueError:
+                continue
+    return found
+
+
 def signature_verification(result: openpgp.Result, anchor: str | None) -> Verification:
     return Verification(
         "gpg",
