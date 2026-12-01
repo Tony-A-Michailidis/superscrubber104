@@ -95,6 +95,11 @@ rules:
   - rule: secret.detected
     paths: ["wheels/cryptography-*.whl!/cryptography/hazmat/_oid.py"]
     where: {looksLike: "placeholder or example", origin: "third-party package"}
+    disposition: warn
+  # cryptography'"'"'s OpenSSH parser: the key header it looks for, as a constant, with no key
+  - rule: secret.detected
+    paths: ["wheels/cryptography-*.whl!/cryptography/hazmat/primitives/serialization/ssh.py"]
+    where: {looksLike: "private-key header without a key body", origin: "third-party package"}
     disposition: warn'
 cat > low/policy.yaml <<EOF
 apiVersion: superscrubber104/v1alpha1

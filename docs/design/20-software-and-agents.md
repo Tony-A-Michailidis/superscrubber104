@@ -118,8 +118,9 @@ An exact-version entry matches that version (normalised the same way as the lock
 | `node.environment.integrity-mismatch` | critical | **final** |
 | `mcp.server.shell`, `mcp.server.runtime-fetch`, `mcp.config.credential`, `agent.prompt.injection`, `agent.permissions.broad`, `agent.hook.network`, `container.image.incomplete`, `container.env.credential`, `python.environment.unresolvable`, `python.package.pth-file`, `node.environment.unresolvable`, `package.allowlist.unapproved` | high | policy |
 | `mcp.server.remote`, `mcp.server.capability`, `agent.prompt.hidden-characters`, `agent.hook.command`, `container.user.root`, `python.requirements.unpinned`, `python.requirements.remote-source`, `python.package.build-script`, `npm.package.install-script`, `node.lockfile.remote-source` | medium | policy |
-| `agent.skill.scripts`, `python.requirements.unhashed`, `python.environment.platform-mixed` | low | policy |
-| `source.minified` | info | policy |
+| `agent.skill.scripts`, `python.requirements.unhashed` | medium | policy |
+| `python.environment.platform-mixed` | low | policy |
+| `source.minified` | low | policy |
 
 The four final rules are hash mismatches against a record that travelled with the content (a manifest digest, a `RECORD`, a lockfile hash, an SRI integrity): the content is not what its own publisher or lockfile says it is. Like the bundle's integrity checks, no policy, waiver or approval changes them. Everything else is a policy matter: an install script, a root user or an MCP server with shell access can be acceptable, and the policy or an approval quorum decides. No finding lowers its own severity: context that may make one harmless (an optional or conditional entry, the project's own script, a known `.pth` name, a root filesystem, a test path) is an attribute, and only the site's policy may weigh it.
 

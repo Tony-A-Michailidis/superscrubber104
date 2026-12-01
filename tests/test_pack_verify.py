@@ -275,8 +275,9 @@ def test_pinned_key_that_must_not_be_relied_on(
 
 def test_command_line_key(site: Site, bundle: Path) -> None:
     result = verify(bundle, policy=Policy.default(), pubkey=site.pack_key.verify_key, now=NOW)
-    assert result.assessment.summary.verdict is Verdict.PASSED
-    assert disposition(result.assessment, "trust.signer.unpinned") is Disposition.WARN
+    # a key given on the command line is not pinned in policy: zero trust blocks on it
+    assert result.assessment.summary.verdict is Verdict.BLOCKED
+    assert disposition(result.assessment, "trust.signer.unpinned") is Disposition.BLOCK
     other = verify(bundle, policy=Policy.default(), pubkey=generate_key().verify_key, now=NOW)
     assert exit_code(other.assessment) == EXIT_REFUSED
     with pytest.raises(ConfigError, match="pins its own pack signers"):

@@ -178,7 +178,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 | Jar, NuGet and VSIX signatures (CMS) | recorded, not verified |
 | MCP servers written in Go, Java, C#, Rust or Kotlin | not recognised as servers |
 | SkillSpector's OSV lookup | needs a network; its built-in list only |
-| Every rule's default severity (some are low, such as IDE extension telemetry) | not reviewed |
 | [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
 
 ## Upkeep

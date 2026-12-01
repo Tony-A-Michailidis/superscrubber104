@@ -47,7 +47,7 @@ NOTEBOOKS = (
     _rule(
         "notebook.cell.shell",
         "Notebook runs shell commands",
-        L,
+        M,
         ("CM-7",),
         "Shell escapes (!cmd, %%bash) run with the user's rights wherever the notebook is opened "
         "and run.",

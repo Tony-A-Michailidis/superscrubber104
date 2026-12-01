@@ -20,8 +20,8 @@ Infrastructure code is what will run with the most privilege on the high side. T
 |---|---|---|---|
 | `iac.workload.privileged` | high | `privileged`, `allowPrivilegeEscalation: true`, `hostPID`, a hostPath to a container-runtime socket, capabilities `ALL`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `DAC_READ_SEARCH`, `BPF` | `privileged`, `pid: host`, `userns_mode: host`, runtime socket mounts, the same capabilities |
 | `iac.workload.host-access` | medium | `hostNetwork`, `hostIPC`, other hostPaths, `hostPort`, `NET_ADMIN`, `NET_RAW`, `SYS_TIME`, `SYS_BOOT` | `network_mode: host`, `ipc: host`, bind mounts of `/`, `/etc`, `/proc`, `/sys` and similar, devices |
-| `iac.workload.root` | low | `runAsUser: 0`, `runAsNonRoot: false` (pod or container) | `user: root` or `0` |
-| `iac.image.unpinned` | low | images by tag, by `latest`, or with no tag | same |
+| `iac.workload.root` | medium | `runAsUser: 0`, `runAsNonRoot: false` (pod or container) | `user: root` or `0` |
+| `iac.image.unpinned` | medium | images by tag, by `latest`, or with no tag | same |
 
 There is one finding per rule and workload. The subject locates the workload (`deploy/app.yaml#Deployment/web`), and the detail lists every setting found. Some workloads legitimately need these settings, such as node exporters and CNI agents. The finding is the record that someone looked and approved, through a waiver or approval naming the workload.
 

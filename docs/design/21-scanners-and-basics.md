@@ -65,7 +65,7 @@ src/superscrubber104/scanners/
 | Find the binary (policy `path`, else `PATH`) | not found | `plugin.required.missing` if `required` | policy |
 | Hash the binary against `binarySha256` | mismatch | `plugin.integrity.mismatch` | **final** |
 | Hash pinned data `files`; refuse unpinned signature files in the database directory | mismatch, missing, extra | `plugin.integrity.mismatch` | **final** |
-| Nothing pinned | | `plugin.unpinned` (low) | policy |
+| Nothing pinned | | `plugin.unpinned` (high) | policy |
 | Read the version, compare with `minVersion` | too old | `plugin.version.unsupported` (scanner not run) | policy |
 | Read the database age, compare with `maxDbAge` | too old | `plugin.data.stale` (scanner still runs) | policy |
 | Run | timeout, bad exit code, unreadable output | `plugin.scan.error`; affected content not assessed | policy |
@@ -140,7 +140,7 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 | `plugin.version.unsupported`, `plugin.scan.error`, `plugin.required.missing` | high | policy |
 | `document.active-content` | medium (high for launch actions, JavaScript, external templates, OLE packages) | policy |
 | `plugin.data.stale` | medium | policy |
-| `plugin.unpinned` | low | policy |
+| `plugin.unpinned` | high | policy |
 
 ## 21.4 Known limits
 

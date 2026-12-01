@@ -154,7 +154,7 @@ Then, in order:
 
    Entries with `extractPath`, or whose source was a directory, are not compared: their recorded checksum is of something else. A component tar that cannot be read leaves the comparison not assessed.
 
-   Files placed outside `###ZARF_TEMP###` are listed under `zarf.component.host-files` (low), with target, executable flag and symlinks.
+   Files placed outside `###ZARF_TEMP###` are listed under `zarf.component.host-files` (medium), with target, executable flag and symlinks.
 7. **Actions.** Every `onDeploy` and `onRemove` command is reported under `zarf.component.actions`, always medium, so it needs approval. Each entry gives the component, event, stage, command text and description. `wait` actions are not commands and are not listed. `onCreate` commands ran on the low side and are only listed on the unit.
 8. **Differential packages.** `zarf.package.differential` (info) records the base version and the components left out. Image completeness is then recorded as not assessed, with the reason, because the images are in the base. Whether that base is on the high side cannot be known offline.
 9. **Everything inside** goes through the ordinary archive walk:

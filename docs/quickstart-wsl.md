@@ -127,7 +127,8 @@ explorer.exe import-1
 
 This sample ends `BLOCKED` with exit code 1, and that is the correct result:
 * `requirements.txt` asks for `requests`, but the delivery doesn't carry it (`python.environment.unresolvable`). A disconnected host could not install it.
-* The requirement is not pinned by hash.
+* The requirement is not pinned by hash, which needs approval.
+* The signing key is given on the command line (`--pubkey`), not pinned in a policy (`trust.signer.unpinned`). Under zero trust that blocks on its own: a real receiving side pins the key in its policy, using the snippet `keygen` prints, and verifies with `--policy`.
 * No scanners are configured, so malware, vulnerability and static-analysis checks are recorded as "not assessed" rather than left out.
 
 Add the wheels with hashes, or have an approval quorum override the blocker, and the result changes.

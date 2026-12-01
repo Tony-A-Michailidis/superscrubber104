@@ -298,6 +298,13 @@ def test_rollback_to_an_older_snapshot_is_caught(tmp_path: Path, site: Site) -> 
     keys = tmp_path / "keys"
     anchors = _anchors(keys, ("archive", ED, "repo.apt"))
     extra = anchors.split("\n", 1)[1] + "freshness:\n  mirrors: {default: 3650d}\n"
+    # the site accepts this test mirror's package scripts and partial content, explicitly, so
+    # that the first import is accepted and the rollback is what the second one shows
+    extra += (
+        "rules:\n"
+        "  - {rule: package.maintainer-scripts, paths: ['apt/**'], disposition: warn}\n"
+        "  - {rule: repo.content.missing, paths: ['apt'], disposition: warn}\n"
+    )
     policy = site.policy(extra)
     state = tmp_path / "state"
 

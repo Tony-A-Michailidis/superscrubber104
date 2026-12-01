@@ -24,7 +24,7 @@ A qcow2 named `.img` is normal: cloud images are distributed that way. A name th
 | `vm.image.incomplete` | high | backing file, parent disk, external data file, VMDK extents not beside the descriptor, OVF-referenced files missing. It will not boot as delivered, and the names can be paths on the source host, so flatten it first (`qemu-img convert -O qcow2`). |
 | `vm.image.encrypted` | medium | qcow2 encryption, a LUKS volume, a LUKS partition: nothing inside can be inspected, and the key has to cross separately |
 | `vm.image.unclean` | medium | qcow2 dirty or corrupt, VMDK unclean shutdown, VHDX log not replayed, VHD footer checksum wrong or saved state |
-| `vm.image.snapshots` | low | qcow2 internal snapshots: earlier states of the disk, including data deleted since |
+| `vm.image.snapshots` | medium | qcow2 internal snapshots: earlier states of the disk, including data deleted since |
 | `vm.image.contents` | not assessed | always: guest filesystems are never mounted. The reason says whether the image is encrypted or simply not inspected. A deep-inspection plugin (libguestfs in an appliance) is where guest packages, users, keys and models would come from (see limits) |
 | `vm.image.check` | medium | the `qemu-img` plugin disagrees with superscrubber104's reading, or `qemu-img check` reports corruption or leaks; not assessed when the plugin is not configured |
 

@@ -90,7 +90,7 @@ OFFLINE = (
     _rule(
         "offline.network.public-service",
         "Configuration uses public DNS or time servers",
-        L,
+        M,
         ("SC-7", "CM-6"),
         "Public resolvers and NTP pools are not reachable behind the gap; the high side has "
         "its own.",

@@ -15,7 +15,7 @@ Working in /home/user/superscrubber104-demo
 == 1. Keys: the build pipeline's packing key ==
 
 $ superscrubber104 keygen -o keys --name pack --holder build-pipeline
-  key id: ed25519:306b01a0deb15121db27f210ed91069beaaeaa0dda7c1fad0791f412261efd00
+  key id: ed25519:b4e2fba4fa47561240ec3b879ae710d722ea23986b6735c5522f5874f7815882
   
   To trust this key, add it to the receiving side's policy (publicKey is relative to the policy file):
   ... (9 more lines)
@@ -24,6 +24,8 @@ $ superscrubber104 keygen -o keys --name pack --holder build-pipeline
 == 2. Low side: pack the delivery ==
 
 $ superscrubber104 pack delivery --request request.yaml --key keys/pack.key --policy low/policy.yaml -o bundle
+  WARN            inventory.artifact.unclassified  [2fa3f31c9b6ea09c]
+                  app/.env: Content type was not recognised
   WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
                   knowledge-base:rag/docs: Knowledge base does not record which embedding model built it
   WARN            not assessed: malware.detected  [f6490e189d646738]
@@ -34,15 +36,16 @@ $ superscrubber104 pack delivery --request request.yaml --key keys/pack.key --po
                   bundle: the check did not run: no agent-skill scanner is configured (plugins.skillspector)
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
-  
-  63 of 214 rules exercised, 260 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
-  ... (3 more lines)
+  ... (5 more lines)
+  63 of 214 rules exercised, 260 checks passed; findings: 0 block, 0 need approval, 6 warn, 0 allowed
   verdict: PASSED
   [exit 0]
 
 == 3. High side: verify the bundle as it arrived ==
 
 $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --out import-1
+  WARN            inventory.artifact.unclassified  [2fa3f31c9b6ea09c]
+                  app/.env: Content type was not recognised
   WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
                   knowledge-base:rag/docs: Knowledge base does not record which embedding model built it
   WARN            not assessed: malware.detected  [f6490e189d646738]
@@ -53,9 +56,8 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
                   bundle: the check did not run: no agent-skill scanner is configured (plugins.skillspector)
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
-  
-  79 of 214 rules exercised, 319 checks passed; findings: 0 block, 0 need approval, 5 warn, 1 allowed
-  ... (5 more lines)
+  ... (7 more lines)
+  79 of 214 rules exercised, 319 checks passed; findings: 0 block, 0 need approval, 6 warn, 0 allowed
   verdict: PASSED
   [exit 0]
 
@@ -93,6 +95,10 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   NEEDS APPROVAL  model.format.code-capable  [04c6860cbcbadba6]
                   models/tiny-chat/training_args.bin: Model or data file can run code when loaded
                   approvals: 0 of 1 required
+  WARN            inventory.artifact.unclassified  [2fa3f31c9b6ea09c]
+                  app/.env: Content type was not recognised
+  WARN            inventory.artifact.unclassified  [349984220ad24520]
+                  app/patch-notes.txt: Content type was not recognised
   WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
                   knowledge-base:rag/docs: Knowledge base does not record which embedding model built it
   WARN            not assessed: malware.detected  [f6490e189d646738]
@@ -104,12 +110,9 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
   
-  83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
+  83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 7 warn, 0 allowed
+  ... (5 more lines)
   verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
-  wrote:    import-2/assessment.verify.json
-  wrote:    import-2/analysis.verify.json
-  wrote:    import-2/request.yaml
-  ... (1 more lines)
   [exit 3]
 
 $ superscrubber104 report import-2 --format md -o import-2/report.md

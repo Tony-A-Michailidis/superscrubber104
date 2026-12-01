@@ -16,7 +16,7 @@ A requirement is resolved by a distribution with the same name and version. When
 Two cross-cutting rules:
 
 * **`package.checksum-mismatch`** (final): a package differs from a checksum its own tooling recorded beside it: NuGet's `.nupkg.sha512`, Go's `.ziphash`, a Gradle cache directory named after the file's sha1, or cargo's `.cargo-checksum.json`. Sidecar checksums published with an artifact (Maven's `.sha1`/`.sha256`/`.sha512`/`.md5`) are publishers' checksum lists and are checked for any file by the upstream handler ([27.5](27-vendor-trust.md)): a mismatch there is `upstream.checksum-mismatch`, and a match gives a `checksum`-level verification.
-* **`package.build-hooks`** (info): code that runs at build or install time, recorded for review. This covers Cargo build scripts and procedural macros, MSBuild `.targets`/`.props` under `build/`, and NuGet PowerShell scripts.
+* **`package.build-hooks`** (medium): code that runs at build or install time, recorded for review. This covers Cargo build scripts and procedural macros, MSBuild `.targets`/`.props` under `build/`, and NuGet PowerShell scripts.
 
 Lockfiles and packages inside archives are read the same way, so a source tree delivered as a zip still forms its units. Everything a handler decompresses itself is read through a cap (`archive.capped`): a module zip up to Go's own 500 MiB limit, a crate up to 512 MiB expanded, a provider package up to 4 GiB. A package that cannot be read satisfies no requirement, so its lockfile reports it as unresolvable.
 

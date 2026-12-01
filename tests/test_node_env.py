@@ -171,7 +171,7 @@ def test_source_recognition(tmp_path: Path) -> None:
     assert artifact(result, "repo.bundle").metadata["gitBundle"]["refs"] == ["refs/heads/main"]
     [minified_finding] = findings_of(result)["source.minified"]
     assert minified_finding.subject.display == "web/app.min.js"
-    assert minified_finding.severity is Severity.INFO
+    assert minified_finding.severity is Severity.LOW  # hides behaviour: shown, not merely logged
 
 
 def test_an_unreadable_tarball_never_passes_the_install_script_check(tmp_path: Path) -> None:

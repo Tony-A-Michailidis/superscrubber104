@@ -41,7 +41,7 @@ PLUGINS = (
     _rule(
         "plugin.unpinned",
         "Scanner runs without a pinned hash",
-        L,
+        H,
         ("SI-7", "CM-6"),
         "Without a pinned hash the evidence cannot show which scanner build or database "
         "produced the result.",

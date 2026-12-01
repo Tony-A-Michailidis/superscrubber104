@@ -107,7 +107,7 @@ AGENTS = (
     _rule(
         "agent.skill.scripts",
         "Agent skill bundles executable scripts",
-        L,
+        M,
         ("CM-11", "SI-3"),
         "Skill scripts run when the agent uses the skill; they need the same review as any code.",
     ),
@@ -173,7 +173,7 @@ PACKAGES = (
     _rule(
         "python.requirements.unhashed",
         "Requirement is not pinned by hash",
-        L,
+        M,
         ("SI-7", "SR-11"),
         "Without hashes, a substituted distribution with the right name and version installs.",
     ),
@@ -259,7 +259,7 @@ PACKAGES = (
     _rule(
         "source.minified",
         "Source is minified or generated",
-        I,
+        L,
         ("SA-11",),
         "Minified code cannot be meaningfully reviewed; it should come from a reviewed build.",
     ),
@@ -301,7 +301,7 @@ UPSTREAM = (
     _rule(
         "package.maintainer-scripts",
         "OS package runs scripts when installed",
-        I,
+        M,
         ("CM-7",),
         "Normal for OS packages and recorded for review: these scripts run as root on install.",
     ),
@@ -420,7 +420,7 @@ MIRRORS = (
     _rule(
         "repo.content.missing",
         "Packages listed by the repository index are not in the delivery",
-        L,
+        M,
         ("CM-8", "SR-11"),
         "Installs that need them will fail on the high side. Normal for a curated subset; the "
         "count and a sample are recorded.",
@@ -471,7 +471,7 @@ LOCKED = (
     _rule(
         "package.build-hooks",
         "Package runs code when it is built or installed",
-        I,
+        M,
         ("CM-7",),
         "Cargo build scripts and procedural macros, MSBuild targets, NuGet PowerShell scripts: "
         "recorded for review.",
@@ -497,14 +497,14 @@ IAC = (
     _rule(
         "iac.workload.root",
         "Workload is set to run as root",
-        L,
+        M,
         ("AC-6",),
         "Explicitly running as user 0 makes any container escape worse.",
     ),
     _rule(
         "iac.image.unpinned",
         "Image is referred to by tag, not digest",
-        L,
+        M,
         ("CM-2", "SI-7"),
         "A tag can be repointed after review; a digest names exactly the image that was checked.",
     ),
@@ -578,7 +578,7 @@ VM = (
     _rule(
         "vm.image.snapshots",
         "Disk image holds internal snapshots",
-        L,
+        M,
         ("CM-2",),
         "Snapshots keep earlier states of the disk, including data deleted since.",
     ),
@@ -685,7 +685,7 @@ ZARF = (
     _rule(
         "zarf.component.host-files",
         "Zarf component writes files to the deploying host",
-        L,
+        M,
         ("CM-7", "CM-11"),
         "Files with a target outside Zarf's temporary directory are placed on the host when the "
         "package is deployed; executables among them are listed.",

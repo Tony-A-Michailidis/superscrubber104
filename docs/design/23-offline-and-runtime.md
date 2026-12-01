@@ -23,7 +23,7 @@ A delivery that tries to reach the internet behind the gap either breaks (an ope
 | `offline.endpoint.cloud-ai` | egress-risk | hosted AI hostnames (OpenAI, Azure OpenAI, Anthropic, Bedrock, Vertex, Gemini, Cohere, Mistral, Groq, OpenRouter, Together, Fireworks, DeepSeek, Perplexity, Hugging Face inference, xAI, Voyage, Jina) at high severity; AI client constructors without a base URL (`OpenAI()`, `ChatOpenAI()`, `Anthropic()`, ...) at medium: they call their vendor by default |
 | `offline.registry.external` | will-break | images named in Compose files, Kubernetes manifests and Dockerfile `FROM` lines (not build stages) that are not delivered; Docker Hub's implicit registry and `library/` namespace are normalised, and digests are compared |
 | `offline.endpoint.external` | informational | external hosts named in code and configuration, one finding per file (local, private, example and XML-namespace hosts excluded) |
-| `offline.network.public-service` | informational | public DNS resolvers and NTP pools |
+| `offline.network.public-service` | egress-risk (medium) | public DNS resolvers and NTP pools |
 
 A setting counts wherever it is made: a `.env` file, a manifest, a Dockerfile `ENV`, `os.environ` in code, a library's own switch in code (`analytics_enabled=False`, `anonymized_telemetry=False`, `gatherUsageStats = false`, `wandb.init(mode="offline")`), or a delivered image's environment. The decisions that need the whole delivery (is that model delivered? that image? is that setting made anywhere?) are made by `superscrubber104/checks/offline.py` after every file has been read.
 
@@ -101,7 +101,8 @@ Checked on the delivered stack, and on each profile's effective stack (delivered
 |---|---|
 | `offline.endpoint.cloud-ai` | high (medium for a client without a base URL) |
 | `offline.download.runtime`, `offline.telemetry.enabled`, `offline.update.enabled`, `offline.registry.external` | medium |
-| `offline.config.missing`, `offline.endpoint.external`, `offline.network.public-service` | low |
+| `offline.config.missing`, `offline.endpoint.external` | low |
+| `offline.network.public-service` | medium |
 | `runtime.component.missing`, `runtime.model.missing`, `runtime.incompatible` | high (low for minor-version compatibility) |
 | `runtime.component.mismatch`, `runtime.triton.python-backend` | medium |
 | `runtime.profile.undeclared` | info |

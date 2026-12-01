@@ -427,7 +427,7 @@ def test_opaque_and_executable_models(tmp_path: Path) -> None:
     )
     found = findings_of(result)
     assert {f.subject.display for f in found["model.format.opaque"]} == {"m.tflite", "m.engine"}
-    assert found["model.format.opaque"][0].severity is Severity.INFO
+    assert found["model.format.opaque"][0].severity is Severity.MEDIUM  # uninspectable
     assert found["model.format.executable"][0].subject.display == "chat.llamafile"
 
 

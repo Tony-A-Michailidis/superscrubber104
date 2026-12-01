@@ -12,7 +12,7 @@ An AI system is more than its model. It carries the data it was tuned and evalua
 |---|---|---|
 | `notebook.output.saved` | low | any code cell has saved outputs (they are data; nobody reviews them as code) |
 | `notebook.cell.network` | medium | a cell installs packages (`%pip install`, `!conda install`, `!npm i`, `!apt install`, ...) or downloads (`!wget`, `!curl`, `!git clone`, `!huggingface-cli download`, `!ollama pull`, ...): it needs the internet, which the high side does not have |
-| `notebook.cell.shell` | low | other shell escapes (`!cmd`, `%%bash`, `%system`) |
+| `notebook.cell.shell` | medium | other shell escapes (`!cmd`, `%%bash`, `%system`) |
 
 Secrets in cells and outputs are found by the secrets scan (doc 21). Commented-out installs are not reported. Validated against a public Hugging Face example notebook, whose commented install cells and cleared outputs produce nothing.
 

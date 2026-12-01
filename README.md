@@ -62,7 +62,7 @@ WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
 WARN            not assessed: malware.detected  [f6490e189d646738]
                 bundle: the check did not run: no malware scanner is configured (plugins.clamav)
 ...
-83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 5 warn, 2 allowed
+83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 7 warn, 0 allowed
 verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
 ```
 
@@ -114,7 +114,7 @@ BLOCK           model.pickle.unknown-import  [3f930721fb6da0fb]
                 hint: add trusted classes to the policy's 'pickle-globals' allowlist
                 approvals: 0 of 2 required
 ...
-32 of 214 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 2 warn, 35 allowed
+32 of 214 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 37 warn, 0 allowed
 verdict: BLOCKED - a policy blocker stands; it can be overridden by an approval quorum
 ```
 

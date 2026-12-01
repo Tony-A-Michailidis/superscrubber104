@@ -89,7 +89,7 @@ FORMATS = (
     _rule(
         "model.format.opaque",
         "Compiled model format cannot be inspected",
-        I,
+        M,
         ("SR-10",),
         "TensorRT, TFLite, Core ML, OpenVINO and SavedModel content is recorded but not "
         "inspected; it is taken on trust.",

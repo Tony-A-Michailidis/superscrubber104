@@ -186,7 +186,7 @@ TRANSFER = (
     _rule(
         "replay.clock.skew",
         "Bundle was created later than this system's clock allows",
-        L,
+        M,
         ("AU-10",),
         "Either this system's clock is behind or the packing side's is ahead. Clocks drift on "
         "disconnected systems; correct it before it becomes a regression.",
@@ -210,7 +210,7 @@ TRANSFER = (
     _rule(
         "trust.signer.unpinned",
         "Signing key was supplied on the command line, not pinned in policy",
-        L,
+        H,
         ("SR-4", "CM-6"),
         "Keys should be pinned, with holder, role and validity, in the receiving side's policy.",
     ),
@@ -310,7 +310,7 @@ PATHS = (
     _rule(
         "inventory.artifact.unclassified",
         "Content type was not recognised",
-        I,
+        L,
         ("CM-8",),
         "The file is inventoried, hashed and signed, but no type-specific checks ran on it.",
     ),

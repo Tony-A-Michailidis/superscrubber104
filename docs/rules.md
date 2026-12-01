@@ -19,7 +19,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `agent.permissions.broad` | high | block | AC-6, CM-7 | **Agent permissions are broader than least privilege.** Allow-all modes, unrestricted shell access, automatic approval of tools or servers, and disabled confirmations remove the human check on what an agent does. |
 | `agent.prompt.hidden-characters` | medium | require-approval | SI-3, SI-10 | **Text aimed at the model contains invisible characters.** Zero-width, bidirectional and tag characters carry text a reviewer cannot see. |
 | `agent.prompt.injection` | high | block | SI-3, SI-10 | **Text aimed at the model contains injected instructions.** Tool descriptions, skills, instruction files and system prompts are read by the model; instructions hidden in them steer it. |
-| `agent.skill.scripts` | low | warn | CM-11, SI-3 | **Agent skill bundles executable scripts.** Skill scripts run when the agent uses the skill; they need the same review as any code. |
+| `agent.skill.scripts` | medium | require-approval | CM-11, SI-3 | **Agent skill bundles executable scripts.** Skill scripts run when the agent uses the skill; they need the same review as any code. |
 
 ## Agent skills and MCP servers (SkillSpector)
 
@@ -100,16 +100,16 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
 | `iac.dependency.unresolvable` | medium | require-approval | CM-8, SC-7 | **Infrastructure code fetches dependencies that are not in the delivery.** Helm chart dependencies, Terraform modules, Ansible collections and roles must be vendored to deploy offline. |
-| `iac.image.unpinned` | low | warn | CM-2, SI-7 | **Image is referred to by tag, not digest.** A tag can be repointed after review; a digest names exactly the image that was checked. |
+| `iac.image.unpinned` | medium | require-approval | CM-2, SI-7 | **Image is referred to by tag, not digest.** A tag can be repointed after review; a digest names exactly the image that was checked. |
 | `iac.workload.host-access` | medium | require-approval | AC-6, CM-7, SC-7 | **Workload shares the host's network, IPC, devices or paths.** Host networking, host paths and host ports bypass the platform's isolation. |
 | `iac.workload.privileged` | high | block | AC-6, CM-6, CM-7 | **Workload runs privileged or can take over its host.** Privileged containers, the host PID namespace, container-runtime sockets and broad capabilities give the workload the node. Justify each or remove it. |
-| `iac.workload.root` | low | warn | AC-6 | **Workload is set to run as root.** Explicitly running as user 0 makes any container escape worse. |
+| `iac.workload.root` | medium | require-approval | AC-6 | **Workload is set to run as root.** Explicitly running as user 0 makes any container escape worse. |
 
 ## Inventory
 
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
-| `inventory.artifact.unclassified` | info | allow | CM-8 | **Content type was not recognised.** The file is inventoried, hashed and signed, but no type-specific checks ran on it. |
+| `inventory.artifact.unclassified` | low | warn | CM-8 | **Content type was not recognised.** The file is inventoried, hashed and signed, but no type-specific checks ran on it. |
 | `inventory.handler.error` | medium | require-approval | SR-10 | **A handler failed while inspecting content.** Type-specific checks did not complete for this content. |
 
 ## Knowledge bases
@@ -177,7 +177,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `model.allowlist.unapproved` | high | block | SR-3, SR-11, CM-11 | **Model is not on the approved list.** Only approved models, pinned by identity or content, may cross. |
 | `model.format.code-capable` | medium | require-approval | SI-3, CM-7, SR-10 | **Model or data file can run code when loaded.** Pickle-based formats (PyTorch .pt/.bin/.ckpt, .pkl, joblib, NumPy object arrays) and TorchScript execute code on load. Even with no dangerous import found, loading the file trusts whoever wrote it. *Convert the model to safetensors in an isolated environment, and transfer that.* |
 | `model.format.executable` | high | block | SI-3, CM-7 | **Model is packaged as an executable program.** llamafile-style bundles run as a program; they need the same review as any executable. |
-| `model.format.opaque` | info | allow | SR-10 | **Compiled model format cannot be inspected.** TensorRT, TFLite, Core ML, OpenVINO and SavedModel content is recorded but not inspected; it is taken on trust. |
+| `model.format.opaque` | medium | require-approval | SR-10 | **Compiled model format cannot be inspected.** TensorRT, TFLite, Core ML, OpenVINO and SavedModel content is recorded but not inspected; it is taken on trust. |
 | `model.keras.custom-object` | high | block | SI-3, SR-10 | **Keras model needs custom classes.** Custom objects name code outside Keras that must be importable, and is run, at load. |
 | `model.keras.lambda-layer` | critical | block | SI-3, SR-10 | **Keras model contains a Lambda layer.** A Lambda layer stores Python bytecode that runs when the model is loaded. *Replace Lambda layers with built-in layers, or export to ONNX or safetensors.* |
 | `model.mlflow.custom-code` | high | block | CM-7, SI-3 | **MLflow model runs custom Python code when loaded.** A python_function model with its own loader module or a pickled python_model runs code that ships with the model. |
@@ -220,7 +220,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
 | `notebook.cell.network` | medium | require-approval | SC-7, CM-11 | **Notebook installs packages or downloads content when it runs.** pip install, wget, git clone and similar cells need the internet; on the high side they fail, or worse, find a route out. *Ship the packages and files in the delivery and remove the cells.* |
-| `notebook.cell.shell` | low | warn | CM-7 | **Notebook runs shell commands.** Shell escapes (!cmd, %%bash) run with the user's rights wherever the notebook is opened and run. |
+| `notebook.cell.shell` | medium | require-approval | CM-7 | **Notebook runs shell commands.** Shell escapes (!cmd, %%bash) run with the user's rights wherever the notebook is opened and run. |
 | `notebook.output.saved` | low | warn | AC-4 | **Notebook was saved with cell outputs.** Outputs carry whatever the notebook printed: data samples, file paths, host names, tokens. They cross with the notebook and nobody reviews them as code. *Clear outputs before delivery (jupyter nbconvert --clear-output).* |
 
 ## Offline readiness
@@ -231,7 +231,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `offline.download.runtime` | medium | require-approval | SC-7, CM-7, CM-11 | **Code or configuration downloads something when it runs or builds.** Model hubs, package installs, torch.hub, NLTK, spaCy, tiktoken encodings, ollama pull: on a network with no internet these fail, or worse, find a route out. *Deliver what is downloaded and point the code at the local copy.* |
 | `offline.endpoint.cloud-ai` | high | block | SC-7, AC-4 | **Code calls a cloud AI service.** Prompts and documents sent to a hosted model leave the enclave. A client created without a local base URL talks to its vendor by default. *Point the client at the local inference server, or remove it.* |
 | `offline.endpoint.external` | low | warn | SC-7 | **Code or configuration names external hosts.** Hard-coded public hosts are where the delivery will try to connect. |
-| `offline.network.public-service` | low | warn | SC-7, CM-6 | **Configuration uses public DNS or time servers.** Public resolvers and NTP pools are not reachable behind the gap; the high side has its own. |
+| `offline.network.public-service` | medium | require-approval | SC-7, CM-6 | **Configuration uses public DNS or time servers.** Public resolvers and NTP pools are not reachable behind the gap; the high side has its own. |
 | `offline.registry.external` | medium | require-approval | CM-8, SC-7 | **A manifest refers to a container image that is not in the delivery.** Compose files, Kubernetes manifests and Dockerfiles pull images; without them in the delivery they fail on the high side. |
 | `offline.telemetry.enabled` | medium | require-approval | SC-7, AC-4, CM-7 | **A library or tool sends usage data by default.** Gradio, Streamlit, Chroma, vLLM, Weights & Biases, LangSmith tracing and analytics SDKs report to their vendors unless switched off. Behind the gap that is an attempted egress, every time. *Switch it off in the configuration the finding names.* |
 | `offline.update.enabled` | medium | require-approval | CM-3, CM-11, SC-7 | **Automatic updates or update checks are enabled.** A tool that updates itself changes what was approved, and checks for updates over the network. |
@@ -242,7 +242,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 |---|---|---|---|---|
 | `repo.content.digest-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Package differs from the repository index.** The repository index lists a different hash for this package. |
 | `repo.content.external` | medium | require-approval | SC-7, CM-7 | **Repository index points at the network.** An index entry with an absolute URL cannot be served offline. |
-| `repo.content.missing` | low | warn | CM-8, SR-11 | **Packages listed by the repository index are not in the delivery.** Installs that need them will fail on the high side. Normal for a curated subset; the count and a sample are recorded. |
+| `repo.content.missing` | medium | require-approval | CM-8, SR-11 | **Packages listed by the repository index are not in the delivery.** Installs that need them will fail on the high side. Normal for a curated subset; the count and a sample are recorded. |
 | `repo.content.unlisted` | medium | require-approval | CM-7, SR-11 | **Mirror holds packages that no index lists.** Package managers will not see them, so they are either dead weight or were added after the metadata was made. |
 | `repo.metadata.digest-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Repository index differs from its metadata.** repomd.xml or Release lists a different hash for this index: it is not the index the repository published. |
 | `repo.metadata.expired` | high | block | SI-2, SR-11 | **Repository metadata is past its Valid-Until date.** apt refuses expired metadata unless told not to check; it is also a sign of a frozen or replayed mirror. |
@@ -259,10 +259,10 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
 | `package.allowlist.unapproved` | high | block | SR-3, CM-11 | **Package is not on the approved list.** Only approved packages may cross; an unlisted name may be a typo-squat or a hallucinated dependency. |
-| `package.build-hooks` | info | allow | CM-7 | **Package runs code when it is built or installed.** Cargo build scripts and procedural macros, MSBuild targets, NuGet PowerShell scripts: recorded for review. |
+| `package.build-hooks` | medium | require-approval | CM-7 | **Package runs code when it is built or installed.** Cargo build scripts and procedural macros, MSBuild targets, NuGet PowerShell scripts: recorded for review. |
 | `package.checksum-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Package differs from the checksum recorded beside it.** A Maven .sha1/.sha256/.sha512, NuGet .nupkg.sha512, Go .ziphash, Gradle cache path or cargo .cargo-checksum.json records another hash. |
 | `package.digest-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Package does not match its own recorded digest.** An RPM's header digest or payload digest does not match the package: it was altered after it was built and signed. |
-| `package.maintainer-scripts` | info | allow | CM-7 | **OS package runs scripts when installed.** Normal for OS packages and recorded for review: these scripts run as root on install. |
+| `package.maintainer-scripts` | medium | require-approval | CM-7 | **OS package runs scripts when installed.** Normal for OS packages and recorded for review: these scripts run as root on install. |
 | `package.member.conflicting-copies` | critical | refuse (final) | SI-7, SR-11 | **Package holds two different copies of one file.** A Zarf package or Hauler haul holds the same path more than once, with different content. Its checksums and signature vouch for one copy, extraction keeps the last, so what would be deployed cannot be told from what was signed. Treated as tampering: the copies' content is still inspected, but nothing in the package is trusted. |
 | `package.signature.invalid` | critical | refuse (final) | SI-7, SR-4, SR-11 | **Package signature does not verify.** The vendor's signature is from a pinned key but does not hold over the package. |
 | `package.signature.missing` | medium | require-approval | SR-4, SR-11 | **Package is not signed.** Vendor packages are signed; an unsigned one was built elsewhere or had its signature removed. |
@@ -305,7 +305,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `python.package.build-script` | medium | require-approval | SI-3, CM-7 | **Python source distribution runs code to build.** Installing an sdist runs its build backend (setup.py or a PEP 517 hook). *Transfer a wheel built in a controlled environment instead.* |
 | `python.package.pth-file` | high | block | SI-3, CM-7 | **Python package installs a .pth file that runs code.** Lines starting with 'import' in a .pth file run at every interpreter start. |
 | `python.requirements.remote-source` | medium | require-approval | SC-7, SR-3 | **Requirements point at a package index, URL or VCS.** Extra indexes enable dependency confusion; URL and VCS requirements fetch at install time and are not offline. |
-| `python.requirements.unhashed` | low | warn | SI-7, SR-11 | **Requirement is not pinned by hash.** Without hashes, a substituted distribution with the right name and version installs. |
+| `python.requirements.unhashed` | medium | require-approval | SI-7, SR-11 | **Requirement is not pinned by hash.** Without hashes, a substituted distribution with the right name and version installs. |
 | `python.requirements.unpinned` | medium | require-approval | CM-8, SR-3 | **Requirement is not pinned to an exact version.** An unpinned requirement resolves to whatever is newest at install time. |
 | `python.wheel.record-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Wheel contents do not match its RECORD.** RECORD lists every file in the wheel with its hash; a difference means the wheel was modified after it was built. |
 
@@ -319,7 +319,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `replay.bundle.out-of-order` | high | refuse (final) | SI-7, CM-3 | **A newer bundle from the same source and stream was already accepted.** Importing an older bundle after a newer one can roll content back. |
 | `replay.clock.adjusted` | info | allow | AU-10, CM-3 | **The clock was deliberately adjusted since the previous import.** A signed clock adjustment was recorded in the ledger. It is listed here so the adjustment and its reason appear in the evidence for the next import. |
 | `replay.clock.regression` | high | refuse (final) | AU-10 | **System clock is earlier than the last ledger entry.** Age, expiry and ordering checks are meaningless if the clock has gone backwards. *Correct the system clock. If the earlier ledger times were the ones that were wrong, record the correction with 'superscrubber104 ledger adjust-clock'.* |
-| `replay.clock.skew` | low | warn | AU-10 | **Bundle was created later than this system's clock allows.** Either this system's clock is behind or the packing side's is ahead. Clocks drift on disconnected systems; correct it before it becomes a regression. |
+| `replay.clock.skew` | medium | require-approval | AU-10 | **Bundle was created later than this system's clock allows.** Either this system's clock is behind or the packing side's is ahead. Clocks drift on disconnected systems; correct it before it becomes a regression. |
 
 ## Runtime profiles
 
@@ -340,7 +340,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `plugin.integrity.mismatch` | critical | refuse (final) | SI-7, SR-11, SI-3 | **Scanner binary or database does not match the hash the policy pins.** Scanners cross the air gap too. A scanner that is not the one the site approved could report anything, so it is not run, and the mismatch is a hash mismatch like any other. *Reinstall the scanner or its database from a verified bundle, or update the pinned hashes after an approved upgrade.* |
 | `plugin.required.missing` | high | block | SI-3, RA-5 | **A scanner the policy requires is not available.** Policy marks this scanner as required for import. |
 | `plugin.scan.error` | high | block | SI-3, RA-5 | **Scanner failed or produced output that could not be read.** Content the scanner did not finish with has not been scanned. |
-| `plugin.unpinned` | low | warn | SI-7, CM-6 | **Scanner runs without a pinned hash.** Without a pinned hash the evidence cannot show which scanner build or database produced the result. *Add binarySha256 and files to the plugin's policy entry.* |
+| `plugin.unpinned` | high | block | SI-7, CM-6 | **Scanner runs without a pinned hash.** Without a pinned hash the evidence cannot show which scanner build or database produced the result. *Add binarySha256 and files to the plugin's policy entry.* |
 | `plugin.version.unsupported` | high | block | SI-3, RA-5, SA-22 | **Scanner is older than the policy's minimum version.** An old scanner misses formats and detections; it is not run. |
 
 ## Secrets
@@ -359,7 +359,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
-| `source.minified` | info | allow | SA-11 | **Source is minified or generated.** Minified code cannot be meaningfully reviewed; it should come from a reviewed build. |
+| `source.minified` | low | warn | SA-11 | **Source is minified or generated.** Minified code cannot be meaningfully reviewed; it should come from a reviewed build. |
 
 ## Static analysis
 
@@ -387,7 +387,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
-| `trust.signer.unpinned` | low | warn | SR-4, CM-6 | **Signing key was supplied on the command line, not pinned in policy.** Keys should be pinned, with holder, role and validity, in the receiving side's policy. |
+| `trust.signer.unpinned` | high | block | SR-4, CM-6 | **Signing key was supplied on the command line, not pinned in policy.** Keys should be pinned, with holder, role and validity, in the receiving side's policy. |
 | `trust.upstream.insufficient` | high | block | SR-4, SR-11 | **Genuineness is not established as strongly as policy requires.** Policy sets a minimum upstream trust level for this kind of content (signature, pinned checksum, ...); the evidence found is weaker. |
 
 ## VM images and appliances
@@ -399,7 +399,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | `vm.image.contents` | info | allow | SI-3, CM-8 | **Guest filesystem contents inspected.** Images are never mounted; their contents are assessed only by a deep-inspection plugin. |
 | `vm.image.encrypted` | medium | require-approval | SC-28 | **Disk image is encrypted.** Nothing inside it can be inspected; the key must cross separately. |
 | `vm.image.incomplete` | high | block | CM-8, SI-7 | **Disk image depends on files outside itself.** Backing files, parent disks, external data files and missing extents: it will not boot as delivered, and the references can name paths on the source host. Flatten it (qemu-img convert) before packing. |
-| `vm.image.snapshots` | low | warn | CM-2 | **Disk image holds internal snapshots.** Snapshots keep earlier states of the disk, including data deleted since. |
+| `vm.image.snapshots` | medium | require-approval | CM-2 | **Disk image holds internal snapshots.** Snapshots keep earlier states of the disk, including data deleted since. |
 | `vm.image.unclean` | medium | require-approval | SI-7 | **Disk image was not closed cleanly or is marked corrupt.** Dirty or corrupt flags, an unreplayed log or a bad footer: run qemu-img check (and repair) on the source. |
 | `vm.metadata.mismatch` | critical | refuse (final) | SI-7, SR-11 | **Disk image differs from the metadata that describes it.** Glance os_hash_value, checksum or size, or an OVF file size, does not match. |
 
@@ -422,7 +422,7 @@ superscrubber104 records 214 rules. Each finding names its rule, so this is what
 | Rule | Severity | Default | Controls | What it means |
 |---|---|---|---|---|
 | `zarf.component.actions` | medium | require-approval | CM-7, CM-11 | **Zarf component runs commands on the deploying host.** onDeploy and onRemove actions run on the host with the deployer's rights (often root). Review the commands before the package is deployed. |
-| `zarf.component.host-files` | low | warn | CM-7, CM-11 | **Zarf component writes files to the deploying host.** Files with a target outside Zarf's temporary directory are placed on the host when the package is deployed; executables among them are listed. |
+| `zarf.component.host-files` | medium | require-approval | CM-7, CM-11 | **Zarf component writes files to the deploying host.** Files with a target outside Zarf's temporary directory are placed on the host when the package is deployed; executables among them are listed. |
 | `zarf.package.checksum-mismatch` | critical | refuse (final) | SI-7, SR-11 | **Zarf package differs from its own checksums.** zarf.yaml's aggregate checksum does not match checksums.txt, a file differs from the hash checksums.txt lists for it, or a component file differs from the checksum zarf.yaml records for it: the package is not the one its publisher built. |
 | `zarf.package.differential` | info | allow | CM-8 | **Zarf package needs a base package on the high side.** A differential package leaves out the images and repositories its base version holds; it can only be deployed where that base already is. |
 | `zarf.package.incomplete` | critical | refuse (final) | SI-7, CM-8 | **Zarf package is missing something it lists.** A file checksums.txt lists, a component file zarf.yaml declares, or an image a component deploys is not in the package. |

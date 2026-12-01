@@ -122,12 +122,12 @@ def test_small_drift_is_tolerated(site: Site, tmp_path: Path) -> None:
     assert "replay.clock.regression" in failed(result.assessment)
 
 
-def test_bundle_from_the_future_warns_that_a_clock_is_off(site: Site, tmp_path: Path) -> None:
-    """An early sign of drift, before it turns into a regression."""
+def test_bundle_from_the_future_needs_approval(site: Site, tmp_path: Path) -> None:
+    """An early sign of drift, or of a manipulated clock: someone must look before it crosses."""
     bundle = bundle_at(site, tmp_path, "bundle", NOW + 3 * HOUR)
     result = verify(bundle, policy=site.policy(), now=NOW)
-    assert disposition(result.assessment, "replay.clock.skew") is Disposition.WARN
-    assert result.assessment.summary.verdict is Verdict.PASSED
+    assert disposition(result.assessment, "replay.clock.skew") is Disposition.REQUIRE_APPROVAL
+    assert result.assessment.summary.verdict is Verdict.NEEDS_APPROVAL
     on_time = verify(bundle, policy=site.policy(), now=NOW + 3 * HOUR - timedelta(minutes=5))
     assert "replay.clock.skew" not in failed(on_time.assessment)
 

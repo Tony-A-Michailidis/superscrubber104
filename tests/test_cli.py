@@ -55,8 +55,8 @@ def test_keygen_pack_verify_and_exit_codes(tmp_path: Path) -> None:
     assert "no trusted signer" in output
 
     code, output = run("verify", bundle, "--pubkey", keys / "pack.pub", "--state", state)
-    assert code == 0, output
-    assert "verdict: PASSED" in output
+    assert code == 1, output  # a key from the command line is not pinned: it blocks
+    assert "verdict: BLOCKED" in output
     assert "trust.signer.unpinned" in output
     assert "receipt.json" in output
 
