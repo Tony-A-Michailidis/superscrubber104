@@ -112,7 +112,7 @@ def test_offline_readiness(tmp_path: Path) -> None:
     assert [(h["host"], h.get("hostKind")) for h in external.detail["hosts"]] == [
         ("api.anthropic.com", None),
         ("docs.vendor-tools.io", None),
-        ("localhost", "local, reserved or documentation host"),  # listed, marked
+        ("localhost", "local or reserved name"),  # listed, marked
     ]
     # third-party code is checked like the delivery's own, and marked for the policy
     installed = [
@@ -231,9 +231,9 @@ def test_every_host_is_listed_and_marked(tmp_path: Path) -> None:
     hosts = {h["host"]: h.get("hostKind") for h in found.detail["hosts"]}
     assert hosts == {
         "10.0.0.5": "IP address",
-        "localhost": "local, reserved or documentation host",
-        "docs.example.com": "local, reserved or documentation host",
-        "w3.org": "local, reserved or documentation host",
+        "localhost": "local or reserved name",
+        "docs.example.com": "local or reserved name",
+        "w3.org": "documentation or standards site",
         "models.example.net.cdn.io": None,
     }
 
@@ -250,3 +250,25 @@ def test_a_file_past_the_limit_is_checked_and_the_rest_is_a_gap(tmp_path: Path) 
         if f.result is Result.NOT_ASSESSED and f.subject.display == "app/big.py"
     ]
     assert gaps and "only the first 8 MiB" in str(gaps[0].not_assessed_reason)
+
+
+def test_a_package_index_is_never_labelled_documentation(tmp_path: Path) -> None:
+    """Seen in the self-transfer: pypi.python.org was labelled a documentation host because it is
+    under python.org, so a site rule accepting documentation would have accepted a package index."""
+    text = (
+        'A = "https://pypi.python.org/simple"\n'
+        'B = "https://files.pythonhosted.org/packages/x"\n'
+        'C = "https://repo.maven.apache.org/maven2"\n'
+        'D = "https://huggingface.co/example-org/tiny-chat"\n'
+        'E = "https://docs.python.org/3/library"\n'
+    )
+    result = inspect(write(tmp_path / "d", {"app/sources.py": text}))
+    [found] = findings_of(result)["offline.endpoint.external"]
+    kinds = {h["host"]: h.get("hostKind") for h in found.detail["hosts"]}
+    assert kinds == {
+        "pypi.python.org": "package, model or code source",
+        "files.pythonhosted.org": "package, model or code source",
+        "repo.maven.apache.org": "package, model or code source",
+        "huggingface.co": "package, model or code source",
+        "docs.python.org": "documentation or standards site",
+    }

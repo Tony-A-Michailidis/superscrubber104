@@ -254,10 +254,26 @@ _URL_HOST = re.compile(
     r"https?://(?P<host>[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?"
 )
 _IP_ADDRESS = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
-_QUIET_HOSTS = re.compile(
-    r"(^|\.)(localhost|local|internal|lan|intranet|corp|home\.arpa|example\.(com|org|net)|test|invalid"
-    r"|w3\.org|json-schema\.org|schema\.org|purl\.org|xmlns\.com|openxmlformats\.org|spdx\.org"
-    r"|opensource\.org|apache\.org|gnu\.org|mozilla\.org|python\.org|readthedocs\.io)$"
+# Where packages, models, images and code are fetched from. Checked first: a package index under
+# a documentation domain (pypi.python.org under python.org) is never labelled documentation, so a
+# site rule that accepts documentation hosts cannot accept a download source by accident.
+_SOURCE_HOSTS = re.compile(
+    r"(^|\.)(pypi\.org|pypi\.python\.org|pythonhosted\.org|registry\.npmjs\.org|npmjs\.org"
+    r"|npmjs\.com|yarnpkg\.com|repo\.maven\.apache\.org|repo1\.maven\.org|maven\.org"
+    r"|plugins\.gradle\.org|crates\.io|proxy\.golang\.org|sum\.golang\.org|nuget\.org"
+    r"|rubygems\.org|anaconda\.org|anaconda\.com|conda-forge\.org|download\.pytorch\.org"
+    r"|huggingface\.co|hf\.co|ollama\.com|registry\.ollama\.ai|ghcr\.io|docker\.io|docker\.com"
+    r"|quay\.io|gcr\.io|pkg\.dev|ftp\.gnu\.org|archive\.apache\.org|downloads\.apache\.org"
+    r"|dlcdn\.apache\.org|fedoraproject\.org|debian\.org|ubuntu\.com|github\.com"
+    r"|githubusercontent\.com|gitlab\.com|bitbucket\.org|sourceforge\.net)$"
+)
+_LOCAL_HOSTS = re.compile(
+    r"(^|\.)(localhost|local|internal|lan|intranet|corp|home\.arpa|example\.(com|org|net)|test"
+    r"|invalid)$"
+)
+_DOCUMENTATION_HOSTS = re.compile(
+    r"(^|\.)(w3\.org|json-schema\.org|schema\.org|purl\.org|xmlns\.com|openxmlformats\.org"
+    r"|spdx\.org|opensource\.org|apache\.org|gnu\.org|mozilla\.org|python\.org|readthedocs\.io)$"
 )
 _VSCODE_DEFAULTS = (
     ("telemetry.telemetryLevel", "all", "off", "offline.telemetry.enabled", _EG),
@@ -335,8 +351,12 @@ def _host(host: str, line: int, prose: bool) -> dict[str, object]:
     entry: dict[str, object] = {"host": host, "line": line}
     if _IP_ADDRESS.match(host):
         entry["hostKind"] = "IP address"
-    elif _QUIET_HOSTS.search(host):
-        entry["hostKind"] = "local, reserved or documentation host"
+    elif _SOURCE_HOSTS.search(host):
+        entry["hostKind"] = "package, model or code source"
+    elif _LOCAL_HOSTS.search(host):
+        entry["hostKind"] = "local or reserved name"
+    elif _DOCUMENTATION_HOSTS.search(host):
+        entry["hostKind"] = "documentation or standards site"
     if prose:
         entry["looksLike"] = PROSE_CONTEXT
     return entry
