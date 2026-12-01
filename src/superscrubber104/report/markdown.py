@@ -4,7 +4,14 @@ from collections.abc import Sequence
 
 from superscrubber104.core.model import Result
 from superscrubber104.core.serde import format_timestamp
-from superscrubber104.report.model import STANDING, Report, detail_text, rule_label
+from superscrubber104.report.model import (
+    STANDING,
+    STATUS_LEGEND,
+    Report,
+    decided_by_label,
+    detail_text,
+    rule_label,
+)
 
 _VERDICT = {
     "passed": "PASSED",
@@ -82,10 +89,11 @@ def render_markdown(report: Report) -> str:
     out += ["## Needs attention", ""]
     if attention:
         out += _table(
-            ["Action", "Rule", "Subject", "Severity", "Finding", "Approvals"],
+            ["Action", "Decided by", "Rule", "Subject", "Severity", "Finding", "Approvals"],
             [
                 [
                     r.action,
+                    decided_by_label(r),
                     rule_label(r.finding),
                     r.finding.subject.display,
                     r.finding.severity.value,
@@ -105,6 +113,7 @@ def render_markdown(report: Report) -> str:
         "never 'satisfied': superscrubber104 covers part of a control; the assessor judges the "
         "system."
     )
+    out += ["", STATUS_LEGEND]
     out.append("")
     out += _table(
         [
@@ -166,12 +175,25 @@ def render_markdown(report: Report) -> str:
         )
     out += ["## All findings", ""]
     rows = [r for r in report.findings if r.finding.result is not Result.NOT_ASSESSED]
+    gaps = len(report.findings) - len(rows)
+    if gaps:
+        out += [f"{len(rows)} findings; the {gaps} not assessed are listed above.", ""]
     if rows:
         out += _table(
-            ["Action", "Rule", "Subject", "Severity", "Controls", "Detail", "Finding"],
+            [
+                "Action",
+                "Decided by",
+                "Rule",
+                "Subject",
+                "Severity",
+                "Controls",
+                "Detail",
+                "Finding",
+            ],
             [
                 [
                     r.action + (f" (waiver {r.waiver})" if r.waiver else ""),
+                    decided_by_label(r),
                     r.finding.rule,
                     r.finding.subject.display,
                     r.finding.severity.value,

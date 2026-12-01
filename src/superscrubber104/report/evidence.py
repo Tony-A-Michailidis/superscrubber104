@@ -31,11 +31,15 @@ PROVIDED = {
     "MP-5": "Chain-of-custody log, per-file and per-chunk hashes, bundle descriptor.",
     "RA-5": "Vulnerability findings from a pinned scanner and database, with database age and "
     "CISA KEV marking.",
-    "SA-11": "Static analysis of first-party code; evaluation sets and behavioural comparison.",
+    "SA-11": "Static analysis of every source file, third-party code included (source inside "
+    "archives is recorded as not assessed); evaluation sets and behavioural comparison.",
     "SA-22": "Scanner versions and minimum versions; runtime components and compatibility.",
+    "SC-28": "Encrypted disk images are reported: nothing inside them can be inspected, and the "
+    "key must cross separately.",
     "SC-7": "Offline readiness: downloads, telemetry, registries and endpoints that need a route "
     "out; remote package sources.",
-    "SI-2": "Known vulnerabilities and fixed versions (patch gap reporting arrives with 1c).",
+    "SI-2": "Known vulnerabilities and fixed versions; patch inventories and plans checked "
+    "against pinned security feeds (superscrubber104 patch).",
     "SI-3": "Malware scan with a pinned engine and signatures; code-capable model formats; "
     "injected instructions in prompts, tool descriptions and knowledge-base documents; active "
     "content in documents.",

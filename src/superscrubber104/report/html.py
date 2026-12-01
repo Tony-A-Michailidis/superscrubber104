@@ -9,7 +9,14 @@ from html import escape
 
 from superscrubber104.core.model import Result
 from superscrubber104.core.serde import format_timestamp
-from superscrubber104.report.model import STANDING, Report, detail_text, rule_label
+from superscrubber104.report.model import (
+    STANDING,
+    STATUS_LEGEND,
+    Report,
+    decided_by_label,
+    detail_text,
+    rule_label,
+)
 
 _STYLE = """
 :root { --bg: #ffffff; --fg: #1d2330; --muted: #5b6475; --line: #d9dee7; --head: #f3f5f8;
@@ -104,11 +111,12 @@ def render_html(report: Report) -> str:
     if attention:
         body.append(
             _table(
-                ["Action", "Rule", "Subject", "Severity", "Detail", "Finding"],
+                ["Action", "Decided by", "Rule", "Subject", "Severity", "Detail", "Finding"],
                 [
                     _row(
                         [
                             r.action,
+                            decided_by_label(r),
                             rule_label(r.finding),
                             r.finding.subject.display,
                             r.finding.severity.value,
@@ -130,6 +138,7 @@ def render_html(report: Report) -> str:
         "judges "
         "the system.</p>"
     )
+    body.append(f'<p class="muted">{escape(STATUS_LEGEND)}</p>')
     body.append(
         _table(
             [
@@ -213,14 +222,26 @@ def render_html(report: Report) -> str:
             )
         )
     rows = [r for r in report.findings if r.finding.result is not Result.NOT_ASSESSED]
-    body.append(f"<details><summary>All findings ({len(rows)})</summary>")
+    gaps = len(report.findings) - len(rows)
+    note = f"; the {gaps} not assessed are listed above" if gaps else ""
+    body.append(f"<details><summary>All findings ({len(rows)}{note})</summary>")
     body.append(
         _table(
-            ["Action", "Rule", "Subject", "Severity", "Controls", "Detail", "Finding"],
+            [
+                "Action",
+                "Decided by",
+                "Rule",
+                "Subject",
+                "Severity",
+                "Controls",
+                "Detail",
+                "Finding",
+            ],
             [
                 _row(
                     [
                         r.action + (f" (waiver {r.waiver})" if r.waiver else ""),
+                        decided_by_label(r),
                         r.finding.rule,
                         r.finding.subject.display,
                         r.finding.severity.value,

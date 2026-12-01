@@ -62,7 +62,13 @@ def test_sources_and_formats(imported: tuple[Path, Path]) -> None:
             assert render(source, fmt) == render(source, fmt)  # deterministic
     markdown = render(mine, "md")
     assert "**Verdict: NEEDS APPROVAL" in markdown
-    assert "| NEEDS APPROVAL | request.artifact.undeclared | images/app.tar |" in markdown
+    # each row says which policy entry set its action: a default here, not a site rule
+    assert (
+        "| NEEDS APPROVAL | default: severity medium | request.artifact.undeclared "
+        "| images/app.tar |" in markdown
+    )
+    assert "not assessed are listed above" in markdown
+    assert "Decided by" in render(mine, "html")
     assert "## Not assessed" in markdown and "vuln.component.known" in markdown
     report = json.loads(render(mine, "json"))
     assert report["kind"] == "Report" and report["verdict"] == "needs-approval"
@@ -148,3 +154,26 @@ def test_report_command_and_inspect_out(tmp_path: Path, imported: tuple[Path, Pa
     assert json.loads(result.output)["bomFormat"] == "CycloneDX"
     result = CliRunner().invoke(main, ["report", str(tmp_path)])
     assert result.exit_code == 2 and "no bundle" in result.output
+
+
+def test_the_decided_by_label_tells_a_site_rule_from_a_default() -> None:
+    from superscrubber104.report.model import FindingRow, decided_by_label
+
+    def label(matched: str) -> str:
+        return decided_by_label(FindingRow(None, "WARN", decided_by=matched))  # type: ignore[arg-type]
+
+    assert label("rules[0]") == "site policy rules[0]"
+    assert label("waivers[2]") == "site policy waivers[2]"
+    assert label("defaults.severity.low") == "default: severity low"
+    assert label("defaults.notAssessed") == "default: notAssessed"
+    assert label("final") == "final: no policy can change it"
+
+
+def test_every_control_a_rule_evidences_has_a_description() -> None:
+    """SC-28 was shown with an empty description: every control a rule maps to says what
+    superscrubber104 provides for it."""
+    from superscrubber104.catalog import ALL
+    from superscrubber104.report.evidence import PROVIDED
+
+    controls = {control for rule in ALL for control in rule.controls}
+    assert sorted(controls - set(PROVIDED)) == []

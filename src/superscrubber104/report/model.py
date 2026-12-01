@@ -44,6 +44,13 @@ STATUS_PARTIAL = "partly-assessed"  # some checks ran, some could not
 STATUS_CLEAR = "no-findings"  # its checks ran and found nothing
 STATUS_UNEXERCISED = "not-exercised"  # it has rules, none applied to this delivery
 STATUS_NO_RULES = "no-rules"  # nothing in superscrubber104 evidences it
+STATUS_LEGEND = (
+    "Statuses: findings (a block or approval stands); noted (findings, all warnings or "
+    "allowed); partly-assessed (some checks could not run); not-assessed (none could run); "
+    "no-findings (its checks ran and found nothing); not-exercised (it has rules, none "
+    "applied to this delivery); no-rules (no rule of superscrubber104 evidences it; for CM-4 "
+    "the evidence is the approval records, when a blocker is overridden)."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +73,7 @@ class FindingRow:
     approvals: tuple[str, ...] = ()  # holders whose approval counted
     required: int = 0
     waiver: str | None = None
+    decided_by: str = ""  # the policy entry that set the action (Decision.matched)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +228,18 @@ STANDING = ("REFUSE", "BLOCK", NEEDS_APPROVAL)
 _NOT_RUN = {Result.NOT_ASSESSED: "not assessed: ", Result.ERROR: "check error: "}
 
 
+def decided_by_label(row: FindingRow) -> str:
+    """Which policy entry set the action, so a site's own rule is told apart from a default."""
+    matched = row.decided_by
+    if matched.startswith(("rules[", "waivers[")):
+        return f"site policy {matched}"
+    if matched.startswith("defaults."):
+        return "default: " + matched.removeprefix("defaults.").replace(".", " ")
+    if matched == "final":
+        return "final: no policy can change it"
+    return matched
+
+
 def rule_label(finding: Finding) -> str:
     """The rule, marked when its check did not run: a policy may block on that, and the row must
     not read as if the rule had found something."""
@@ -256,6 +276,7 @@ def _findings(assessment: Assessment) -> list[FindingRow]:
                 holders,
                 decision.approvals_required if decision.clearable else 0,
                 decision.waiver,
+                decision.matched,
             )
         )
     order = {
