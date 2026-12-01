@@ -86,7 +86,7 @@ Every finding is placed on the artifact that carries the package:
 * each top-level root filesystem directory → `trivy rootfs`;
 * every other component superscrubber104 identified with a language purl (pypi, npm, maven, golang, cargo, nuget, gem, composer, ...) and not already inside a scanned image or root filesystem → one CycloneDX SBOM → `trivy sbom`, with findings mapped back through `bom-ref` (or purl).
 
-Always offline: `--skip-db-update --skip-java-db-update --offline-scan --cache-dir <database>`. A root filesystem inside a non-image archive cannot be given to Trivy without unpacking it, so its OS packages are not assessed. Severity is Trivy's; attributes `id`, `severity`, `package`, `ecosystem`, `fixed`, `kev`, `scanner` are there for policy `where` clauses. The finding's subject locator is `package@version`, which keeps waivers stable.
+Always offline: `--skip-db-update --skip-java-db-update --offline-scan --cache-dir <database>`. A root filesystem one level inside a non-image archive is scanned from its package databases: `os-release` and the dpkg, apk and rpm databases are copied out at fixed paths (nothing else, never by the member's own name, regular files only, under a size cap) and given to `trivy rootfs`; one in a nested archive is recorded as not assessed. (Until 2026-12-01 such a root filesystem was skipped without a record: the check compared `os-release` with the archive's own path.) Severity is Trivy's; attributes `id`, `severity`, `package`, `ecosystem`, `fixed`, `kev`, `scanner` are there for policy `where` clauses. The finding's subject locator is `package@version`, which keeps waivers stable.
 
 ### KEV
 
@@ -150,6 +150,6 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 - **Executables:** Authenticode, codesign and ELF signatures are recorded as present or absent, not verified.
 - **PDF:** streams other than object streams are not inflated, and encrypted PDFs are not decrypted; obfuscated JavaScript inside an ordinary content stream would be missed by the keyword search (ClamAV covers known samples).
 - **ClamAV** reports the archive that contains a detection, not the member.
-- **Trivy:** a root filesystem inside a non-image archive is not scanned; lockfile entries without a distribution in the delivery are not scanned (they are reported as unresolvable). Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
+- **Trivy:** a root filesystem in a nested archive is not scanned (one level inside is); lockfile entries without a distribution in the delivery are not scanned (they are reported as unresolvable). Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
 - **SkillSpector** runs static only (no LLM), and its SC4 vulnerability lookup uses only its built-in list offline. Its launcher is pinned, not every file of its environment. One run per skill folder is slow on large skills (13.5 minutes for 27 folders). Its findings on legitimate skills are numerous; see the real run above.
 - **Static analysis** sees every source file on disk and one level inside archives; deeper is recorded as not assessed. Semgrep's native Windows support is limited; run it on Linux, macOS or WSL. Neither tool was run in development (the same stand-in approach as the other scanners).

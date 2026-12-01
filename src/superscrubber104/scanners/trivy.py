@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from superscrubber104.archive import ARCHIVE_ERRORS, capped, iter_members
 from superscrubber104.core.canonical import JSON
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import (
@@ -34,6 +35,7 @@ from superscrubber104.core.model import (
     Severity,
     Subject,
 )
+from superscrubber104.core.paths import check_member_name
 from superscrubber104.core.policy import PluginPolicy
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target
 from superscrubber104.scanners.kev import KevFeed
@@ -52,6 +54,24 @@ _LANGUAGE_PURLS = (
 )  # fmt: skip
 _OS_RELEASE = ("etc/os-release", "usr/lib/os-release")
 _IMAGE_KINDS = ("container.image.archive", "container.image.oci-layout")
+# What Trivy reads to find a root filesystem's OS packages: extracted from an archive as regular
+# files at these fixed paths, never by the member's own name, so nothing else is unpacked.
+_ROOTFS_FILES = (
+    "etc/os-release",
+    "usr/lib/os-release",
+    "etc/debian_version",
+    "etc/redhat-release",
+    "etc/alpine-release",
+    "etc/lsb-release",
+    "var/lib/dpkg/status",
+    "lib/apk/db/installed",
+    "var/lib/rpm/Packages",
+    "var/lib/rpm/Packages.db",
+    "var/lib/rpm/rpmdb.sqlite",
+    "usr/lib/sysimage/rpm/Packages.db",
+    "usr/lib/sysimage/rpm/rpmdb.sqlite",
+)
+_ROOTFS_FILE_LIMIT = 512 << 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,18 +234,24 @@ class Trivy:
             for ref in component.evidence:
                 if _within(ref, covered):
                     continue
-                suffix = next((s for s in _OS_RELEASE if ref.path.endswith(s)), None)
+                own = ref.member[-1] if ref.member else ref.path  # a member: its own name
+                suffix = next((s for s in _OS_RELEASE if own.endswith(s)), None)
                 if suffix is None:
+                    continue
+                if ref.member:  # a root filesystem inside an archive: its package databases
+                    job = self._archived_rootfs(ref, by_path, ready, ctx, len(jobs))
+                    if job is not None:
+                        jobs.append(job)
                     continue
                 prefix = ref.path[: -len(suffix)].rstrip("/")
                 target = by_path.get(ref.path)
-                if ref.member or target is None:
+                if target is None:
                     ctx.recorder.not_assessed(
                         self.rules,
                         Subject.of_artifact(ref),
                         tool=ready.tool,
-                        reason="a root filesystem inside an archive that is not a container "
-                        "image; its OS packages were not scanned",
+                        reason="the root filesystem is not on disk; its OS packages were not "
+                        "scanned",
                     )
                     continue
                 root = target.location
@@ -318,6 +344,53 @@ class Trivy:
         if job.subject is None:  # SBOM: count components without findings
             clean = len(components) - len(vulnerable & set(components))
         return max(clean, 0)
+
+    def _archived_rootfs(
+        self,
+        ref: ArtifactRef,
+        by_path: dict[str, Target],
+        ready: Ready,
+        ctx: Context,
+        index: int,
+    ) -> "_Job | None":
+        """A Trivy job for a root filesystem one level inside an archive, from its package
+        databases copied out; anything else is a recorded gap."""
+        member = ref.member[-1]
+        suffix = next(s for s in _OS_RELEASE if member.endswith(s))
+        root = member[: -len(suffix)]
+        target = by_path.get(ref.path)
+        label = f"{ref.path}!/{root.rstrip('/') or '.'}"
+
+        def gap(reason: str) -> None:
+            ctx.recorder.not_assessed(
+                self.rules, Subject.of_artifact(ref), tool=ready.tool, reason=reason[:300]
+            )
+
+        if len(ref.member) > 1 or target is None:
+            gap("a root filesystem in a nested archive; its OS packages were not scanned")
+            return None
+        folder = ready.workdir / f"rootfs-{index}"
+        copied = 0
+        try:
+            for item in iter_members(target.location):
+                name, _ = check_member_name(item.name)
+                relative = name[len(root) :] if name.startswith(root) else None
+                if relative not in _ROOTFS_FILES or item.open is None:
+                    continue
+                destination = folder / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with item.open() as source, destination.open("wb") as sink:
+                    bounded = capped(source, _ROOTFS_FILE_LIMIT)
+                    while block := bounded.read(1 << 20):
+                        sink.write(block)
+                copied += 1
+        except (*ARCHIVE_ERRORS, ValueError) as exc:
+            gap(f"the root filesystem's archive could not be read: {exc}")
+            return None
+        if not copied:
+            gap("no package database was found in the root filesystem")
+            return None
+        return _Job(label, ("rootfs", str(folder)), ArtifactRef(ref.path), str(folder))
 
     def _finding(
         self,

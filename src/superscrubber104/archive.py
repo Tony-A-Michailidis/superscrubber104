@@ -15,6 +15,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO, Any, cast
 
 from superscrubber104.core.model import EntryType
@@ -204,3 +205,18 @@ def _extract(archive: tarfile.TarFile, info: tarfile.TarInfo) -> IO[bytes]:
     if stream is None:
         raise tarfile.ReadError(f"member {info.name!r} has no content")
     return stream
+
+
+def iter_members(location: Path) -> Iterator[Member]:
+    """The members of a zip or tar archive on disk, compressed or not, without unpacking it.
+    Raises ``ValueError`` for anything else; reading errors are ``ARCHIVE_ERRORS``."""
+    with location.open("rb") as raw:
+        fmt = detect_format(raw.read(512))
+        raw.seek(0)
+        if fmt in ("zip", "tar"):
+            yield from members(fmt, raw)
+            return
+        if fmt in ("gzip", "bzip2", "xz", "zstd"):
+            yield from members("tar", decompress(fmt, raw))
+            return
+    raise ValueError(f"not a zip or tar archive: {fmt}")

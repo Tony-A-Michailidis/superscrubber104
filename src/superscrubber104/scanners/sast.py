@@ -15,18 +15,11 @@ import json
 import os
 import posixpath
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import ClassVar
 
-from superscrubber104.archive import (
-    ARCHIVE_ERRORS,
-    Member,
-    capped,
-    decompress,
-    detect_format,
-    members,
-)
+from superscrubber104.archive import ARCHIVE_ERRORS, capped, iter_members
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, ArtifactRef, Severity, Subject
 from superscrubber104.core.paths import check_member_name
@@ -128,7 +121,7 @@ def extract_archived_source(
         folder.mkdir(parents=True, exist_ok=True)
         found: set[str] = set()
         try:
-            for member in _archive_members(target.location):
+            for member in iter_members(target.location):
                 name, _ = check_member_name(member.name)
                 if name not in names or name in found:
                     continue
@@ -156,24 +149,6 @@ def extract_archived_source(
             continue
         gaps += [(f"{path}!/{n}", "not found in the archive") for n in sorted(names - found)]
     return out, gaps
-
-
-def _archive_members(location: Path) -> Iterator[Member]:
-    """The members of a zip or tar archive, compressed or not, without unpacking it."""
-    with location.open("rb") as raw:
-        fmt = detect_format(raw.read(512))
-        raw.seek(0)
-        if fmt == "zip":
-            yield from members("zip", raw)
-            return
-        if fmt == "tar":
-            yield from members("tar", raw)
-            return
-        if fmt in ("gzip", "bzip2", "xz", "zstd"):
-            inner = decompress(fmt, raw)
-            yield from members("tar", inner)
-            return
-    raise ValueError(f"not an archive that can be read for source: {fmt}")
 
 
 def _list(value: object) -> list[object]:

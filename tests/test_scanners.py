@@ -754,3 +754,49 @@ def test_source_in_a_nested_archive_is_a_gap(
     }
     assert "1 source file(s) in a nested archive" in gaps["bundle.zip"]
     assert "bundle.zip!/inner.zip!/deep/run.py" in gaps["bundle.zip"]
+
+
+def test_trivy_scans_a_root_filesystem_inside_an_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was recorded as not assessed. Its package databases are copied out, at fixed paths
+    and nothing else, and Trivy scans them as a root filesystem."""
+    import io
+    import tarfile
+
+    seen: dict[str, list[str]] = {}
+    trivy = _trivy()
+
+    def recording(args: Sequence[str]) -> Completed:
+        if args and args[0] == "rootfs":
+            folder = Path(args[1])
+            seen["files"] = sorted(
+                p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
+            )
+        return trivy(args)
+
+    tools = FakeTools(monkeypatch)
+    tools.handlers["trivy"] = recording
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as archive:
+        for name, data in {
+            "rootfs/etc/os-release": b'ID=debian\nVERSION_ID="12"\n',
+            "rootfs/var/lib/dpkg/status": b"Package: openssl\nStatus: install ok installed\n"
+            b"Version: 3.0.14-1\nArchitecture: amd64\n\n",
+            "rootfs/usr/bin/tool": b"\x7fELF not extracted",
+            "rootfs/home/user/notes.txt": b"not extracted either",
+        }.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    root = write(tmp_path / "d", {"system/rootfs.tar": out.getvalue()})
+    result = inspect(root, policy_yaml=_trivy_policy(tmp_path / "tools"), plugins=True)
+    assert seen["files"] == ["etc/os-release", "var/lib/dpkg/status"]  # only what Trivy reads
+    gaps = [
+        f
+        for f in result.assessment.findings
+        if f.rule == "vuln.component.known"
+        and f.result is Result.NOT_ASSESSED
+        and "root filesystem" in str(f.not_assessed_reason)
+    ]
+    assert gaps == []
