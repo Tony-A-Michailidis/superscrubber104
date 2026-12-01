@@ -432,3 +432,26 @@ def test_older_version_of_a_package_in_the_same_delivery(tmp_path: Path) -> None
         "p/tool-1.9.rpm": "1.10-1.el9",
         "p/hello_2.9-1_amd64.deb": "2.10-3",
     }  # the aarch64 build is another package, not an older one
+
+
+def test_a_signature_that_cannot_be_read_beside_a_good_one_is_a_gap(tmp_path: Path) -> None:
+    """A version 6 signature beside a readable version 4 one was skipped without a word: the
+    readable one still decides, and the unread one is recorded as not assessed."""
+    from tests.vendor_fixtures import armor, packet
+
+    tool = b"#!/bin/sh\necho tool\n"
+    readable = ED.sign(tool)
+    unread = packet(2, bytes([6, 0, 22, 8]) + b"\0" * 40)  # a version this reader does not know
+    files = {"pub/tool.sh": tool, "pub/tool.sh.asc": armor("SIGNATURE", readable + unread)}
+    policy = _policy(tmp_path / "k", ("publisher", ED, "file.signed"))
+    result = inspect(write(tmp_path / "d", files), policy_yaml=policy)
+    [check] = artifact(result, "pub/tool.sh").verifications
+    assert check.level is TrustLevel.SIGNATURE  # the readable signature still verifies
+    gaps = [
+        f
+        for f in result.assessment.findings
+        if f.rule.startswith("upstream.signature.")
+        and f.result.value == "not-assessed"
+        and f.subject.display == "pub/tool.sh.asc"
+    ]
+    assert gaps and "could not be read" in str(gaps[0].not_assessed_reason)

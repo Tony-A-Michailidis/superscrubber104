@@ -31,7 +31,7 @@ from superscrubber104.handlers.ai.common import (
     read_bytes,
     read_json,
 )
-from superscrubber104.handlers.common import unreadable
+from superscrubber104.handlers.common import read_prefix, unreadable
 from superscrubber104.handlers.datasets import is_dataset_card
 from superscrubber104.licences import identify_text
 
@@ -335,9 +335,17 @@ def _card_facts(front: dict[Any, Any]) -> Facts:
 
 
 def _licence(view: ArtifactView, ctx: Context) -> Result:
-    if view.size > _TEXT_LIMIT * 4:
-        return None
-    identifier = identify_text(_text(view, _TEXT_LIMIT * 4))
+    if view.size > _TEXT_LIMIT * 4:  # identified from its start; what lies past is a gap
+        unreadable(
+            ctx,
+            view,
+            TOOL,
+            ("licence.",),
+            f"only the first {_TEXT_LIMIT * 4 >> 20} MiB of {view.size} bytes was read",
+        )
+        identifier = identify_text(read_prefix(view, _TEXT_LIMIT * 4))
+    else:
+        identifier = identify_text(_text(view, _TEXT_LIMIT * 4))
     facts: Facts = {"identifier": identifier, "file": name_of(view.ref)}
     return "document.licence", "licence", facts, {"licence": facts}
 

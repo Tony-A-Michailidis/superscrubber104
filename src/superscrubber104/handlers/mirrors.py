@@ -57,6 +57,7 @@ from superscrubber104.handlers.common import (
     read_bytes,
     read_json,
     relative_to,
+    unreadable,
 )
 from superscrubber104.trust import gpg_keys, signature_verification, verify_gpg
 
@@ -284,6 +285,14 @@ def _detached(
         signatures = openpgp.load_signatures(read_bytes(sibling, 1 << 20))
     except (openpgp.OpenPGPError, TooLarge, ValueError, IndexError) as exc:
         return openpgp.Result(False, reason=f"unreadable signature: {exc}"), None
+    if signatures.unread:
+        unreadable(
+            ctx,
+            sibling,
+            TOOL,
+            ("repo.metadata.signature.",),
+            openpgp.unread_reason(signatures.unread),
+        )
     last: tuple[openpgp.Result | None, str | None] = (
         openpgp.Result(False, reason="no signature"),
         None,
@@ -401,6 +410,10 @@ class MirrorHandler:
             result, signed = openpgp.verify_clearsigned(data, keys)
             if not signed:
                 raise fmt.RepoError("InRelease is not a clear-signed document")
+            if unread := result.details.get("unreadSignatures"):
+                unreadable(
+                    ctx, view, TOOL, ("repo.metadata.signature.",), openpgp.unread_reason(unread)
+                )
             anchor = next((a.name for a, group in pinned if result.key in group), None)
             text = signed.decode("utf-8", "replace")
             outcome: openpgp.Result | None = result
@@ -494,6 +507,8 @@ class MirrorHandler:
         pinned = gpg_keys(ctx, "chart.helm")
         result, body = openpgp.verify_clearsigned(data, [k for _, ks in pinned for k in ks])
         anchor = next((a.name for a, group in pinned if result.key in group), None)
+        if unread := result.details.get("unreadSignatures"):
+            unreadable(ctx, view, TOOL, ("upstream.signature.",), openpgp.unread_reason(unread))
         listed = fmt.provenance_files(body.decode("utf-8", "replace"))
         subject = Subject.of_artifact(view.ref)
         verifications: dict[ArtifactRef, tuple[Verification, ...]] = {}

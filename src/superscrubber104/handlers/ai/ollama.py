@@ -45,9 +45,10 @@ _TEXT_LIMIT = 16 << 20
 
 
 def _in_store(view: ArtifactView) -> bool:
-    """Under an Ollama store (``.ollama/models``, ``registry.ollama.ai``): other folders named
-    manifests (Kubernetes keeps them so) hold JSON that is simply not an Ollama manifest."""
-    return "ollama" in _full(view).lower()
+    """In an Ollama store: its path says so (``.ollama/models``, ``registry.ollama.ai``) or its
+    content names an Ollama media type, wherever the store was put (``OLLAMA_MODELS`` can point
+    anywhere). Other folders named manifests (Kubernetes keeps them so) are neither."""
+    return "ollama" in _full(view).lower() or b"vnd.ollama" in view.head(1 << 16)
 
 
 class OllamaManifestHandler:
@@ -206,10 +207,14 @@ class OllamaManifestHandler:
             # the system prompt the model is given on every request: model-facing text
             check_prompt(ctx, blob, text)
             return {"systemPrompt": {"length": len(text)}}
-        if role == "params" and blob.size <= 1 << 20:
+        if role == "params":
             try:
-                params = json.loads(read_bytes(blob, 1 << 20))
-            except ValueError:
+                params = json.loads(read_bytes(blob, _TEXT_LIMIT))
+            except ValueError as exc:  # TooLarge included: never skipped without a word
+                unreadable(ctx, blob, TOOL, ("model.package.",), f"params unreadable: {exc}")
                 return {}
-            return {"params": params} if isinstance(params, dict) else {}
+            if not isinstance(params, dict):
+                unreadable(ctx, blob, TOOL, ("model.package.",), "params are not a JSON object")
+                return {}
+            return {"params": params}
         return {}

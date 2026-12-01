@@ -39,7 +39,7 @@ from superscrubber104.formats.rpm import (
     read_header_blob,
     read_package,
 )
-from superscrubber104.handlers.common import TooLarge, full_path, name_of, read_bytes
+from superscrubber104.handlers.common import TooLarge, full_path, name_of, read_bytes, unreadable
 from superscrubber104.trust import signature_verification, verify_gpg
 
 TOOL = ToolRef("superscrubber104.linux-packages", __version__)
@@ -111,6 +111,10 @@ def _rpm_signature(
         except openpgp.OpenPGPError as exc:
             consider(openpgp.Result(False, reason=f"unreadable signature: {exc}"), None, False)
             continue
+        if signatures.unread:
+            unreadable(
+                ctx, view, TOOL, ("package.signature.",), openpgp.unread_reason(signatures.unread)
+            )
         for signature in signatures:
             if blob in package.header_signatures:
                 result, anchor = verify_gpg(ctx, "package.rpm", signature, [package.header])

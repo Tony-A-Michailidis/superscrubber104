@@ -566,6 +566,16 @@ def _semgrep(args: Sequence[str]) -> Completed:
         for f in files
         if f.endswith("main.py")
     ]
+    # a report naming a file the scanner was not given (beside one it was)
+    results += (
+        [
+            {**results[0], "path": str(Path(f).parent.parent / "elsewhere" / "ghost.py")}
+            for f in files
+            if f.endswith("main.py") and "ghost" in f
+        ]
+        if results
+        else []
+    )
     # a rule that times out on a file: Semgrep names it with the rules directory, dotted
     errors = [
         {"path": f, "message": f"Timeout when running {prefix}python.slow-rule on {f}"}

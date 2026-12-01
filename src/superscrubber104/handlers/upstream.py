@@ -36,7 +36,7 @@ from superscrubber104.core.model import (
     Verification,
 )
 from superscrubber104.formats import openpgp
-from superscrubber104.handlers.common import TooLarge, name_of, read_bytes
+from superscrubber104.handlers.common import TooLarge, name_of, read_bytes, unreadable
 from superscrubber104.trust import gpg_keys, signature_verification, verify_gpg
 
 TOOL = ToolRef("superscrubber104.upstream", __version__)
@@ -214,6 +214,8 @@ class UpstreamHandler:
             pinned = gpg_keys(ctx, "file.checksums")
             result, signed = openpgp.verify_clearsigned(data, [k for _, ks in pinned for k in ks])
             anchor = next((a.name for a, ks in pinned if result.key in ks), None)
+            if unread := result.details.get("unreadSignatures"):
+                unreadable(ctx, view, TOOL, ("upstream.signature.",), openpgp.unread_reason(unread))
             # Only the signed text is read: anything outside it is not the publisher's.
             return (
                 _record_signature(view, result, anchor, ctx),
@@ -227,6 +229,14 @@ class UpstreamHandler:
                 continue
             try:
                 signatures = openpgp.load_signatures(read_bytes(sibling, 1 << 20))
+                if signatures.unread:
+                    unreadable(
+                        ctx,
+                        sibling,
+                        TOOL,
+                        ("upstream.signature.",),
+                        openpgp.unread_reason(signatures.unread),
+                    )
                 result, anchor = _verify_any(ctx, "file.checksums", signatures, [data])
             except (openpgp.OpenPGPError, TooLarge) as exc:
                 result, anchor = _unreadable(exc), None
@@ -309,6 +319,14 @@ class UpstreamHandler:
         issuer = None
         try:
             signatures = openpgp.load_signatures(read_bytes(view, 1 << 20))
+            if signatures.unread:
+                unreadable(
+                    ctx,
+                    view,
+                    TOOL,
+                    ("upstream.signature.",),
+                    openpgp.unread_reason(signatures.unread),
+                )
             issuer = signatures[0].issuer if signatures else None
             # Large files are hashed once per signature tried; publishers rarely use more than two.
             best: tuple[openpgp.Result, str | None] = (

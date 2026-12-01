@@ -34,6 +34,7 @@ from superscrubber104.handlers.common import (
     name_of,
     parent_of,
     read_json,
+    read_prefix,
     read_text,
     unreadable,
 )
@@ -169,7 +170,13 @@ def _lines(view: ArtifactView, fmt: str, ctx: Context) -> Inspection:
 
 
 def _card(view: ArtifactView, ctx: Context) -> Inspection:
-    front = _front_matter(read_text(view, 4 << 20)) or {}
+    # any size; front matter that cannot be read is a gap, never taken as an empty card
+    if view.size > 4 << 20:
+        unreadable(ctx, view, TOOL, ("dataset.",), "only the first 4 MiB of the card was read")
+    parsed = _front_matter(read_prefix(view, 4 << 20))
+    if parsed is None:
+        unreadable(ctx, view, TOOL, ("dataset.",), "the card's front matter could not be read")
+    front = parsed or {}
     configs = []
     for config in front.get("configs") or []:
         if not isinstance(config, dict):

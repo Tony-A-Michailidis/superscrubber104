@@ -17,7 +17,7 @@ import base64
 import hashlib
 import re
 import struct
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
@@ -284,10 +284,18 @@ def _parse_signature(body: bytes) -> Signature:
     )  # fmt: skip
 
 
-def load_signatures(data: bytes) -> list[Signature]:
-    """Every signature in ``data`` this module can read. Signatures of other versions are skipped
-    when a readable one is present; damaged input raises ``OpenPGPError``."""
-    out = []
+class Signatures(list[Signature]):
+    """The signatures read, and why any others could not be: never dropped without a word."""
+
+    unread: tuple[str, ...] = ()
+
+
+def load_signatures(data: bytes) -> Signatures:
+    """Every signature in ``data`` this module can read; ``unread`` says why any other could not
+    be read (another version, damage), for the caller to record as a gap. Raises
+    ``OpenPGPError`` when none can be read."""
+    out = Signatures()
+    unread: list[str] = []
     unreadable: OpenPGPError | None = None
     try:
         for _, block in dearmor(data):
@@ -298,11 +306,18 @@ def load_signatures(data: bytes) -> list[Signature]:
                     out.append(parse_signature(body))
                 except OpenPGPError as exc:
                     unreadable = unreadable or exc
+                    unread.append(str(exc)[:200])
     except (IndexError, struct.error, OverflowError) as exc:
         raise OpenPGPError(f"truncated or malformed OpenPGP data: {exc}") from exc
     if not out and unreadable is not None:
         raise unreadable
+    out.unread = tuple(unread)
     return out
+
+
+def unread_reason(unread: Sequence[str]) -> str:
+    """The gap left by signatures that could not be read, for the caller's not-assessed record."""
+    return f"{len(unread)} signature(s) could not be read and were not checked: {unread[0]}"[:300]
 
 
 # --- verification -------------------------------------------------------------------------------
@@ -453,6 +468,9 @@ def verify_clearsigned(data: bytes, keys: Iterable[PublicKey]) -> tuple[Result, 
     for signature in signatures:
         result = verify(signature, [signed], keys)
         if result.valid:
-            return result, signed
+            last = result
+            break
         last = result
+    if signatures.unread:  # carried to the caller, which records the gap
+        last.details["unreadSignatures"] = list(signatures.unread)
     return last, signed

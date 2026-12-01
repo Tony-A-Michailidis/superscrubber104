@@ -123,7 +123,14 @@ class _Sast:
             by_key = {_key(str(t.location)): t for t in batch}
             for result in self.results(report, ready):
                 target = by_key.get(_key(str(result["path"])))
-                if target is None:
+                if target is None:  # the scanner names a file it was not given: an error, recorded
+                    ctx.recorder.error(
+                        "plugin.scan.error",
+                        Subject.of_path("."),
+                        tool=ready.tool,
+                        error=f"{self.name} reported on a file it was not given "
+                        f"({Path(str(result['path'])).name})"[:300],
+                    )
                     continue
                 flagged.add(target.ref.path)
                 if result.get("error"):
