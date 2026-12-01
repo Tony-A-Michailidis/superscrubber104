@@ -9,6 +9,7 @@
   ``.ziphash`` beside a zip is compared too.
 """
 
+import posixpath
 from urllib.parse import quote
 
 from superscrubber104 import __version__
@@ -17,6 +18,7 @@ from superscrubber104.core.model import Subject, ToolRef, UnitKind
 from superscrubber104.formats.golang import (
     ZipHashError,
     cache_entry,
+    local_replacements,
     mod_hash,
     parse_go_sum,
     parse_modules_txt,
@@ -50,6 +52,34 @@ def _kind(view: ArtifactView) -> str | None:
     return None
 
 
+def _check_local(view: ArtifactView, ctx: Context, replaced: list[tuple[str, str]]) -> None:
+    """A module replaced by a local directory is source in the delivery, so the directory must
+    be delivered: missing is a finding; inside an archive, where neighbours cannot be resolved,
+    it is a gap."""
+    for module, path in replaced:
+        subject = Subject.of_artifact(view.ref, locator=f"replace {module}")
+        if view.ref.member:
+            ctx.recorder.not_assessed(
+                ("environment.lock.unresolvable",),
+                subject,
+                tool=TOOL,
+                reason=f"{module} is replaced by {path}, which cannot be checked inside an archive",
+            )
+        elif path.startswith("/") or view.resolve(posixpath.join(path, "go.mod")) is None:
+            ctx.recorder.fail(
+                "environment.lock.unresolvable",
+                subject,
+                tool=TOOL,
+                detail={
+                    "module": module,
+                    "replacedBy": path,
+                    "what": "local directory not delivered",
+                },
+            )
+        else:
+            ctx.recorder.passed("environment.lock.unresolvable")
+
+
 class GoHandler:
     name = "go"
     version = "1"
@@ -62,7 +92,7 @@ class GoHandler:
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         kind = _kind(artifact) or "go.module-zip"
         if kind == "go.sum":
-            return self._go_sum(artifact)
+            return self._go_sum(artifact, ctx)
         module, version, _ = cache_entry(full_path(artifact.ref)) or ("", "", "")
         if kind == "go.module-mod":
             if artifact.size > _MOD_LIMIT:  # never skipped: its hash cannot be checked, a gap
@@ -118,10 +148,11 @@ class GoHandler:
             claims=(claim,),
         )
 
-    def _go_sum(self, view: ArtifactView) -> Inspection:
+    def _go_sum(self, view: ArtifactView, ctx: Context) -> Inspection:
         entries = parse_go_sum(read_text(view, 64 << 20))
         modules_txt = view.resolve("vendor/modules.txt")
         if modules_txt is not None:
+            _check_local(view, ctx, local_replacements(read_text(modules_txt, 64 << 20)))
             hashes = {(e.module, e.version): e.hash for e in entries if not e.go_mod}
             requirements = [
                 requirement(

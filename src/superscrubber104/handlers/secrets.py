@@ -148,6 +148,7 @@ def _hf_verify_token(line: str, match: re.Match[str]) -> bool:
 
 PLACEHOLDER = "placeholder or example"
 RECEIPT = "Hugging Face evaluation receipt"
+HEADER_ONLY = "private-key header without a key body"
 
 
 def _context(ref: ArtifactRef) -> str | None:
@@ -260,8 +261,8 @@ class SecretsHandler:
         for block in _blocks(artifact):
             if pending_key is not None:  # a key header ended the previous block
                 body = block.lstrip(b"\r\n").split(b"\n", 1)[0].decode("utf-8", "replace")
-                if _PEM_BODY.match(body):
-                    found += self._record(ctx, artifact, *pending_key, test_path)
+                looks = None if _PEM_BODY.match(body) else HEADER_ONLY
+                found += self._record(ctx, artifact, *pending_key, test_path, None, looks)
                 pending_key = None
             counted, number = 0, first_line
             for start, end, windows in _candidates(block):
@@ -275,9 +276,13 @@ class SecretsHandler:
                     following = block[end + 1 :].lstrip(b"\r\n").split(b"\n", 1)[0]
                     if end >= len(block) - 1:
                         pending_key = (number, header)
-                    elif _PEM_BODY.match(following.decode("utf-8", "replace")):
-                        found += self._record(ctx, artifact, number, header, test_path)
+                    else:  # a key header with no key body is recorded too, marked so
+                        body_follows = _PEM_BODY.match(following.decode("utf-8", "replace"))
+                        looks = None if body_follows else HEADER_ONLY
+                        found += self._record(ctx, artifact, number, header, test_path, None, looks)
             first_line += block.count(b"\n")
+        if pending_key is not None:  # a key header on the file's last line, with nothing after
+            found += self._record(ctx, artifact, *pending_key, test_path, None, HEADER_ONLY)
         if artifact.size > _LIMIT:
             recorder.not_assessed(
                 ("secret.detected",),
@@ -309,7 +314,9 @@ class SecretsHandler:
                 if _PEM_INLINE.match(rest):
                     found += self._record(ctx, view, number, kind, test_path)
                 elif rest.startswith("-----") and not rest[5:].strip(_PEM_END):
-                    header = kind  # only a real key body counts
+                    header = kind  # the next line says whether a key body follows
+                else:  # a header among other text (a parser's constant): recorded, marked
+                    found += self._record(ctx, view, number, kind, test_path, None, HEADER_ONLY)
                 continue
             looks = (
                 RECEIPT

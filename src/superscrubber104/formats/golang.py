@@ -103,6 +103,21 @@ def parse_modules_txt(text: str) -> Iterator[tuple[str, str]]:
             yield parts[0], parts[1]
 
 
+def local_replacements(text: str) -> list[tuple[str, str]]:
+    """(module, local path) for each module ``vendor/modules.txt`` says is replaced by a local
+    directory: not a download, but the directory must be in the delivery."""
+    out = []
+    for line in text.splitlines():
+        if not line.startswith("# "):
+            continue
+        parts = line[2:].split()
+        if "=>" in parts and len(parts) == parts.index("=>") + 2:
+            target = parts[-1]
+            if target.startswith((".", "/")):
+                out.append((parts[0], target))
+    return out
+
+
 def unescape(path: str) -> str:
     """Module cache paths escape upper case as ``!`` + lower case."""
     return re.sub(r"!([a-z])", lambda m: m[1].upper(), path)

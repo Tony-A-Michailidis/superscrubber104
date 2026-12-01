@@ -67,3 +67,19 @@ def test_a_scanner_reporting_on_a_file_it_was_not_given_is_an_error(
     result = inspect(root, policy_yaml=_sast_policy(tmp_path / "tools"), plugins=True)
     errors = [str(f.detail) for f in findings_of(result).get("plugin.scan.error", [])]
     assert any("not given" in e and "ghost.py" in e for e in errors)
+
+
+def test_a_built_in_dataset_loader_reading_a_url_is_a_download(tmp_path: Path) -> None:
+    """load_dataset("json") reads local files, but data_files can be a URL."""
+    code = (
+        "from datasets import load_dataset\n"
+        'local = load_dataset("json", data_files="data/train.jsonl")\n'
+        'remote = load_dataset("csv", data_files="https://example.org/train.csv")\n'
+    )
+    found = findings_of(inspect(write(tmp_path / "d", {"app/load.py": code})))
+    downloads = [
+        f
+        for f in found.get("offline.download.runtime", [])
+        if f.attributes.get("what") == "a built-in dataset loader reads from a URL"
+    ]
+    assert [f.subject.display for f in downloads] == ["app/load.py#line 3"]

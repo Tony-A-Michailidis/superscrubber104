@@ -113,11 +113,18 @@ def test_go_vendor_mode(tmp_path: Path) -> None:
         "app/vendor/modules.txt": "# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n"
         "# example.com/local v0.0.0 => ./local\n",
         "app/vendor/example.com/dep/dep.go": "package dep\n",
+        "app/local/go.mod": "module example.com/local\n",  # the local replacement, delivered
     }
     result = inspect(write(tmp_path / "d", files))
     unit = _unit(result, "go-environment")
     assert (unit.attributes["requirements"], unit.attributes["vendored"]) == (1, 1)
     assert "environment.lock.unresolvable" not in findings_of(result)
+
+    # the same delivery without the local directory: a module nobody delivered
+    del files["app/local/go.mod"]
+    missing = inspect(write(tmp_path / "e", files))
+    [finding] = findings_of(missing)["environment.lock.unresolvable"]
+    assert finding.detail["replacedBy"] == "./local"
 
 
 # --- Rust ---------------------------------------------------------------------------------------

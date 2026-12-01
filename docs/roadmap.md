@@ -173,10 +173,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| Dataset, VM and Keras size gates | errors assumed to become gaps; each to be verified |
-| `load_dataset("json")` and other built-in loaders | not treated as hub downloads |
-| A private-key header with no key body | not treated as a key |
-| A Go module `replace` pointing at a local folder | skipped |
 | Source code inside archives, for static analysis | recorded as not assessed |
 | A root filesystem inside an archive that is not an image, for Trivy | recorded as not assessed |
 | Jar, NuGet and VSIX signatures (CMS) | recorded, not verified |

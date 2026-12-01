@@ -91,11 +91,21 @@ def test_only_the_sites_policy_weighs_context(tmp_path: Path) -> None:
         assert decided == expected, policy
 
 
-def test_a_parser_constant_is_not_a_key(tmp_path: Path) -> None:
-    # a PEM header with no key body after it holds no key at all
-    text = 'HEADER = b"-----BEGIN RSA PRIVATE KEY-----\\n"  # a constant in a parser\n'
+@pytest.mark.parametrize(
+    "text",
+    [
+        'HEADER = b"-----BEGIN RSA PRIVATE KEY-----\\n"  # a constant in a parser\n',
+        "-----BEGIN RSA PRIVATE KEY-----\nnot a key body\n",
+        "-----BEGIN RSA PRIVATE KEY-----\n",
+    ],
+)
+def test_a_key_header_without_a_body_is_recorded_and_says_so(tmp_path: Path, text: str) -> None:
+    """A PEM header with no key body after it holds no key, but the body could sit elsewhere:
+    recorded at full severity, marked for the policy."""
     result = inspect(write(tmp_path / "d", {"app/config.py": text}))
-    assert "secret.detected" not in findings_of(result)
+    [found] = findings_of(result)["secret.detected"]
+    assert found.attributes["looksLike"] == "private-key header without a key body"
+    assert found.severity is Severity.HIGH
 
 
 def test_test_paths_keep_their_severity_and_layers_are_searched(tmp_path: Path) -> None:

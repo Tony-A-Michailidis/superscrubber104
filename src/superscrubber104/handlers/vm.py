@@ -122,7 +122,7 @@ def _kind(view: ArtifactView) -> str | None:
         and _MF_LINE.match(view.head(256).decode("ascii", "replace").split("\n", 1)[0])
     ):
         return "vm.manifest"
-    if lower.endswith(".json") and view.size < 1 << 20:
+    if lower.endswith(".json"):  # any size: one too large to read is a recorded gap
         head = view.head(1 << 16)
         if b'"disk_format"' in head and (b'"os_hash_value"' in head or b'"checksum"' in head):
             return "vm.glance-metadata"

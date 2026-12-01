@@ -48,11 +48,20 @@ def _types(node: object, depth: int = 0) -> Iterator[str]:
 
 
 def _skops(view: ArtifactView, ctx: Context) -> Inspection:
-    with view.open() as stream, zipfile.ZipFile(stream) as archive:
-        info = archive.getinfo("schema.json")
-        if info.file_size > 64 << 20:
-            raise ValueError("schema.json is larger than superscrubber104 will read")
-        schema = json.loads(archive.read(info))
+    try:
+        with view.open() as stream, zipfile.ZipFile(stream) as archive:
+            info = archive.getinfo("schema.json")
+            if info.file_size > 64 << 20:
+                raise ValueError("schema.json is larger than superscrubber104 will read")
+            schema = json.loads(archive.read(info))
+    except (KeyError, ValueError, zipfile.BadZipFile, OSError) as exc:  # a gap, never a skip
+        ctx.recorder.not_assessed(
+            ("model.skops.untrusted-type",),
+            Subject.of_artifact(view.ref),
+            tool=TOOL,
+            reason=f"schema.json could not be read: {exc}"[:300],
+        )
+        return Inspection(kind="model.skops", metadata={"classicModel": {"error": True}})
     types = sorted(set(_types(schema)))
     allowed = ctx.policy.allowlists.get("pickle-globals")
     patterns = allowed.entries if allowed else ()

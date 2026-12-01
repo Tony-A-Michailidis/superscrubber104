@@ -427,6 +427,12 @@ class OfflineHandler:
                 images.append(_ref("image", match["image"], number, in_prose))
             for match in _HUB_REF.finditer(line):
                 if match["id"] in _LOCAL_BUILDERS:  # load_dataset("json"): a builder, not an id
+                    if "://" in line:  # ... but data_files given as a URL is a download
+                        what = "a built-in dataset loader reads from a URL"
+                        pattern = _Pattern(_DL, _WB, M, what, _HUB_REF)
+                        hits.setdefault((_DL, what), []).append(
+                            _Hit(number, line, pattern, in_prose)
+                        )
                     continue
                 entry = _ref("id", match["id"], number, in_prose)
                 # the text on the line, not proof (a comment can say it): marked, never skipped
