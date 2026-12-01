@@ -20,7 +20,7 @@ The secrets handler reads **every text artifact**, wherever it sits: project fil
 
 **The secret is never recorded.** A finding carries the type, line and length. **Nothing credential-shaped is dropped or lowered.** What may make a hit harmless is recorded as attributes, and only the site's policy may weigh it ([docs/scanners.md](../scanners.md#weighing-context)):
 
-* `looksLike: placeholder or example`: a vendor's documented example (`AKIAIOSFODNN7EXAMPLE`), an obvious dummy, a placeholder, a low-entropy value, or a value shaped like a variable name (`GIT_AUTH_HEADER`, as BuildKit provenance names build secrets).
+* `looksLike: placeholder or example`: a vendor's documented example (AWS's documentation key, which ends in `EXAMPLE`), an obvious dummy, a placeholder, a low-entropy value, or a value shaped like a variable name (`GIT_AUTH_HEADER`, as BuildKit provenance names build secrets).
 * `looksLike: Hugging Face evaluation receipt`: a JWT that is the value of a model card's `verifyToken` and whose payload holds only `hash` and `version`.
 * `context: test or example path`: under test, example, fixture and docs paths (including `__tests__/`, `*.test.*`, `*.spec.*`) and in files named `example*` or `sample*`.
 * `origin: third-party package`: a published package's own files (a wheel's members, `site-packages`, `dist-packages`, `node_modules`, Python's standard library inside an image), where such strings are usually documentation examples (urllib's and pydantic's docstrings in a real trial).

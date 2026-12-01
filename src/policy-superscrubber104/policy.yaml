@@ -1,0 +1,3 @@
+apiVersion: superscrubber104/v1alpha1
+kind: Policy
+metadata: {name: models, version: '1'}

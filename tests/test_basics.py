@@ -301,3 +301,11 @@ def test_published_packages_own_examples_keep_their_severity(tmp_path: Path) -> 
     ):
         assert found[path].severity is Severity.MEDIUM, path
         assert found[path].attributes["origin"] == "third-party package"
+
+
+def test_the_tools_own_source_holds_no_credential_shaped_string() -> None:
+    """The repository holds none, not even a vendor's documented example: the self-transfer
+    once blocked on a comment that quoted one."""
+    source = Path(__file__).parent.parent / "src" / "superscrubber104"
+    found = findings_of(inspect(source)).get("secret.detected", [])
+    assert [f.subject.display for f in found] == []

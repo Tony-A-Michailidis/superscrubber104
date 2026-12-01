@@ -81,7 +81,21 @@ spec:
     - {name: superscrubber104, paths: ["**"]}
 EOF
 LICENCES='licences:
-  allow: [Apache-2.0, MIT, MIT-0, BSD-3-Clause, "Apache-2.0 OR BSD-3-Clause"]'
+  allow: [Apache-2.0, MIT, MIT-0, BSD-3-Clause, "Apache-2.0 OR BSD-3-Clause"]
+# The site'"'"'s own decisions, each as narrow as the finding it accepts. superscrubber104 lowers
+# nothing itself: every finding below is still recorded, and this policy'"'"'s digest is in the
+# evidence. Without these rules the bundle needs three approvals.
+rules:
+  # superscrubber104'"'"'s offline check names the downloads it looks for ("ollama pull")
+  - rule: offline.download.runtime
+    paths: ["wheels/superscrubber104-*.whl!/superscrubber104/**"]
+    where: {what: "ollama pull", origin: "third-party package"}
+    disposition: warn
+  # cryptography'"'"'s OID table: a constant shaped like a password assignment, a placeholder
+  - rule: secret.detected
+    paths: ["wheels/cryptography-*.whl!/cryptography/hazmat/_oid.py"]
+    where: {looksLike: "placeholder or example", origin: "third-party package"}
+    disposition: warn'
 cat > low/policy.yaml <<EOF
 apiVersion: superscrubber104/v1alpha1
 kind: Policy

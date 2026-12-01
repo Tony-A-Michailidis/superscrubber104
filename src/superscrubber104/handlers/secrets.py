@@ -98,7 +98,8 @@ _PLACEHOLDER = re.compile(
 # A value that names where the secret is kept (GIT_AUTH_HEADER, as BuildKit's provenance
 # records build secrets) is a reference, not a secret.
 _VARIABLE_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
-# Vendors' documented example credentials (AKIAIOSFODNN7EXAMPLE) and obvious dummies.
+# Vendors' documented example credentials (AWS's documentation key ends in EXAMPLE) and obvious
+# dummies. Never quote one here: the repository holds no credential-shaped string at all.
 _EXAMPLE = re.compile(r"(?i)example|x{6,}|0{10,}|dummy|fake|sample|placeholder")
 
 

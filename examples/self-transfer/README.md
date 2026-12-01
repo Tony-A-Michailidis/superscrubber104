@@ -37,30 +37,30 @@ cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd
 click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
 cryptography==50.0.2 --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
-pyyaml==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc
-superscrubber104==0.1.0 --hash=sha256:99544f5668595db9f96e14d0b820c365339d2c9ae3d09103bbc38ff34ac2aa18
-SHA256SUMS digest, to send out of band: d60ae3c9b4aedd442492c4a93f22862185418b0eba9791b11cb7a6d5e8181c1c
+pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
+superscrubber104==0.1.0 --hash=sha256:b4754f4fd8fe9fdbe1cc8d82738f91f8ed25d2e116e099b5fac6fb0ac250601d
+SHA256SUMS digest, to send out of band: 91d633e3a807b6f8c2616c1bd52bfd419d1ff78b6c21b140b99b8951b4a48304
 
 == 4. Low side: superscrubber104 packs itself ==
-31 of 212 rules exercised, 3245 checks passed; findings: 0 block, 0 need approval, 3 warn, 0 allowed
+36 of 214 rules exercised, 4713 checks passed; findings: 0 block, 0 need approval, 44 warn, 0 allowed
 verdict: PASSED
-manifest: sha256:5040faac6f3fdd2a52a29834013d008bf76916af03acab38659ffefa1b64b403
-bundle:   bundle (signed by ed25519:0c45d54ba939c8ae68bc04cc2c4f5e6fe857efbc914a1f6cfc1b5a5b59177149)
+manifest: sha256:440ffac33a3ef242ab1cabe94fa4a71423376a226d449ee14fd828955e0c9932
+bundle:   bundle (signed by ed25519:ab0e881dd36ea369b50f4b53bcbd51503f4edb9ece59a1411516c1cc09a67dcc)
 [pack exit 0]
 
 == 6. High side, with no network ==
 no network: pypi.org cannot be reached
 
 -- 6a. check the first crossing with standard tools --
-expected: d60ae3c9b4aedd442492c4a93f22862185418b0eba9791b11cb7a6d5e8181c1c
-actual:   d60ae3c9b4aedd442492c4a93f22862185418b0eba9791b11cb7a6d5e8181c1c
+expected: 91d633e3a807b6f8c2616c1bd52bfd419d1ff78b6c21b140b99b8951b4a48304
+actual:   91d633e3a807b6f8c2616c1bd52bfd419d1ff78b6c21b140b99b8951b4a48304
 every file matches SHA256SUMS
 
 -- 6b. install from the bundle, offline, every wheel checked against its hash --
 superscrubber104, version 0.1.0
 
 -- 6c. the installed superscrubber104 verifies the signed bundle it came in --
-47 of 212 rules exercised, 3279 checks passed; findings: 0 block, 0 need approval, 3 warn, 0 allowed
+52 of 214 rules exercised, 4747 checks passed; findings: 0 block, 0 need approval, 44 warn, 0 allowed
 verdict: PASSED
 [verify exit 0]
 
@@ -72,7 +72,13 @@ ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE. If you
 pip refused the altered wheel; nothing was installed
 ```
 
-The three warnings are the scanners this example does not configure (malware, vulnerabilities, static analysis), recorded as not assessed. A real crossing configures them on the low side, as [docs/scanners.md](../../docs/scanners.md) describes, and carries the scanners and their databases across the same way.
+The 44 warnings are all recorded in the evidence; nothing is lowered or left out:
+
+* 38 are the external hosts the packages' code names (`origin: third-party package`), listed for the reader.
+* 3 are the scanners this example does not configure (malware, vulnerabilities, static analysis), recorded as not assessed. A real crossing configures them on the low side, as [docs/scanners.md](../../docs/scanners.md) describes, and carries the scanners and their databases across the same way.
+* 3 are accepted by the site's own rules in both policies, each as narrow as the finding it accepts: superscrubber104's offline check naming the download it looks for (`ollama pull`, twice), and a constant in `cryptography`'s OID table shaped like a password assignment and marked a placeholder. Without those rules the bundle needs three approvals; the policy's digest is in the evidence either way.
+
+Before the zero-trust audit of 2026-11-29 the bundle also blocked on superscrubber104's own source: a comment in its secrets check quoted AWS's documented example key, which an "example" filter used to hide. The comment no longer quotes it; the repository holds no credential-shaped string at all.
 
 The first run of this script found a false positive in superscrubber104: `cryptography`'s stable-ABI wheel (`cp311-abi3`) was counted as a second Python version beside the `cp312` wheels, so any environment with `cryptography` in it was reported as mixing platforms.
 
