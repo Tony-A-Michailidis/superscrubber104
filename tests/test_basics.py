@@ -303,9 +303,15 @@ def test_published_packages_own_examples_keep_their_severity(tmp_path: Path) -> 
         assert found[path].attributes["origin"] == "third-party package"
 
 
-def test_the_tools_own_source_holds_no_credential_shaped_string() -> None:
+def test_the_tools_own_source_holds_no_credential_shaped_string(tmp_path: Path) -> None:
     """The repository holds none, not even a vendor's documented example: the self-transfer
     once blocked on a comment that quoted one."""
+    from superscrubber104.model_inspect import inspect_paths
+    from tests.helpers import NOW
+    from tests.models_helpers import make_policy
+
     source = Path(__file__).parent.parent / "src" / "superscrubber104"
-    found = findings_of(inspect(source)).get("secret.detected", [])
+    policy = make_policy(tmp_path / "policy")  # written outside the repository
+    result = inspect_paths([source], policy=policy, now=NOW, run_plugins=False)
+    found = findings_of(result).get("secret.detected", [])
     assert [f.subject.display for f in found] == []
