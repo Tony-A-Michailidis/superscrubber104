@@ -653,6 +653,7 @@ def test_static_analysis_of_first_party_code(
         ("app/main.py#line 3", "semgrep"),
         ("app/main.py#line 1", "bandit"),
         ("venv/lib/python3.12/site-packages/lib/mod.py#line 1", "bandit"),  # installed: scanned
+        ("old/project.zip!/project/run.py#line 1", "bandit"),  # inside an archive: scanned
     }
     installed = fails[("venv/lib/python3.12/site-packages/lib/mod.py#line 1", "bandit")]
     assert installed.attributes["origin"] == "third-party package"
@@ -668,7 +669,7 @@ def test_static_analysis_of_first_party_code(
     assert bandit.attributes["confidence"] == "low"
     assert fails[("app/main.py#line 1", "bandit")].detail["cwe"] == "CWE-502"
     gaps = {f.subject.display for f in found if f.result is Result.NOT_ASSESSED}
-    assert gaps == {"old/project.zip"}
+    assert gaps == set()  # source inside the zip was extracted and scanned, not left a gap
     scanned = [a for c in tools.commands("semgrep") if c[0] == "scan" for a in c]
     assert any("site-packages" in a for a in scanned)
     assert any(a.endswith("app.ts") for a in scanned) and "--metrics=off" in scanned
@@ -722,3 +723,34 @@ def test_scanner_errors_name_no_folder_of_the_operator(tmp_path: Path) -> None:
     message = str(caught.value)
     assert "<scanner workdir>" in message
     assert str(Path.home()) not in message and Path.home().as_posix() not in message
+
+
+def test_source_in_a_nested_archive_is_a_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One level inside an archive is extracted and scanned; deeper is a recorded gap."""
+    import io
+    import zipfile
+
+    tools = FakeTools(monkeypatch)
+    tools.handlers["semgrep"] = _semgrep
+    tools.handlers["bandit"] = _bandit
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as archive:
+        archive.writestr("deep/run.py", "import os\n")
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as archive:
+        archive.writestr("inner.zip", inner.getvalue())
+        archive.writestr("top/run.py", "import os\n")
+    root = write(tmp_path / "d", {"bundle.zip": outer.getvalue()})
+    result = inspect(root, policy_yaml=_sast_policy(tmp_path / "tools"), plugins=True)
+    found = findings_of(result)["sast.finding"]
+    scanned = {f.subject.display for f in found if f.result is Result.FAIL}
+    assert "bundle.zip!/top/run.py#line 1" in scanned
+    gaps = {
+        f.subject.display: str(f.not_assessed_reason)
+        for f in found
+        if f.result is Result.NOT_ASSESSED
+    }
+    assert "1 source file(s) in a nested archive" in gaps["bundle.zip"]
+    assert "bundle.zip!/inner.zip!/deep/run.py" in gaps["bundle.zip"]

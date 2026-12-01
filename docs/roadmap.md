@@ -120,7 +120,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | ClamAV detections named by archive member | the archive that holds the detection is named | [21](design/21-scanners-and-basics.md) |
 | SkillSpector runs in parallel (27 folders took 13.5 minutes) | one folder at a time | [21](design/21-scanners-and-basics.md) |
 | Extra folders for SkillSpector chosen in the policy (an agent application the site wants checked as well) | only agent skills and MCP servers' package roots | [21](design/21-scanners-and-basics.md) |
-| Static analysis of source inside archives and below the top level of packages | top-level first-party files; zipped projects not assessed | [21](design/21-scanners-and-basics.md) |
 | Semgrep on Windows | run it on Linux, macOS or WSL | [21](design/21-scanners-and-basics.md) |
 
 ## Scale and operations
@@ -172,7 +171,7 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| Source code inside archives, for static analysis | recorded as not assessed |
+| Source code in nested archives (an image's layers), for static analysis | one level inside an archive is extracted and scanned; deeper is one recorded gap per archive |
 | A root filesystem inside an archive that is not an image, for Trivy | recorded as not assessed |
 | Jar, NuGet and VSIX signatures (CMS) | recorded, not verified |
 | Capability patterns and tool-description extraction for MCP servers in Go, Java, Kotlin, C# and Rust | the servers are recognised; both checks are recorded as not assessed |
