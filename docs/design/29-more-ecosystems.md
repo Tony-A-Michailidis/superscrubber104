@@ -43,7 +43,7 @@ Checked against `itoa 1.0.11` (its `.crate` sha256 equals the crates.io index `c
 ## 29.4 .NET
 
 * **`packages.lock.json`**: each package per target framework with `resolved` and `contentHash`, the base64 sha512 of the `.nupkg`. `Project` entries are skipped. Names are case-insensitive. Versions are normalised as NuGet does (`1.0` → `1.0.0`, a zero fourth part dropped, build metadata removed).
-* **`.nupkg`**: identity, authors and licence come from the `.nuspec` (the licence only when it is declared as an SPDX expression, not when it names a file). Build hooks are listed, and a `.nupkg.sha512` beside the package (the global packages folder) is checked. Whether the package carries a repository or author signature (`.signature.p7s`) is recorded, **not verified**: that needs CMS with the NuGet certificate chain and timestamping (see limits).
+* **`.nupkg`**: identity, authors and licence come from the `.nuspec` (the licence only when it is declared as an SPDX expression, not when it names a file). Build hooks are listed, and a `.nupkg.sha512` beside the package (the global packages folder) is checked. A signature (`.signature.p7s`) is verified statically (`handlers/packages/nugetsign.py`): the package digest its content names is recomputed, streamed, over the package as it was before the signature was added (every byte up to the signature entry, the central directory without its record, the end record adjusted), and the CMS signature must reach a certificate pinned as `type: x509` for `package.nuget`. It is checked first, from the zip's directory alone, so an altered package is `package.signature.invalid` even when its content can no longer be read. A signature that is not the last entry is invalid; a ZIP64 package or an unreadable signature is not assessed. Repository countersignatures and timestamps are not verified: the primary signature decides. Checked on a real package from nuget.org (Humanizer.Core 2.14.1): the digest matches the one its author signed.
 
 Checked against `Newtonsoft.Json 13.0.3`: the computed content hash equals `packageHash` in nuget.org's catalog. Components: `pkg:nuget/<id>@<version>`.
 
@@ -59,6 +59,6 @@ Checked against `commons-io 2.16.1` from Maven Central: the jar and pom match th
 ## 29.6 Limits
 
 * `pom.xml` dependency lists are not resolved. Without a lockfile, versions come from parents, BOMs, properties and ranges, which needs a Maven resolver. Use Gradle locking or verification metadata, or ship a resolved repository with checksums.
-* NuGet package signatures and jar signatures are recorded, not verified. Both are CMS/PKCS#7 with vendor certificate chains and timestamps. That verification belongs with Authenticode in `superscrubber104 patch` (Windows), where the same machinery is needed.
+* NuGet repository countersignatures and RFC 3161 timestamps are not verified; the primary signature decides, and validity is checked only at a signed signing time.
 * `go.work`, `replace` directives pointing outside the delivery, and Cargo `[patch]` sections are not interpreted.
 * Conda, Ruby gems, PHP Composer and Swift are not covered yet. Their files are still inventoried, hashed and scanned as unclassified or generic archives.
