@@ -43,7 +43,15 @@ from superscrubber104.handlers.common import (
 )
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target, files_under
 
-_PROJECT_FILES = ("package.json", "pyproject.toml")
+_PROJECT_FILES = (
+    "package.json",
+    "pyproject.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "Cargo.toml",
+)
 _SEVERITY = {
     "CRITICAL": Severity.CRITICAL,
     "HIGH": Severity.HIGH,
@@ -86,6 +94,15 @@ def has_skills(analysis: Analysis) -> bool:
     return any(_target(a.kinds) for a in analysis.artifacts)
 
 
+def _has_csproj(directory: str, paths: set[str]) -> bool:
+    """A .NET project root: a .csproj file directly in the directory."""
+    prefix = "" if directory == "." else directory + "/"
+    return any(
+        p.startswith(prefix) and "/" not in p[len(prefix) :] and p.endswith(".csproj")
+        for p in paths
+    )
+
+
 def _parent(path: str) -> str:
     return posixpath.dirname(path) or "."
 
@@ -113,8 +130,10 @@ def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
             directory = _parent(artifact.ref.path)
             found = directory
             while True:  # the server's package root, if it has one
-                if any(f"{directory}/{name}" in paths for name in _PROJECT_FILES) or (
-                    directory == "." and any(name in paths for name in _PROJECT_FILES)
+                if (
+                    any(f"{directory}/{name}" in paths for name in _PROJECT_FILES)
+                    or (_has_csproj(directory, paths))
+                    or (directory == "." and any(name in paths for name in _PROJECT_FILES))
                 ):
                     found = directory
                     break

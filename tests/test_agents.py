@@ -420,3 +420,74 @@ def test_an_agent_file_too_large_to_read_is_not_assessed(tmp_path: Path) -> None
         if f.result is Result.NOT_ASSESSED and f.subject.display.startswith(".claude/skills/x")
     }
     assert {"agent.prompt.injection", "agent.permissions.broad"} <= gaps
+
+
+@pytest.mark.parametrize(
+    ("path", "server", "client"),
+    [
+        (
+            "main.go",
+            'import "github.com/modelcontextprotocol/go-sdk/mcp"\ns := mcp.NewServer(nil, nil)\n',
+            'import "github.com/modelcontextprotocol/go-sdk/mcp"\nc := mcp.NewClient(nil, nil)\n',
+        ),
+        (
+            "Server.java",
+            "import io.modelcontextprotocol.server.McpServer;\n",
+            "import io.modelcontextprotocol.client.McpClient;\n",
+        ),
+        (
+            "Server.kt",
+            "import io.modelcontextprotocol.kotlin.sdk.server.Server\n",
+            "import io.modelcontextprotocol.kotlin.sdk.client.Client\n",
+        ),
+        (
+            "Program.cs",
+            "using ModelContextProtocol.Server;\n",
+            "using ModelContextProtocol.Client;\n",
+        ),
+        (
+            "main.rs",
+            "use rmcp::handler::server::ServerHandler;\n",
+            "use rmcp::ClientHandler;\n",
+        ),
+    ],
+)
+def test_mcp_servers_in_other_languages_are_recognised(
+    tmp_path: Path, path: str, server: str, client: str
+) -> None:
+    """Go, Java, Kotlin, C# and Rust servers were not recognised at all. They are now, and what
+    is not built for them (capability patterns, tool descriptions) is a recorded gap."""
+    ambiguous = server.split("\n")[0].replace(".server", "").replace("server::", "") + "\n"
+    result = inspect(
+        write(
+            tmp_path / "p",
+            {f"srv/{path}": server, f"cli/{path}": client, f"amb/{path}": ambiguous},
+        )
+    )
+    kinds = {a.ref.path: a.kinds for a in result.analysis.artifacts}
+    assert "agent.mcp-server" in kinds[f"srv/{path}"]
+    assert "agent.mcp-client" in kinds[f"cli/{path}"]
+    assert "agent.mcp-server" not in kinds[f"cli/{path}"]
+    assert "agent.mcp-server" in kinds[f"amb/{path}"]  # an SDK import, unclear: a server
+    gaps = {
+        f.rule
+        for f in result.assessment.findings
+        if f.result is Result.NOT_ASSESSED and f.subject.display == f"srv/{path}"
+    }
+    assert {"mcp.server.capability", "agent.prompt.injection"} <= gaps
+
+
+def test_skillspector_finds_the_package_root_of_other_languages(tmp_path: Path) -> None:
+    from superscrubber104.scanners.skillspector import skill_roots
+
+    server = "using ModelContextProtocol.Server;\n"
+    files = {
+        "go/files/go.mod": "module example.com/files\n",
+        "go/files/cmd/main.go": 'import "github.com/mark3labs/mcp-go/server"\n',
+        "dotnet/notes/Notes.csproj": "<Project />\n",
+        "dotnet/notes/src/Program.cs": server,
+        "rust/tool/Cargo.toml": "[package]\nname = 'tool'\n",
+        "rust/tool/src/main.rs": "use rmcp::handler::server::ServerHandler;\n",
+    }
+    roots, _ = skill_roots(inspect(write(tmp_path / "p", files)).analysis)
+    assert roots == ["dotnet/notes", "go/files", "rust/tool"]

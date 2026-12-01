@@ -125,6 +125,88 @@ _CLIENT_EVIDENCE_PY = re.compile(
 )
 
 
+# The official MCP SDKs in other languages: (any import of the SDK, server evidence, client
+# evidence). An SDK import with neither, or with both, gets a server's checks.
+_OTHER_LANGUAGES = {
+    ".go": "go",
+    ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".cs": "csharp",
+    ".rs": "rust",
+}
+_OTHER_SDKS: dict[str, tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]] = {
+    "go": (
+        re.compile(r'"github\.com/(?:modelcontextprotocol/go-sdk|mark3labs/mcp-go)[^"]*"'),
+        re.compile(
+            r'\bmcp\.NewServer\b|\bserver\.NewMCPServer\b|"github\.com/mark3labs/mcp-go/server"'
+        ),
+        re.compile(r'\bmcp\.NewClient\b|"github\.com/mark3labs/mcp-go/client"'),
+    ),
+    "java": (
+        re.compile(r"\bio\.modelcontextprotocol\.(?!kotlin\b)"),
+        re.compile(r"\bio\.modelcontextprotocol\.server\b|\bMcpServer\b"),
+        re.compile(r"\bio\.modelcontextprotocol\.client\b|\bMcpClient\b"),
+    ),
+    "kotlin": (
+        re.compile(r"\bio\.modelcontextprotocol\.kotlin\.sdk\b"),
+        re.compile(r"\bio\.modelcontextprotocol\.kotlin\.sdk\.server\b"),
+        re.compile(r"\bio\.modelcontextprotocol\.kotlin\.sdk\.client\b"),
+    ),
+    "csharp": (
+        re.compile(r"\busing\s+ModelContextProtocol\b"),
+        re.compile(r"\bModelContextProtocol\.Server\b|\bMcpServerTool\b"),
+        re.compile(r"\bModelContextProtocol\.Client\b|\bMcpClientFactory\b"),
+    ),
+    "rust": (
+        re.compile(r"\brmcp::"),
+        re.compile(r"\bServerHandler\b|\brmcp::handler::server\b|#\[tool"),
+        re.compile(r"\bClientHandler\b|\brmcp::model::ClientInfo\b"),
+    ),
+}
+
+
+def _other_language(name: str) -> str | None:
+    lowered = name.lower()
+    return next((lang for ext, lang in _OTHER_LANGUAGES.items() if lowered.endswith(ext)), None)
+
+
+def _other_mcp_role(language: str, text: str) -> str | None:
+    """'server', 'client' or None; when in doubt, 'server' (the stricter checks)."""
+    any_sdk, server, client = _OTHER_SDKS[language]
+    if not any_sdk.search(text):
+        return None
+    if client.search(text) and not server.search(text):
+        return "client"
+    return "server"
+
+
+def _mcp_other_server(view: ArtifactView, ctx: Context) -> Inspection:
+    """An MCP server in a language whose capability patterns and tool-description extraction
+    are not built: recognised and recorded, and both checks are recorded as not assessed."""
+    language = _other_language(name_of(view.ref)) or "unknown"
+    text = read_text(view, 4 << 20)
+    if _other_mcp_role(language, text) != "server":
+        return Inspection(kind="unclassified")
+    subject = Subject.of_artifact(view.ref)
+    ctx.recorder.not_assessed(
+        ("mcp.server.capability",),
+        subject,
+        tool=TOOL,
+        reason=f"capability patterns for {language} are not built: what this server's tools "
+        "can reach was not checked",
+    )
+    ctx.recorder.not_assessed(
+        ("agent.prompt.injection", "agent.prompt.hidden-characters"),
+        subject,
+        tool=TOOL,
+        reason=f"tool descriptions are not extracted from {language}: the text the model reads "
+        "was not checked",
+    )
+    summary: dict[str, object] = {"language": language, "tools": [], "capabilities": None}
+    return Inspection(kind="agent.mcp-server", metadata={"mcpServer": summary})
+
+
 def _python_mcp_role(text: str) -> str | None:
     """'server', 'client' or None for Python text; when in doubt, 'server' (the stricter checks)."""
     if _MCP_PY.search(text):
@@ -648,12 +730,16 @@ def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
     configuration (mcp.server.*); the client's own code goes to SkillSpector and static analysis.
     """
     text = read_text(view, 4 << 20)
-    language = "python" if name_of(view.ref).endswith(".py") else "javascript"
-    is_client = (
-        _python_mcp_role(text) == "client"
-        if language == "python"
-        else bool(_MCP_CLIENT_JS.search(text)) and not _MCP_JS_MENTION.search(text)
-    )
+    other = _other_language(name_of(view.ref))
+    language = other or ("python" if name_of(view.ref).endswith(".py") else "javascript")
+    if other:
+        is_client = _other_mcp_role(other, text) == "client"
+    else:
+        is_client = (
+            _python_mcp_role(text) == "client"
+            if language == "python"
+            else bool(_MCP_CLIENT_JS.search(text)) and not _MCP_JS_MENTION.search(text)
+        )
     if not is_client:
         return Inspection(kind="unclassified")
     transports = sorted(name for name, regex in _TRANSPORTS.items() if regex.search(text))
@@ -773,6 +859,12 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
         or ("/hooks/" in path and "/.claude/" in path)
     ):
         return _script
+    if other := _other_language(lowered):
+        role = _other_mcp_role(other, view.head(65536).decode("utf-8", "replace"))
+        if role == "server":
+            return _mcp_other_server
+        if role == "client":
+            return _mcp_client
     if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")):
         head = view.head(65536).decode("utf-8", "replace")
         role = _python_mcp_role(head) if lowered.endswith(".py") else None

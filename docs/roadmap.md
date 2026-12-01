@@ -80,7 +80,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Every PDF stream inflated; encrypted PDFs | object streams only | [21](design/21-scanners-and-basics.md) |
 | Secrets in git history (packfiles), in binaries, and encoded or split credentials | found by shape in text only | [21](design/21-scanners-and-basics.md) |
 | Prompt injection found by meaning (a paraphrased instruction), with a pinned local model | by pattern, plus every invisible character | [20](design/20-software-and-agents.md) |
-| MCP servers written with the Go, Java, C#, Rust and Kotlin SDKs recognised as servers (tools, capabilities, SkillSpector) | Python and JavaScript/TypeScript only; other servers are inventoried and scanned as ordinary code | [20](design/20-software-and-agents.md) |
 
 ## Coverage: infrastructure, IDEs and VM images
 
@@ -176,7 +175,7 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 | Source code inside archives, for static analysis | recorded as not assessed |
 | A root filesystem inside an archive that is not an image, for Trivy | recorded as not assessed |
 | Jar, NuGet and VSIX signatures (CMS) | recorded, not verified |
-| MCP servers written in Go, Java, C#, Rust or Kotlin | not recognised as servers |
+| Capability patterns and tool-description extraction for MCP servers in Go, Java, Kotlin, C# and Rust | the servers are recognised; both checks are recorded as not assessed |
 | SkillSpector's OSV lookup | needs a network; its built-in list only |
 | [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
 
