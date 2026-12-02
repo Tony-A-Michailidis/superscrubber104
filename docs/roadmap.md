@@ -64,7 +64,7 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Environment markers evaluated against the target runtime profile | conditional requirements reported at low severity | [20](design/20-software-and-agents.md) |
 | dnf mirrors: `filelists`, `other` and `modules.yaml` (RHEL modularity) read; `xml:base` followed | hashes checked against `repomd.xml`, contents not read; `xml:base` not followed | [28](design/28-package-mirrors.md) |
 | apt mirrors: `Contents`, `i18n` and `by-hash` read | not read | [28](design/28-package-mirrors.md) |
-| MCP server capabilities followed into helper modules, and found in servers written in other languages | per file, by pattern, Python and JavaScript/TypeScript only; tool names fill part of the gap | [20](design/20-software-and-agents.md) |
+| MCP server capabilities followed into helper modules | per file, by pattern (Python, JavaScript/TypeScript, Go, Java, Kotlin, C#, Rust); tool names fill part of the gap | [20](design/20-software-and-agents.md) |
 
 ## Coverage: data, documents and agents
 
@@ -171,7 +171,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| Capability patterns and tool-description extraction for MCP servers in Go, Java, Kotlin, C# and Rust | the servers are recognised; both checks are recorded as not assessed |
 | SkillSpector's OSV lookup | needs a network; its built-in list only |
 | [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
 

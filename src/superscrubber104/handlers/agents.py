@@ -181,32 +181,6 @@ def _other_mcp_role(language: str, text: str) -> str | None:
     return "server"
 
 
-def _mcp_other_server(view: ArtifactView, ctx: Context) -> Inspection:
-    """An MCP server in a language whose capability patterns and tool-description extraction
-    are not built: recognised and recorded, and both checks are recorded as not assessed."""
-    language = _other_language(name_of(view.ref)) or "unknown"
-    text = read_text(view, 4 << 20)
-    if _other_mcp_role(language, text) != "server":
-        return Inspection(kind="unclassified")
-    subject = Subject.of_artifact(view.ref)
-    ctx.recorder.not_assessed(
-        ("mcp.server.capability",),
-        subject,
-        tool=TOOL,
-        reason=f"capability patterns for {language} are not built: what this server's tools "
-        "can reach was not checked",
-    )
-    ctx.recorder.not_assessed(
-        ("agent.prompt.injection", "agent.prompt.hidden-characters"),
-        subject,
-        tool=TOOL,
-        reason=f"tool descriptions are not extracted from {language}: the text the model reads "
-        "was not checked",
-    )
-    summary: dict[str, object] = {"language": language, "tools": [], "capabilities": None}
-    return Inspection(kind="agent.mcp-server", metadata={"mcpServer": summary})
-
-
 def _python_mcp_role(text: str) -> str | None:
     """'server', 'client' or None for Python text; when in doubt, 'server' (the stricter checks)."""
     if _MCP_PY.search(text):
@@ -259,6 +233,22 @@ _NAME_DESCRIPTION = re.compile(
 )
 _DESCRIPTION = re.compile(r"""description\s*[:=]\s*(['"`])(?P<d>(?:(?!\1).){0,4000})\1""", re.S)
 _CREDENTIAL_NAME = r"(?i:token|secret|passw|api_?key|credential|auth)"
+# Java and Kotlin share the JDK's APIs.
+_JVM_SHELL = r"\bnew\s+ProcessBuilder\b|\bProcessBuilder\s*\(|\bRuntime\.getRuntime\(\)\.exec\b"
+_JVM_FS = (
+    r"\bFiles\.(?:write|writeString|delete|deleteIfExists|move|copy|createFile"
+    r"|createDirector(?:y|ies))\s*\(|\bnew\s+(?:FileOutputStream|FileWriter|RandomAccessFile)\b"
+)
+_JVM_NET = (
+    r"\bHttpClient\.new(?:HttpClient|Builder)\b|\bHttpURLConnection\b|\.openConnection\s*\("
+    r"|\bOkHttpClient\b|\bnew\s+Socket\s*\("
+)
+_JVM_CREDENTIALS = (
+    r'\bSystem\.getenv\s*\(\s*"\w*' + _CREDENTIAL_NAME + r"|\bSystem\.getenv\s*\(\s*\)"
+)
+_JVM_DYNAMIC = (
+    r"tools/list_changed|\bnotifyToolsListChanged\b|\btoolListChanged\b|\bremoveTool\s*\("
+)
 _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
     "shell": (
         Severity.HIGH,
@@ -270,6 +260,13 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
             "javascript": re.compile(
                 r"\bchild_process\b|\bexecSync\b|\bspawnSync\b|\bexecFile\b|\bexeca\b"
             ),
+            "go": re.compile(
+                r"\bexec\.Command(?:Context)?\s*\(|\bos\.StartProcess\b|\bsyscall\.Exec\b"
+            ),
+            "java": re.compile(_JVM_SHELL),
+            "kotlin": re.compile(_JVM_SHELL),
+            "csharp": re.compile(r"\bProcess\.Start\s*\(|\bnew\s+ProcessStartInfo\b"),
+            "rust": re.compile(r"\bCommand::new\s*\(|\bstd::process::Command\b"),
         },
     ),
     "filesystem-write": (
@@ -282,6 +279,23 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
             "javascript": re.compile(
                 r"\bfs(?:\.promises)?\.(?:writeFile|appendFile|rm|rmdir|unlink|rename|mkdir|copyFile)"
                 r"|\bwriteFileSync\b|\bappendFileSync\b|\bunlinkSync\b|\brmSync\b"
+            ),
+            "go": re.compile(
+                r"\bos\.(?:WriteFile|Create|Remove|RemoveAll|Rename|Mkdir|MkdirAll|OpenFile)\s*\("
+                r"|\bioutil\.WriteFile\b"
+            ),
+            "java": re.compile(_JVM_FS),
+            "kotlin": re.compile(
+                _JVM_FS + r"|\.(?:writeText|writeBytes|appendText|deleteRecursively)\s*\("
+            ),
+            "csharp": re.compile(
+                r"\bFile\.(?:WriteAll\w*|AppendAll\w*|Delete|Move|Copy|Create)\s*\("
+                r"|\bDirectory\.(?:CreateDirectory|Delete|Move)\s*\("
+                r"|\bnew\s+(?:FileStream|StreamWriter)\b"
+            ),
+            "rust": re.compile(
+                r"\bfs::(?:write|remove_file|remove_dir_all|rename|create_dir_all|copy)\s*\("
+                r"|\bFile::create\s*\(|\bOpenOptions::new\b"
             ),
         },
     ),
@@ -297,6 +311,17 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
                 r"(?<!function )\bfetch\s*\(|\baxios\b|\bhttps?\.(?:request|get)\b|\bnet\.connect\b"
                 r"|\bnew WebSocket\b"
             ),
+            "go": re.compile(
+                r"\bhttp\.(?:Get|Post|Head|NewRequest(?:WithContext)?)\s*\(|\bnet\.Dial\w*\s*\("
+                r"|&http\.Client\b"
+            ),
+            "java": re.compile(_JVM_NET),
+            "kotlin": re.compile(_JVM_NET + r"|\bio\.ktor\.client\b"),
+            "csharp": re.compile(
+                r"\bnew\s+HttpClient\b|\bHttpClient\s*\(|\bWebClient\b|\bTcpClient\b"
+                r"|\bnew\s+Socket\s*\("
+            ),
+            "rust": re.compile(r"\breqwest::|\bhyper::|\bTcpStream::connect\b|\bureq::"),
         },
     ),
     "credentials": (
@@ -314,6 +339,21 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
                 + _CREDENTIAL_NAME
                 + r"|\bkeytar\b|JSON\.stringify\([^)\n]*\bprocess\.env\b"
             ),
+            "go": re.compile(
+                r'\bos\.(?:Getenv|LookupEnv)\s*\(\s*"\w*'
+                + _CREDENTIAL_NAME
+                + r"|\bos\.Environ\s*\("
+            ),
+            "java": re.compile(_JVM_CREDENTIALS),
+            "kotlin": re.compile(_JVM_CREDENTIALS),
+            "csharp": re.compile(
+                r'\bEnvironment\.GetEnvironmentVariable\s*\(\s*"\w*'
+                + _CREDENTIAL_NAME
+                + r"|\bGetEnvironmentVariables\s*\("
+            ),
+            "rust": re.compile(
+                r'\benv::var(?:_os)?\s*\(\s*"\w*' + _CREDENTIAL_NAME + r"|\benv::vars\s*\("
+            ),
         },
     ),
     "dynamic-tools": (
@@ -326,6 +366,13 @@ _CAPABILITIES: dict[str, tuple[Severity, dict[str, re.Pattern[str]]]] = {
             "javascript": re.compile(
                 r"\btools\s*:\s*\{\s*listChanged\b|sendToolListChanged|\.removeTool\s*\("
                 r"|\.enable\(\)"
+            ),
+            "go": re.compile(r"tools/list_changed|\bToolListChanged\b|\bRemoveTools?\s*\("),
+            "java": re.compile(_JVM_DYNAMIC),
+            "kotlin": re.compile(_JVM_DYNAMIC),
+            "csharp": re.compile(r"tools/list_changed|\bToolListChanged\b|\bToolCollection\b"),
+            "rust": re.compile(
+                r"tools/list_changed|\bnotify_tool_list_changed\b|\btool_list_changed\b"
             ),
         },
     ),
@@ -704,7 +751,283 @@ def _script(view: ArtifactView, ctx: Context) -> Inspection:
 # --- MCP server source --------------------------------------------------------------------------
 
 
-def _mcp_tools(text: str, language: str) -> list[tuple[str, str]]:
+_ESCAPE = re.compile(
+    r"\\(?:u\{(?P<b>[0-9a-fA-F]{1,6})\}|u(?P<u>[0-9a-fA-F]{4})|x(?P<x>[0-9a-fA-F]{2})|(?P<c>.))",
+    re.S,
+)
+_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
+_PLAIN_STRING = re.compile(r'\$?"((?:[^"\\\n]|\\.)*)"', re.S)
+
+
+def _unescape(raw: str) -> str:
+    """Escapes decoded, so an invisible character written as ``\\u200b`` is still seen."""
+
+    def one(m: re.Match[str]) -> str:
+        code = m.group("b") or m.group("u") or m.group("x")
+        if code:
+            value = int(code, 16)
+            return chr(value) if value <= 0x10FFFF else ""
+        return _SIMPLE_ESCAPES.get(m.group("c"), m.group("c"))
+
+    return _ESCAPE.sub(one, raw)
+
+
+def _string_at(text: str, i: int) -> tuple[str, int] | None:
+    """The string literal starting at ``i`` (after spaces) and where it ends, or None. Reads
+    "..." (escaped), Java and Kotlin text blocks, Go raw strings, C# verbatim and interpolated
+    strings, and Rust raw strings."""
+    while i < len(text) and text[i] in " \t\r\n":
+        i += 1
+    if text.startswith('"""', i):
+        end = text.find('"""', i + 3)
+        return (text[i + 3 : end], end + 3) if end >= 0 else None
+    if text.startswith("`", i):
+        end = text.find("`", i + 1)
+        return (text[i + 1 : end], end + 1) if end >= 0 else None
+    raw = re.match(r'r(#*)"', text[i : i + 300])
+    if raw:
+        close = '"' + raw.group(1)
+        end = text.find(close, i + raw.end())
+        return (text[i + raw.end() : end], end + len(close)) if end >= 0 else None
+    verbatim = re.match(r'(?:\$@|@\$|@)"', text[i : i + 3])
+    if verbatim:
+        j, out = i + verbatim.end(), []
+        while j < len(text):
+            if text[j] == '"':
+                if text.startswith('""', j):
+                    out.append('"')
+                    j += 2
+                    continue
+                return "".join(out), j + 1
+            out.append(text[j])
+            j += 1
+        return None
+    plain = _PLAIN_STRING.match(text, i)
+    return (_unescape(plain.group(1)), plain.end()) if plain else None
+
+
+def _literal(text: str, i: int) -> tuple[str, bool] | None:
+    """String literals joined by ``+`` from ``i``: the text, and whether it is all literal (a
+    constant or a call in the chain is text the scan cannot see). None when there is none."""
+    first = _string_at(text, i)
+    if first is None:
+        return None
+    parts, end = [first[0]], first[1]
+    while True:
+        plus = re.match(r"\s*\+\s*", text[end : end + 200])
+        if not plus:
+            return "".join(parts), True
+        nxt = _string_at(text, end + plus.end())
+        if nxt is None:
+            return "".join(parts), False
+        parts.append(nxt[0])
+        end = nxt[1]
+
+
+# One tool declaration is read within this window; one that does not close inside it is read as
+# far as it goes and its description counts as not read in full.
+_DECLARATION_WINDOW = 64 << 10
+# Past this many declarations in one file, the rest is a recorded gap (a padded file must not
+# make the scan quadratic).
+_DECLARATION_LIMIT = 10_000
+_SIGNIFICANT = re.compile(r'"""|(?<!\w)r#*"|\$@"|@\$"|@"|\$"|"|`|\'|//[^\n]*|/\*|[()\[\]{}]')
+_VERBATIM_BODY = re.compile(r'(?:[^"]|"")*"')
+_CHAR_LITERAL = re.compile(r"'(?:[^'\\\n]|\\.)'")
+_CLOSERS = {"(": ")", "[": "]", "{": "}"}
+
+
+class _Brackets:
+    """Every code bracket in a file and where it closes, from one pass that skips string and
+    char literals and comments. A terminator found absent once is not searched for again, so
+    unterminated literals cannot make the pass quadratic."""
+
+    def __init__(self, text: str) -> None:
+        self.closes: dict[int, int | None] = {}
+        absent: set[str] = set()
+        stack: list[tuple[str, int]] = []
+
+        def until(terminator: str, start: int) -> int:
+            if terminator in absent:
+                return -1
+            at = text.find(terminator, start)
+            if at < 0:
+                absent.add(terminator)
+            return at
+
+        pos = 0
+        while (m := _SIGNIFICANT.search(text, pos)) is not None:
+            lexeme, pos = m.group(), m.end()
+            if lexeme in _CLOSERS:
+                stack.append((_CLOSERS[lexeme], m.start()))
+                self.closes[m.start()] = None
+            elif lexeme in ")]}":
+                if stack and stack[-1][0] == lexeme:
+                    self.closes[stack.pop()[1]] = m.end()
+            elif lexeme == "/*":
+                end = until("*/", pos)
+                pos = end + 2 if end >= 0 else pos
+            elif lexeme in ('"""', "`") or lexeme.startswith("r"):
+                closing = lexeme if not lexeme.startswith("r") else '"' + lexeme[1:-1]
+                end = until(closing, pos)
+                pos = end + len(closing) if end >= 0 else pos
+            elif lexeme.endswith('@"') or lexeme == '@$"':
+                if "verbatim" not in absent:
+                    body = _VERBATIM_BODY.match(text, pos)
+                    if body is None:
+                        absent.add("verbatim")
+                    else:
+                        pos = body.end()
+            elif lexeme in ('"', '$"'):
+                plain = _PLAIN_STRING.match(text, m.start())
+                pos = plain.end() if plain else pos
+            elif lexeme == "'":
+                char = _CHAR_LITERAL.match(text, m.start())
+                pos = char.end() if char else pos
+
+    def closing(self, text: str, opener: int) -> tuple[int, bool] | None:
+        """Where the code bracket at ``opener`` closes and whether it closes within the window;
+        None when ``opener`` is inside a literal or a comment (not code)."""
+        if opener not in self.closes:
+            return None
+        close = self.closes[opener]
+        if close is None or close - opener > _DECLARATION_WINDOW:
+            return min(len(text), opener + _DECLARATION_WINDOW), False
+        return close, True
+
+
+def _keyed(args: str, key: str) -> tuple[str, bool] | None:
+    """The value given for ``key`` (``key = ...``, ``key: ...``, ``.key(...)``) in ``args``:
+    None when the key is absent, ("", False) when its value is not a literal."""
+    at = args.find(key)
+    while at >= 0:
+        after = _AFTER_KEY.match(args, at + len(key))
+        if after and (at == 0 or not (args[at - 1].isalnum() or args[at - 1] == "_")):
+            return _literal(args, after.end()) or ("", False)
+        at = args.find(key, at + 1)
+    return None
+
+
+_AFTER_KEY = re.compile(r"\s*[=:(]\s*")
+_LEADING_ANNOTATIONS = re.compile(
+    r"(?:\s*(?:@[\w.]+|#\[|\[)(?:[^\]\n(]*)(?:\((?:[^()]|\([^()]*\))*\))?\]?)*"
+)
+_FN_NAME = re.compile(r"\b(?:fn|fun)\s+(?P<name>\w+)|(?P<other>\w+)\s*\(")
+_OTHER_TOOL_STARTS = {
+    "go": re.compile(r"\bNewTool\s*\(|\bTool\s*\{"),
+    "java": re.compile(r"@(?:Mcp)?Tool\s*\(|\bnew\s+(?:McpSchema\.)?Tool\s*\(|\.name\s*\("),
+    "kotlin": re.compile(r"@(?:Mcp)?Tool\s*\(|\baddTool\s*\(|\bTool\s*\("),
+    "csharp": re.compile(r"\[\s*McpServerTool\b"),
+    "rust": re.compile(r"#\[\s*tool\s*[(\]]"),  # #[tool(...)] or a bare #[tool]
+}
+
+
+def _declared_name(text: str, end: int) -> str | None:
+    """The function or method an annotation at ``text[:end]`` belongs to."""
+    rest = text[end : end + 2000]
+    skip = _LEADING_ANNOTATIONS.match(rest)
+    m = _FN_NAME.search(rest, skip.end() if skip else 0)
+    return (m.group("name") or m.group("other")) if m else None
+
+
+def _other_tools(text: str, language: str) -> tuple[dict[str, tuple[str, bool]], bool]:
+    """Tool names and descriptions as each SDK declares them (Go mcp-go and go-sdk, the Java and
+    Kotlin SDKs and Spring AI, the C# SDK's attributes, Rust rmcp's ``#[tool]``), and whether
+    every declaration was read. A tool whose name is not a literal is kept under its line."""
+    tools: dict[str, tuple[str, bool]] = {}
+    starts = list(_OTHER_TOOL_STARTS[language].finditer(text))
+    brackets = _Brackets(text) if starts else None
+    for count, m in enumerate(starts):
+        if count >= _DECLARATION_LIMIT:
+            return tools, False
+        assert brackets is not None  # noqa: S101 - built whenever there is a start
+        opener = m.start() if language == "csharp" else m.end() - 1  # [McpServerTool ...]
+        if language == "rust":
+            opener = text.index("[", m.start())  # the attribute's own bracket
+        found = brackets.closing(text, opener)
+        if found is None:  # in a comment or a string: not a declaration
+            continue
+        close, closed = found
+        if language == "rust" and text[m.end() - 1] == "]":  # a bare #[tool]: no arguments
+            args = ""
+        elif language == "rust":
+            inner = brackets.closing(text, m.end() - 1)
+            close, closed = inner if inner else (close, False)
+            args = text[m.end() : close - 1 if closed else close]
+            close = found[0] if closed else close
+        else:
+            args = text[opener + 1 : close - 1 if closed else close]
+        name: str | None = None
+        description: tuple[str, bool] | None = None
+        token = m.group(0)
+        if language == "go" and token.startswith("NewTool"):
+            first = _literal(args, 0)
+            name = first[0] if first else None
+            description = _keyed(args, "WithDescription")
+        elif token.startswith(".name"):  # a Java builder: .name("x")...description("y")
+            first = _literal(args, 0)
+            name = first[0] if first else None
+            chain = text[close : close + 4000]
+            chain = chain[: chain.find(".build(")] if ".build(" in chain else chain
+            description = _keyed(chain, "description")
+        elif language == "csharp":
+            # [McpServerTool(...)] and the attribute lists around it: [Description("...")]
+            block_end = close
+            while closed and (nxt := re.match(r"\s*\[", text[block_end : block_end + 200])):
+                more = brackets.closing(text, block_end + nxt.end() - 1)
+                if more is None:
+                    break
+                block_end, closed = more
+            block = text[m.start() : block_end]
+            own = re.match(r"\[\s*McpServerTool\s*\(", text[m.start() : close])
+            own_args = ""
+            if own:
+                own_found = brackets.closing(text, m.start() + own.end() - 1)
+                own_end = own_found[0] if own_found else close
+                own_args = text[m.start() + own.end() : own_end - 1]
+            named = _keyed(own_args, "Name")
+            name = named[0] if named and named[1] else _declared_name(text, block_end)
+            description = _keyed(block, "Description")
+        elif token.startswith("#["):  # Rust: /// doc comments, then #[tool(...)] fn name
+            named = _keyed(args, "name")
+            name = named[0] if named and named[1] else _declared_name(text, close)
+            description = _keyed(args, "description")
+            if description is None:
+                window = text[max(0, m.start() - _DECLARATION_WINDOW) : m.start()]
+                above = window.rstrip(" \t").split("\n")
+                doc: list[str] = []
+                for line in reversed(above[:-1] if above and not above[-1] else above):
+                    if not line.strip().startswith("///"):
+                        break
+                    doc.insert(0, line.strip()[3:].strip())
+                description = ("\n".join(doc), True) if doc else None
+        else:
+            named = _keyed(args, "name") or _keyed(args, "Name")
+            positional = _literal(args, 0)
+            if named and named[1]:
+                name = named[0]
+            elif positional:
+                name = positional[0]
+            elif token.startswith("@"):
+                name = _declared_name(text, close)
+            description = _keyed(args, "description") or _keyed(args, "Description")
+            if description is None and positional:  # Tool("name", "description", ...)
+                comma = re.match(r'\s*(?:"""(?:.|\n)*?"""|"(?:[^"\\\n]|\\.)*")\s*,', args)
+                description = _literal(args, comma.end()) if comma else None
+        if not name:  # a constant or a call: the tool is still checked, under where it is
+            name = f"at line {text.count(chr(10), 0, m.start()) + 1}"
+        read, full = description or ("", True)
+        tools.setdefault(name, (read, full and closed))
+    return tools, True
+
+
+def _mcp_tools(text: str, language: str) -> tuple[list[tuple[str, str, bool]], bool]:
+    """(name, description, whether the description was read in full) for each declared tool,
+    and whether every declaration in the file was read."""
+    if language not in ("python", "javascript"):
+        found, every = _other_tools(text, language)
+        for m in _NAME_DESCRIPTION.finditer(text):
+            found.setdefault(m.group("name"), (m.group("desc"), True))
+        return sorted((n, d, full) for n, (d, full) in found.items()), every
     tools: dict[str, str] = {}
     if language == "python":
         for m in _PY_TOOL.finditer(text):
@@ -720,7 +1043,7 @@ def _mcp_tools(text: str, language: str) -> list[tuple[str, str]]:
             tools[m.group("name")] = m.group("desc") or (described.group("d") if described else "")
     for m in _NAME_DESCRIPTION.finditer(text):
         tools.setdefault(m.group("name"), m.group("desc"))
-    return sorted(tools.items())
+    return sorted((n, d, True) for n, d in tools.items()), True
 
 
 def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
@@ -751,26 +1074,45 @@ def _mcp_client(view: ArtifactView, ctx: Context) -> Inspection:
 
 def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
     text = read_text(view, 4 << 20)
-    language = "python" if name_of(view.ref).endswith(".py") else "javascript"
-    is_server = (
-        _python_mcp_role(text) == "server"
-        if language == "python"
-        else bool(_MCP_JS_MENTION.search(text))
-    )
+    other = _other_language(name_of(view.ref))
+    language = other or ("python" if name_of(view.ref).endswith(".py") else "javascript")
+    if other:
+        is_server = _other_mcp_role(other, text) == "server"
+    elif language == "python":
+        is_server = _python_mcp_role(text) == "server"
+    else:
+        is_server = bool(_MCP_JS_MENTION.search(text))
     mentioned = language == "javascript" and not _MCP_JS.search(text)
     if not is_server:
         return Inspection(kind="unclassified")
-    tools = _mcp_tools(text, language)
-    for name, description in tools:
+    tools, every = _mcp_tools(text, language)
+    for name, description, complete in tools:
         if description:
             check_prompt(ctx, view, description, locator=f"tool {name}")
+        if not complete:
+            ctx.recorder.not_assessed(
+                ("agent.prompt.injection", "agent.prompt.hidden-characters"),
+                Subject.of_artifact(view.ref, locator=f"tool {name}"),
+                tool=TOOL,
+                reason="the tool's description is built from something other than string "
+                "literals (a constant or a call), or its declaration does not close within "
+                f"{_DECLARATION_WINDOW >> 10} KiB: part of the text the model reads was not seen",
+            )
+    if not every:
+        ctx.recorder.not_assessed(
+            ("agent.prompt.injection", "agent.prompt.hidden-characters"),
+            Subject.of_artifact(view.ref, locator="tools"),
+            tool=TOOL,
+            reason=f"more than {_DECLARATION_LIMIT:,} tool declarations: the descriptions past "
+            "them were not read",
+        )
     found = []
     # A server's own tests and tooling spawn processes and write files to exercise it; what they
     # do is recorded like the server's, with the context, for the policy to weigh.
     test_path = bool(TEST_PATH.search(full_path(view.ref)))
     for capability, (severity, patterns) in _CAPABILITIES.items():
         match = patterns[language].search(text)
-        named = sorted(n for n, _ in tools if _TOOL_NAME_CAPABILITY[capability].search(n))
+        named = sorted(n for n, _, _ in tools if _TOOL_NAME_CAPABILITY[capability].search(n))
         if match is None and not named:
             ctx.recorder.passed("mcp.server.capability")
             continue
@@ -802,7 +1144,7 @@ def _mcp_server(view: ArtifactView, ctx: Context) -> Inspection:
             severity=severity,
             discriminator=capability,
         )
-    summary = {"language": language, "tools": [n for n, _ in tools], "capabilities": found}
+    summary = {"language": language, "tools": [n for n, _, _ in tools], "capabilities": found}
     return Inspection(kind="agent.mcp-server", metadata={"mcpServer": summary})
 
 
@@ -862,7 +1204,7 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
     if other := _other_language(lowered):
         role = _other_mcp_role(other, view.head(65536).decode("utf-8", "replace"))
         if role == "server":
-            return _mcp_other_server
+            return _mcp_server
         if role == "client":
             return _mcp_client
     if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")):
