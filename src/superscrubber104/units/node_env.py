@@ -25,6 +25,7 @@ from superscrubber104.core.model import (
     UnitMember,
 )
 from superscrubber104.handlers.common import name_of
+from superscrubber104.units.declared import declared_purl
 from superscrubber104.units.facts import as_str, dicts, strings
 
 TOOL = ToolRef("superscrubber104.node-environment", __version__)
@@ -104,6 +105,20 @@ class _Environment:
             "installed": len(self.by_path),
             "unresolvable": missing[:200],
             "optionalUnresolvable": optional[:200],
+            "declared": list(
+                sorted(
+                    {
+                        p
+                        for e in locked
+                        if not e.get("link")
+                        and (
+                            p := declared_purl(
+                                "npm", str(e.get("name") or ""), as_str(e.get("version"))
+                            )
+                        )
+                    }
+                )
+            ),
         }
         bom_refs = {b for c in self.group if (b := as_str(c.facts.get("bomRef")))}
         unit = Unit(

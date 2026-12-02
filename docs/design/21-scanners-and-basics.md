@@ -92,6 +92,21 @@ Always offline: `--skip-db-update --skip-java-db-update --offline-scan --cache-d
 
 The KEV feed is a data-only plugin (no binary) so that it gets the same pinning, age check and status record as a scanner. It loads first; Trivy marks each finding `kev=true` if the vulnerability id or any vendor alias is in the catalogue, `kev=false` if not, `kev=unknown` if no catalogue was loaded.
 
+### OSV (offline advisory match)
+
+`plugins.osv` is a data-only plugin, like KEV: a local copy of osv.dev's per-ecosystem exports (`<Ecosystem>/all.zip`, one JSON record per advisory), each file pinned by SHA-256 and dated from its newest `modified`. superscrubber104 matches against it itself (`feeds/osv_match.py`, `scanners/osv.py`), with no scanner binary and no network. It is the offline source for SkillSpector's known-vulnerability lookup (SC4, which asks OSV.dev) and a second source beside Trivy, under its own rule, `vuln.component.advisory`, so that a missing Trivy is never masked.
+
+Two kinds of package are matched:
+
+* **delivered** packages: every SBOM component whose purl is in an OSV ecosystem (PyPI, npm, crates.io, Go, NuGet, Maven, RubyGems, Packagist, Hex, Pub, SwiftURL, ConanCenter; rpm and deb packages whose release names their distribution: AlmaLinux or Rocky Linux from `.elN`, Debian from `+debNu`, Ubuntu from `~YY.MM`);
+* **declared** packages: everything a lockfile or requirements file names, whether or not a distribution crossed, because that is what the high side will install. The Python, Node and locked-environment units (Cargo, Go, Maven, NuGet) carry them as purls in a `declared` attribute; the SBOM still lists only what was delivered.
+
+Each version is placed with its ecosystem's ordering (`feeds/versions.py`: PEP 440, SemVer read leniently for npm, Go, crates.io, NuGet and the rest, Maven's, RubyGems', rpm's and dpkg's) against each affected entry's explicit `versions` and its `ECOSYSTEM` and `SEMVER` ranges, by the OSV schema's rule (events in version order, the last that applies wins). Severity is the highest the advisory gives: its own rating (`database_specific`, `ecosystem_specific`) or a CVSS v3 base score computed from the vector; a malicious-package report (`MAL-`) is critical; with nothing to go on, high (the stricter reading), with `severity=unknown`. Attributes `id`, `severity`, `package`, `ecosystem`, `fixed`, `malicious`, `how` (`delivered` or `declared`), `kev` and `scanner` are there for `where` clauses; the subject locator is `package@version`.
+
+Nothing is left out silently. Each of these is `vuln.component.advisory` not assessed on that package, with the reason: no exact version; an ecosystem whose export the copy does not hold (a record that also lists another ecosystem's package never makes that ecosystem covered); an rpm, deb or apk whose distribution release is not known from the package; an advisory the version cannot be placed against (unorderable versions, or only `GIT` commit ranges). A copy with an unreadable, malformed or oversized record is not used at all (a partial copy silently misses advisories), and a copy that changed between the pre-flight and the match is refused. Withdrawn advisories are not matches.
+
+Checked on the real PyPI and crates.io exports from osv.dev (30,395 records, indexed in 3.4 seconds): requests 2.19.0 matches PYSEC-2018-28 and nine others, PyYAML 5.3 its two critical advisories, smallvec 0.6.9 its RUSTSEC and GHSA advisories, and serde 1.0.200 nothing.
+
 ### Semgrep and Bandit (static analysis)
 
 Static analysis looks at **every** source file on disk: the delivery's own files, scripts, agent hooks and skills, MCP servers and clients, model custom code (`modeling_*.py`), and third-party code under `site-packages`, `node_modules` and virtual environments too, whose findings carry `origin: third-party package`. A tampered library is exactly where a payload would hide, and the vulnerability scan only knows published flaws, not a planted one. Source inside archives, at any depth (a zipped project, a wheel, an npm tarball, a zip in a zip, an image's layers), is extracted into the scanner's private working directory, under safe names and a 64 MiB cap per file, scanned, and reported on its full member path (`project.zip!/src/run.py#line 3`). Each nested archive is written out once (`archive.Spool`, matched by the analyzer's member names, never used as paths, under a size cap); source that cannot be extracted is recorded as not assessed with the reason.
@@ -124,7 +139,7 @@ rules:
 
 ### Gaps are explicit
 
-If no malware scanner ran, `malware.detected` is not assessed for the bundle, with the reason "no malware scanner is configured (plugins.clamav)", or, when one is configured but did not run, which one and why ("clamav is configured but failed (see plugin.scan.error)"). The same goes for `vuln.component.known`. Defaults make that a warning; `notAssessed: block` on the rule makes scanning mandatory.
+If no malware scanner ran, `malware.detected` is not assessed for the bundle, with the reason "no malware scanner is configured (plugins.clamav)", or, when one is configured but did not run, which one and why ("clamav is configured but failed (see plugin.scan.error)"). The same goes for `vuln.component.known`, and for `vuln.component.advisory` when the delivery holds a package in an OSV ecosystem ("no local OSV copy is configured (plugins.osv)"). Defaults make that a warning; `notAssessed: block` on the rule makes scanning mandatory.
 
 `superscrubber104 plugins check --policy P` runs the pre-flight only and prints each plugin's state.
 
@@ -136,6 +151,7 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 | `malware.detected` | critical | policy (a site may set `overridable: false`) |
 | `secret.detected` | high (per type; low under test paths) | policy |
 | `vuln.component.known` | from the scanner | policy |
+| `vuln.component.advisory` | from the advisory (critical for malicious packages; high when it gives none) | policy |
 | `sast.finding` | from the analyser (medium by default) | policy |
 | `plugin.version.unsupported`, `plugin.scan.error`, `plugin.required.missing` | high | policy |
 | `document.active-content` | medium (high for launch actions, JavaScript, external templates, OLE packages) | policy |
@@ -150,6 +166,7 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 - **Executables:** Authenticode, codesign and ELF signatures are recorded as present or absent, not verified.
 - **PDF:** streams other than object streams are not inflated, and encrypted PDFs are not decrypted; obfuscated JavaScript inside an ordinary content stream would be missed by the keyword search (ClamAV covers known samples).
 - **ClamAV** reports the archive that contains a detection, not the member.
-- **Trivy:** lockfile entries without a distribution in the delivery are not scanned (they are reported as unresolvable). Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
-- **SkillSpector** runs static only (no LLM), and its SC4 vulnerability lookup uses only its built-in list offline. Its launcher is pinned, not every file of its environment. One run per skill folder is slow on large skills (13.5 minutes for 27 folders). Its findings on legitimate skills are numerous; see the real run above.
+- **Trivy:** lockfile entries without a distribution in the delivery are not scanned by Trivy (they are reported as unresolvable); the OSV match covers them as declared packages. Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
+- **OSV:** an Alpine package's release, and a Red Hat, Fedora or SUSE rpm's, is not named by the package, so those are recorded gaps (Trivy matches them inside images and root filesystems). CVSS v4 vectors are not scored; their advisory's own rating is used when there is one.
+- **SkillSpector** runs static only (no LLM), and its SC4 vulnerability lookup uses only its built-in list offline; `plugins.osv` is the offline equivalent, over every package in the delivery. Its launcher is pinned, not every file of its environment. One run per skill folder is slow on large skills (13.5 minutes for 27 folders). Its findings on legitimate skills are numerous; see the real run above.
 - **Static analysis** sees every source file, on disk and inside archives at any depth; what cannot be extracted is recorded as not assessed. Semgrep's native Windows support is limited; run it on Linux, macOS or WSL. Neither tool was run in development (the same stand-in approach as the other scanners).

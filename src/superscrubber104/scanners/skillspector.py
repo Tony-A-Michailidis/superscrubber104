@@ -347,8 +347,9 @@ class SkillSpector:
             ):
                 reason = (
                     "SkillSpector's known-vulnerability lookup (SC4) needs OSV.dev, which the "
-                    "sandbox never reaches; only its built-in list was used (Trivy covers known "
-                    "vulnerabilities)"
+                    "sandbox never reaches; only its built-in list was used. The offline "
+                    "equivalent is plugins.osv (vuln.component.advisory), which matches every "
+                    "delivered package against a pinned OSV copy"
                 )
             else:
                 message = _str(entry.get("message")) or "analysis did not finish"

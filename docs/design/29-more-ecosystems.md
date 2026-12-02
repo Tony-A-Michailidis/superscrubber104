@@ -11,7 +11,7 @@ Handlers make two kinds of claim:
 * **`lockfile`**: requirements `{name, version, hashes, vendored}`. Hashes are `"<algorithm>:<value>"`, in hex for sha256/sha512/sha1 and as-is for Go's `h1:`. The unit root is the lockfile itself: a Gradle project has both `gradle.lockfile` and `verification-metadata.xml`, and each is its own unit.
 * **`distribution`**: something in the delivery that satisfies a requirement, `{name, version, hashes, bomRef}`.
 
-A requirement is resolved by a distribution with the same name and version. When both record a hash with the same algorithm, one must match. A mismatch is `environment.lock.hash-mismatch`, final: the lockfile travelled with the content, and the build tool would refuse it too. A requirement nothing satisfies is `environment.lock.unresolvable`. A requirement with a hash that nothing can be compared with is counted as `hashUnverifiable`. Units: `jvm-environment`, `go-environment`, `rust-environment`, `dotnet-environment`.
+A requirement is resolved by a distribution with the same name and version. When both record a hash with the same algorithm, one must match. A mismatch is `environment.lock.hash-mismatch`, final: the lockfile travelled with the content, and the build tool would refuse it too. A requirement nothing satisfies is `environment.lock.unresolvable`. A requirement with a hash that nothing can be compared with is counted as `hashUnverifiable`. Units: `jvm-environment`, `go-environment`, `rust-environment`, `dotnet-environment`. Each lists every requirement, vendored or not, as a purl in its `declared` attribute, which `plugins.osv` matches advisories against ([21](21-scanners-and-basics.md)).
 
 Two cross-cutting rules:
 

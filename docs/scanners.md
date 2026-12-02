@@ -162,6 +162,43 @@ plugins:
     maxDbAge: 2d
 ```
 
+## OSV (offline advisory match)
+
+A local copy of [OSV](https://osv.dev): superscrubber104 matches every delivered package, and every package a lockfile declares, against it, offline. It is data, not a program, and covers what SkillSpector's OSV.dev lookup (SC4) would, for the whole delivery.
+
+### Get it (connected side)
+
+osv.dev publishes one export per ecosystem at `https://osv-vulnerabilities.storage.googleapis.com/<Ecosystem>/all.zip` (the list of ecosystems is `https://osv-vulnerabilities.storage.googleapis.com/ecosystems.txt`). Keep each in a folder named after its ecosystem, as the bucket does; the folder is what tells superscrubber104 the copy holds that ecosystem:
+
+```bash
+for eco in PyPI npm crates.io Go Maven NuGet RubyGems Packagist Hex Pub; do
+  mkdir -p osv/"$eco"
+  curl -fsSL -o osv/"$eco"/all.zip "https://osv-vulnerabilities.storage.googleapis.com/$eco/all.zip"
+done
+(cd osv && sha256sum */all.zip)
+```
+
+For distribution packages add `AlmaLinux`, `Rocky Linux`, `Debian` or `Ubuntu` (as `osv/Ubuntu/all.zip` and so on). An ecosystem the delivery uses but the copy does not hold is recorded as not assessed on each package, never as clean.
+
+### Configure
+
+```yaml
+plugins:
+  osv:
+    database: feeds/osv
+    files:                       # every file under database, pinned; an unpinned one is refused
+      PyPI/all.zip: "…"
+      npm/all.zip: "…"
+    maxDbAge: 2d
+```
+
+The copy is dated from its newest record. A record that cannot be read or is malformed makes the whole copy unusable (the gap is then recorded for the delivery), because a partial copy silently misses advisories. Findings are `vuln.component.advisory`, with `how=delivered` or `how=declared`, `malicious=true` for malicious-package reports (`MAL-`) and `kev` from the KEV feed:
+
+```yaml
+rules:
+  - {rule: vuln.component.advisory, where: {malicious: "true"}, disposition: block}
+```
+
 ## Semgrep (static analysis, many languages)
 
 ### Get it (connected side)
@@ -298,7 +335,7 @@ Three things hold whatever `args` says:
 
 * **`--no-llm`, always, and last.** SkillSpector's default mode sends file contents to a hosted model. Nothing leaves the enclave, so only its static analysis runs. A report that says a model took part anyway (`metadata.llm_requested` not `false`, or any `inference_usage`) is refused: the run is an error and the folder is not assessed.
 * **The matched text is never recorded.** SkillSpector reports the text each pattern matched, which can be the very secret it found. A `skill.finding` carries the rule id (`P1`, `E1`, `PE3`, ...), category, pattern, line, confidence, explanation and remediation.
-* **What it could not finish is not assessed.** SkillSpector reports files it analysed only in part. Each becomes `skill.finding` *not assessed* on that file, with its reason. Its known-vulnerability lookup (SC4) asks OSV.dev, which the sandbox never reaches; it then uses a small built-in list, and the evidence says so. Trivy is the vulnerability scanner.
+* **What it could not finish is not assessed.** SkillSpector reports files it analysed only in part. Each becomes `skill.finding` *not assessed* on that file, with its reason. Its known-vulnerability lookup (SC4) asks OSV.dev, which the sandbox never reaches; it then uses a small built-in list, and the evidence says so. [`plugins.osv`](#osv-offline-advisory-match) is the offline equivalent, for every package in the delivery; Trivy is the vulnerability scanner.
 
 Severity is SkillSpector's (`CRITICAL` to `LOW`), never lowered. Each finding has the attributes `scanner`, `ruleId`, `category` and `target`, plus `confidence: low` below 0.5 and `context: test or example path` in tests, for policy `where` clauses:
 

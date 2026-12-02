@@ -23,6 +23,7 @@ from superscrubber104.scanners.base import (
 )
 from superscrubber104.scanners.clamav import ClamAV
 from superscrubber104.scanners.kev import KevFeed
+from superscrubber104.scanners.osv import OsvCopy, has_packages
 from superscrubber104.scanners.qemu_img import QemuImg, has_disk_images
 from superscrubber104.scanners.sast import Bandit, Semgrep, has_source
 from superscrubber104.scanners.skillspector import SkillSpector, has_skills
@@ -42,6 +43,12 @@ CAPABILITIES: dict[str, tuple[tuple[str, ...], Callable[[Analysis], bool], str]]
         ("vuln.component.known",),
         lambda _: True,
         "no vulnerability scanner is configured (plugins.trivy)",
+    ),
+    "advisories": (
+        ("vuln.component.advisory",),
+        has_packages,
+        "no local OSV copy is configured (plugins.osv): delivered packages were not matched "
+        "against OSV advisories, malicious-package reports included",
     ),
     "sast": (
         ("sast.finding",),
@@ -87,6 +94,7 @@ def default_scanners() -> tuple[Scanner, ...]:
         kev,
         ClamAV(),
         Trivy(kev),
+        OsvCopy(kev),
         Semgrep(),
         Bandit(),
         SkillSpector(),

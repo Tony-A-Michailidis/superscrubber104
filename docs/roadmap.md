@@ -114,8 +114,7 @@ Until an item is built, the tool records the gap: a check that could not run is 
 
 | Item | Today | Where |
 |---|---|---|
-| Grype and OSV-Scanner plugins; an offline OSV match of the SBOM independent of Trivy | Trivy only | [21](design/21-scanners-and-basics.md) |
-| SkillSpector's SC4 lookup fed from a local, pinned OSV copy | offline, it uses only its small built-in list | [21](design/21-scanners-and-basics.md) |
+| Grype and OSV-Scanner plugins | Trivy, and superscrubber104's own offline OSV match (`plugins.osv`) | [21](design/21-scanners-and-basics.md) |
 | qemu-img and osslsigncode run for real | tested against stand-ins only | [32](design/32-vm-images.md), [33](design/33-patching-and-feeds.md) |
 | ClamAV detections named by archive member | the archive that holds the detection is named | [21](design/21-scanners-and-basics.md) |
 | SkillSpector runs in parallel (27 folders took 13.5 minutes) | one folder at a time | [21](design/21-scanners-and-basics.md) |
@@ -171,7 +170,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| SkillSpector's OSV lookup | needs a network; its built-in list only |
 | [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
 
 ## Upkeep

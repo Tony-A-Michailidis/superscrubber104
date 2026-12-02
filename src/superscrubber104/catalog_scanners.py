@@ -87,6 +87,20 @@ PLUGINS = (
         "patch. Severity comes from the scanner's data; CISA KEV entries are marked kev=true.",
         remediation="Upgrade to the fixed version, or record why the vulnerability does not apply.",
     ),
+    _rule(
+        "vuln.component.advisory",
+        "Package is named in an OSV advisory (matched offline)",
+        H,
+        ("RA-5", "SI-2", "SI-3"),
+        "A delivered package (PyPI, npm, crates.io, Go, NuGet, Maven, RubyGems, Packagist, Hex, "
+        "Pub, SwiftURL, ConanCenter, or an AlmaLinux, Rocky Linux, Debian or Ubuntu package) at "
+        "a version an advisory in the pinned local OSV copy covers. Independent of Trivy: a "
+        "second source, matched by superscrubber104 itself. Malicious-package reports (MAL-) are "
+        "critical; severity is otherwise the highest the advisory gives (its own rating or a "
+        "CVSS v3 base score), and high when it gives none. CISA KEV entries are marked kev=true.",
+        remediation="Upgrade to a fixed version, remove a malicious package, or record why the "
+        "advisory does not apply.",
+    ),
 )
 
 SAST = (

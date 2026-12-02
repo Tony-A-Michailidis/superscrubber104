@@ -29,6 +29,7 @@ from superscrubber104.core.model import (
 )
 from superscrubber104.handlers.common import name_of
 from superscrubber104.handlers.packages.python import canon_name, canon_version
+from superscrubber104.units.declared import declared_purl
 from superscrubber104.units.facts import as_dict, as_str, dicts, strings
 
 TOOL = ToolRef("superscrubber104.python-environment", __version__)
@@ -54,6 +55,18 @@ def _platform(tag: str) -> str | None:
         if any(pattern.search(t) for t in tag.split(".")):
             return family
     return tag
+
+
+def _declared(ecosystem: str, requirements: Sequence[dict[str, JSON]], key: str) -> list[JSON]:
+    """Each requirement as a purl; one with no exact version, or from a URL or VCS source, by
+    name only."""
+    purls = set()
+    for requirement in requirements:
+        exact = as_str(requirement.get("version")) if requirement.get("source") == "index" else None
+        purl = declared_purl(ecosystem, str(requirement.get(key) or ""), exact)
+        if purl:
+            purls.add(purl)
+    return list(sorted(purls))
 
 
 def _subject(root: ArtifactRef) -> Subject:
@@ -134,6 +147,7 @@ class _Resolution:
             "platforms": list(sorted(self.platforms)),
             "pythonTags": list(sorted(self.pythons | self.abi3)),
             "localVersions": list(sorted(self.local_versions)),
+            "declared": _declared("python", everything, "displayName"),
         }
         bom_refs = {b for d in self.used if (b := as_str(d.facts.get("bomRef")))}
         unit = Unit(

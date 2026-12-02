@@ -30,6 +30,7 @@ from superscrubber104.core.model import (
     UnitMember,
 )
 from superscrubber104.handlers.common import name_of
+from superscrubber104.units.declared import declared_purl
 from superscrubber104.units.facts import as_str, dicts, strings
 
 TOOL = ToolRef("superscrubber104.locked-environment", __version__)
@@ -138,6 +139,19 @@ class LockedEnvironmentAssembler:
             "vendored": vendored,
             "hashChecked": checked,
             "hashUnverifiable": unverified,
+            "declared": list(
+                sorted(
+                    {
+                        p
+                        for r in requirements
+                        if (
+                            p := declared_purl(
+                                self.ecosystem, str(r.get("name") or ""), as_str(r.get("version"))
+                            )
+                        )
+                    }
+                )
+            ),
             "unresolvable": missing[:_SAMPLE],
         }
         members = {(lock.artifact, "lockfile"): lock.sha256}
