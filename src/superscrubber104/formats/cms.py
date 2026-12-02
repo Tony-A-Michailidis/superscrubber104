@@ -102,6 +102,8 @@ _DIGESTS: dict[str, type[hashes.HashAlgorithm]] = {
 _SIGNED_DATA = "1.2.840.113549.1.7.2"
 _MESSAGE_DIGEST = "1.2.840.113549.1.9.4"
 _SIGNING_TIME = "1.2.840.113549.1.9.5"
+_COUNTERSIGNATURE = "1.2.840.113549.1.9.6"
+_TIMESTAMP_ATTRIBUTE = "1.2.840.113549.1.9.16.2.14"  # an RFC 3161 time-stamp token
 _RSA = (
     "1.2.840.113549.1.1.1",
     "1.2.840.113549.1.1.5",
@@ -130,6 +132,7 @@ class Signer:
     issuer: bytes | None  # DER Name, with serial, or a subject key identifier
     serial: int | None
     key_id: bytes | None
+    unsigned: tuple[tuple[str, bytes], ...] = ()  # (attribute OID, each value's DER)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,9 +221,15 @@ def _signer(data: bytes, node: _TLV) -> Signer:
         at += 1
     algorithm = _oid(data, _children(data, fields[at])[0])
     signature = fields[at + 1].body(data)
+    unsigned: list[tuple[str, bytes]] = []
+    if len(fields) > at + 2 and fields[at + 2].tag == 0xA1:  # timestamps, countersignatures
+        for attribute in _children(data, fields[at + 2]):
+            kind, values = _children(data, attribute)[:2]
+            unsigned_type = _oid(data, kind)
+            unsigned += [(unsigned_type, value.raw(data)) for value in _children(data, values)]
     return Signer(
         digest, algorithm, signature, attributes, message_digest, signing_time, issuer, serial,
-        key_id,
+        key_id, tuple(unsigned),
     )  # fmt: skip
 
 
@@ -229,8 +238,8 @@ def _time(data: bytes, node: _TLV) -> datetime | None:
     try:
         if node.tag == 0x17:  # UTCTime: YYMMDDHHMMSSZ
             parsed = datetime.strptime(text, "%y%m%d%H%M%SZ")
-        elif node.tag == 0x18:  # GeneralizedTime
-            parsed = datetime.strptime(text, "%Y%m%d%H%M%SZ")
+        elif node.tag == 0x18:  # GeneralizedTime, fractions of a second dropped
+            parsed = datetime.strptime(text.split(".")[0].rstrip("Z") + "Z", "%Y%m%d%H%M%SZ")
         else:
             return None
     except ValueError:
@@ -254,6 +263,13 @@ def _certificate_for(signed: SignedData, signer: Signer) -> x509.Certificate | N
             if ski.value.digest == signer.key_id:
                 return cert
     return None
+
+
+def _der_sorted(attributes: bytes) -> bytes:
+    """The same SET OF with its elements in DER order (sorted by their encodings)."""
+    node = _tlv(attributes, 0)
+    elements = sorted(child.raw(attributes) for child in _children(attributes, node))
+    return attributes[: node.value - node.start] + b"".join(elements)
 
 
 def _check_signature(cert: x509.Certificate, signer: Signer, signed_bytes: bytes) -> None:
@@ -283,6 +299,7 @@ def verify(
     data: bytes,
     content: bytes | None,
     anchors: Sequence[tuple[str, x509.Certificate]],
+    timestamp_anchors: Sequence[tuple[str, x509.Certificate]] | None = None,
 ) -> Result:
     """Verify CMS SignedData ``data`` over ``content`` (detached), or over its own encapsulated
     content when ``content`` is None, against the pinned ``anchors`` (name, certificate)."""
@@ -295,7 +312,7 @@ def verify(
         return Result(False, "the signature carries no content and none was given")
     last = Result(False, "no signer could be verified")
     for signer in signed.signers:
-        result = _verify_signer(signed, signer, body, anchors)
+        result = _verify_signer(signed, signer, body, anchors, timestamp_anchors)
         if result.valid:
             return result
         if result.signature_valid or not last.signature_valid:
@@ -308,6 +325,7 @@ def _verify_signer(
     signer: Signer,
     body: bytes,
     anchors: Sequence[tuple[str, x509.Certificate]],
+    timestamp_anchors: Sequence[tuple[str, x509.Certificate]] | None = None,
 ) -> Result:
     cert = _certificate_for(signed, signer)
     if cert is None:
@@ -319,21 +337,44 @@ def _verify_signer(
     if signer.signed_attributes is not None:
         if signer.message_digest != _digest(algorithm, body):
             return Result(False, "the content does not match the signed digest", subject)
-        signed_bytes = signer.signed_attributes
+        # as sent, then in DER's canonical order: some signers (the VS Marketplace) sign the
+        # sorted SET OF and send it unsorted; the attributes are the same set either way
+        candidates = [signer.signed_attributes, _der_sorted(signer.signed_attributes)]
     else:
-        signed_bytes = body
+        candidates = [body]
     try:
-        _check_signature(cert, signer, signed_bytes)
+        for index, signed_bytes in enumerate(dict.fromkeys(candidates)):
+            try:
+                _check_signature(cert, signer, signed_bytes)
+                break
+            except InvalidSignature:
+                if index == len(dict.fromkeys(candidates)) - 1:
+                    raise
     except InvalidSignature:
         return Result(False, "the signature does not verify", subject)
     except (CMSError, ValueError, TypeError) as exc:
         return Result(False, f"the signature cannot be checked: {exc}", subject)
-    anchor, problem = _chain(cert, signed.certificates, anchors, signer.signing_time)
     details: dict[str, Any] = {
         "signingTime": signer.signing_time.isoformat() if signer.signing_time else None
     }
-    if signer.signing_time is None:
-        details["validity"] = "not checked: no signed signing time"
+    at = signer.signing_time
+    token = next((raw for name, raw in signer.unsigned if name == _TIMESTAMP_ATTRIBUTE), None)
+    if token is not None and timestamp_anchors is None:
+        details["timestampProblem"] = "not checked: no timestamp authority is pinned"
+    elif token is not None and timestamp_anchors is not None:
+        stamped, stamp = verify_timestamp(token, signer.signature, timestamp_anchors)
+        if stamped is not None:  # a trusted authority's time is the strongest one there is
+            at = stamped
+            details["timestamp"] = {
+                "time": stamped.isoformat(),
+                "authority": stamp.signer,
+                "anchor": stamp.anchor,
+            }
+        else:
+            details["timestampProblem"] = stamp.reason
+    if at is None:
+        details["validity"] = "not checked: no signed or trusted time"
+    anchor, problem = _chain(cert, signed.certificates, anchors, at)
     if anchor is None:
         return Result(False, problem, subject, None, details, signature_valid=True)
     return Result(True, None, subject, anchor, details, signature_valid=True)
@@ -371,3 +412,57 @@ def _chain(
             return None, "a certificate in the chain is not signed by its issuer"
         current = issuer
     return None, "the certificate chain is too long"
+
+
+def verify_timestamp(
+    token: bytes,
+    signature: bytes,
+    anchors: Sequence[tuple[str, x509.Certificate]],
+) -> tuple[datetime | None, Result]:
+    """An RFC 3161 timestamp token over ``signature``: (its time, or None, and why). The token is
+    itself CMS over a TSTInfo; its message imprint must be the digest of the signature value,
+    and it must verify to a pinned timestamp authority."""
+    result = verify(token, None, anchors)
+    if not result.valid:
+        return None, result
+    try:
+        info = parse(token).content or b""
+        fields = _children(info, _tlv(info, 0))
+        imprint = _children(info, fields[2])
+        algorithm = _DIGESTS.get(_oid(info, _children(info, imprint[0])[0]))
+        hashed = imprint[1].body(info)
+        when = _time(info, fields[4])
+    except (CMSError, IndexError, ValueError) as exc:
+        return None, Result(False, f"unreadable timestamp: {exc}", unreadable=True)
+    if algorithm is None or hashed != _digest(algorithm, signature):
+        return None, Result(False, "the timestamp is not over this signature", result.signer)
+    if when is None:
+        return None, Result(False, "the timestamp has no readable time", result.signer)
+    return when, result
+
+
+def countersignatures(
+    data: bytes,
+    anchors: Sequence[tuple[str, x509.Certificate]],
+    timestamp_anchors: Sequence[tuple[str, x509.Certificate]] | None = None,
+) -> list[Result]:
+    """Every countersignature (PKCS #9) on the signers of ``data``, each verified over the
+    signature value it countersigns: a repository's countersignature on an author's signature."""
+    try:
+        signed = parse(data)
+    except (CMSError, IndexError, ValueError) as exc:
+        return [Result(False, f"unreadable CMS signature: {exc}", unreadable=True)]
+    out = []
+    for signer in signed.signers:
+        for name, raw in signer.unsigned:
+            if name != _COUNTERSIGNATURE:
+                continue
+            try:
+                counter = _signer(raw, _tlv(raw, 0))
+            except (CMSError, IndexError, ValueError) as exc:
+                out.append(Result(False, f"unreadable countersignature: {exc}", unreadable=True))
+                continue
+            out.append(
+                _verify_signer(signed, counter, signer.signature, anchors, timestamp_anchors)
+            )
+    return out

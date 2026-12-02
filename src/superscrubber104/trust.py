@@ -7,7 +7,7 @@ an RPM, and an expired key vouches for nothing.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
@@ -16,7 +16,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from superscrubber104.core.interfaces import Context
-from superscrubber104.core.model import Result, TrustLevel, Verification
+from superscrubber104.core.model import Result, Subject, ToolRef, TrustLevel, Verification
 from superscrubber104.core.policy import UpstreamKey, UpstreamKeyType
 from superscrubber104.formats import openpgp
 
@@ -112,3 +112,23 @@ def signature_verification(result: openpgp.Result, anchor: str | None) -> Verifi
         signer=result.key.fingerprint if result.key else None,
         anchor=anchor,
     )
+
+
+def record_time_gaps(
+    ctx: Context, subject: Subject, tool: ToolRef, details: Mapping[str, object]
+) -> None:
+    """What a CMS signature check could not establish about time, as recorded gaps: a timestamp
+    that did not verify (or no timestamp authority pinned), and certificate validity left
+    unchecked for want of a signed or trusted time. Never only a note in the details."""
+    reasons = []
+    if problem := details.get("timestampProblem"):
+        reasons.append(f"the signature's timestamp was not verified ({problem})")
+    if validity := details.get("validity"):
+        reasons.append(f"certificate validity at the signing time was {validity}")
+    if reasons:  # one record: two on the same rule and subject would be one finding
+        ctx.recorder.not_assessed(
+            ("package.signature.untrusted",),
+            subject,
+            tool=tool,
+            reason="; ".join(reasons)[:300],
+        )

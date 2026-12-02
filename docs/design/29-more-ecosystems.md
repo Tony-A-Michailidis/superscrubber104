@@ -59,6 +59,6 @@ Checked against `commons-io 2.16.1` from Maven Central: the jar and pom match th
 ## 29.6 Limits
 
 * `pom.xml` dependency lists are not resolved. Without a lockfile, versions come from parents, BOMs, properties and ranges, which needs a Maven resolver. Use Gradle locking or verification metadata, or ship a resolved repository with checksums.
-* NuGet repository countersignatures and RFC 3161 timestamps are not verified; the primary signature decides, and validity is checked only at a signed signing time.
+* NuGet repository countersignatures are verified over the author's signature, to a certificate pinned for `package.nuget.repository` (with none pinned, a recorded gap); RFC 3161 timestamps are verified to a timestamp authority pinned for `timestamp`, and their time is the one certificate validity is checked at. Without a signed or trusted time, validity is a recorded gap.
 * `go.work`, `replace` directives pointing outside the delivery, and Cargo `[patch]` sections are not interpreted.
 * Conda, Ruby gems, PHP Composer and Swift are not covered yet. Their files are still inventoried, hashed and scanned as unclassified or generic archives.

@@ -19,7 +19,7 @@ from superscrubber104.archive import ARCHIVE_ERRORS, capped
 from superscrubber104.core.interfaces import ArtifactView, Context
 from superscrubber104.core.model import Result, Subject, ToolRef, TrustLevel, Verification
 from superscrubber104.formats import cms
-from superscrubber104.trust import x509_certificates
+from superscrubber104.trust import record_time_gaps, x509_certificates
 
 _BLOCK = re.compile(r"^META-INF/([^/]+)\.(RSA|DSA|EC)$", re.IGNORECASE)
 _SIGNATURE_FILES = re.compile(r"^META-INF/(?:[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]*)$", re.IGNORECASE)
@@ -36,6 +36,7 @@ class Outcome:
     untrusted: str | None = None  # it verifies, but no pinned certificate vouches for it
     uncovered: list[str] = field(default_factory=list)  # entries no signature covers
     gaps: list[str] = field(default_factory=list)  # what could not be checked
+    details: dict[str, object] = field(default_factory=dict)  # times, from the CMS check
 
 
 def _sections(text: bytes) -> tuple[dict[str, str], list[tuple[str, bytes, dict[str, str]]]]:
@@ -87,6 +88,7 @@ def _digests(attributes: dict[str, str], suffix: str) -> list[tuple[str, bytes]]
 def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
     outcome = Outcome()
     anchors = x509_certificates(ctx, "package.jar")
+    stamps = x509_certificates(ctx, "timestamp")
     with view.open() as stream, zipfile.ZipFile(stream) as archive:
         names = archive.namelist()
         blocks = [(m[1], n) for n in names if (m := _BLOCK.match(n))]
@@ -102,7 +104,8 @@ def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
                 outcome.problems.append(f"{block} has no signature file")
                 continue
             sf = archive.read(sf_name)
-            result = cms.verify(archive.read(block), sf, anchors)
+            result = cms.verify(archive.read(block), sf, anchors, stamps)
+            outcome.details.update(result.details)
             if result.unreadable:  # a parser's failure is a gap, never a verdict of tampering
                 outcome.gaps.append(f"{block}: {result.reason}")
                 continue
@@ -194,6 +197,7 @@ def record(view: ArtifactView, ctx: Context, tool: ToolRef) -> tuple[Verificatio
         )
         return ()
     ctx.recorder.passed("package.signature.invalid")
+    record_time_gaps(ctx, subject, tool, outcome.details)
     if outcome.uncovered:  # content the signature does not cover is not signed content
         ctx.recorder.fail(
             "package.signature.missing",

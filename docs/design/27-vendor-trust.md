@@ -20,7 +20,7 @@ trust:
       validity: {validUntil: 2032-01-01}        # optional; also `revoked: true`
 ```
 
-A key is used only within its `scope` and its validity dates (`superscrubber104/trust.py`). The archive key of one distribution can't vouch for another's packages, and a key pinned for repositories can't vouch for a loose tool download.
+A key is used only within its `scope` and its validity dates (`superscrubber104/trust.py`). X.509 certificates (`type: x509`) are the anchors CMS signatures chain to: `package.jar`, `package.nuget`, `package.nuget.repository` (repository countersignatures), `ide.vsix` (Marketplace signatures) and `timestamp` (RFC 3161 timestamp authorities, whose time certificate validity is checked at). The archive key of one distribution can't vouch for another's packages, and a key pinned for repositories can't vouch for a loose tool download.
 
 | Scope | Used for |
 |---|---|

@@ -171,7 +171,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| VSIX signatures (CMS); NuGet repository countersignatures and timestamps | recorded, not verified; jar and NuGet primary signatures are verified |
 | Capability patterns and tool-description extraction for MCP servers in Go, Java, Kotlin, C# and Rust | the servers are recognised; both checks are recorded as not assessed |
 | SkillSpector's OSV lookup | needs a network; its built-in list only |
 | [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |

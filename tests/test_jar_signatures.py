@@ -62,7 +62,10 @@ def signed_jar(entries: dict[str, bytes], *, extra: dict[str, bytes] | None = No
         pkcs7.PKCS7SignatureBuilder()
         .set_data(sf)
         .add_signer(SIGNER, SIGNER_KEY, hashes.SHA256())
-        .sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.DetachedSignature])
+        .sign(
+            serialization.Encoding.DER,
+            [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary],
+        )
     )
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as jar:

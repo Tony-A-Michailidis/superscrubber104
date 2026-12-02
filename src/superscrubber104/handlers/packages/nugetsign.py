@@ -28,7 +28,7 @@ from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context
 from superscrubber104.core.model import Result, Subject, ToolRef, TrustLevel, Verification
 from superscrubber104.formats import cms
-from superscrubber104.trust import x509_certificates
+from superscrubber104.trust import record_time_gaps, x509_certificates
 
 _SIGNATURE = ".signature.p7s"
 _HASHES = {
@@ -56,6 +56,9 @@ class Outcome:
     problems: list[str] = field(default_factory=list)
     untrusted: str | None = None
     gaps: list[str] = field(default_factory=list)
+    details: dict[str, object] = field(default_factory=dict)
+    countersignatures: list[cms.Result] = field(default_factory=list)
+    repository_pinned: bool = False
 
 
 def package_digest(view: ArtifactView, algorithm: str) -> bytes:
@@ -148,7 +151,13 @@ def verify_package(view: ArtifactView, ctx: Context) -> Outcome:
     if base64.b64decode(encoded) != actual:
         outcome.problems.append("the package does not match the digest its signature covers")
         return outcome
-    result = cms.verify(p7s, None, x509_certificates(ctx, "package.nuget"))
+    stamps = x509_certificates(ctx, "timestamp")
+    result = cms.verify(p7s, None, x509_certificates(ctx, "package.nuget"), stamps)
+    outcome.details = result.details
+    repository = x509_certificates(ctx, "package.nuget.repository")
+    outcome.repository_pinned = bool(repository)
+    for counter in cms.countersignatures(p7s, repository, stamps):
+        outcome.countersignatures.append(counter)
     if result.unreadable:
         outcome.gaps.append(str(result.reason))
     elif not result.signature_valid:
@@ -185,7 +194,11 @@ def record(view: ArtifactView, ctx: Context, tool: ToolRef) -> tuple[Verificatio
         return ()
     if outcome.signer is None:
         return ()
+    checks = list(_countersigned(outcome, subject, ctx, tool))
+    if any(c is None for c in checks):  # an altered countersignature: recorded as invalid
+        return ()
     ctx.recorder.passed("package.signature.invalid")
+    record_time_gaps(ctx, subject, tool, outcome.details)
     if outcome.anchor is None:
         ctx.recorder.fail(
             "package.signature.untrusted",
@@ -203,4 +216,57 @@ def record(view: ArtifactView, ctx: Context, tool: ToolRef) -> tuple[Verificatio
             signer=outcome.signer,
             anchor=outcome.anchor,
         ),
+        *(c for c in checks if c is not None),
     )
+
+
+def _countersigned(
+    outcome: Outcome, subject: Subject, ctx: Context, tool: ToolRef
+) -> list[Verification | None]:
+    """The repository countersignatures: each verified over the author's signature. None marks
+    one that was altered (recorded as invalid); gaps and untrusted ones are recorded too."""
+    out: list[Verification | None] = []
+    for counter in outcome.countersignatures:
+        if counter.unreadable:
+            ctx.recorder.not_assessed(
+                ("package.signature.invalid",), subject, tool=tool, reason=str(counter.reason)
+            )
+        elif not counter.signature_valid:
+            ctx.recorder.fail(
+                "package.signature.invalid",
+                subject,
+                tool=tool,
+                detail={"format": "nuget", "countersignature": counter.reason},
+            )
+            out.append(None)
+        elif not counter.valid and not outcome.repository_pinned:
+            ctx.recorder.not_assessed(
+                ("package.signature.untrusted",),
+                subject,
+                tool=tool,
+                reason="the repository countersignature holds, but no certificate is pinned for "
+                "package.nuget.repository",
+            )
+        elif not counter.valid:
+            ctx.recorder.fail(
+                "package.signature.untrusted",
+                subject,
+                tool=tool,
+                detail={
+                    "format": "nuget",
+                    "countersigner": counter.signer,
+                    "reason": counter.reason,
+                },
+            )
+        else:
+            record_time_gaps(ctx, subject, tool, counter.details)
+            out.append(
+                Verification(
+                    "nuget-repository-signature",
+                    TrustLevel.SIGNATURE,
+                    Result.PASS,
+                    signer=counter.signer,
+                    anchor=counter.anchor,
+                )
+            )
+    return out

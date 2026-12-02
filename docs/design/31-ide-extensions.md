@@ -37,8 +37,9 @@ Metadata kept per extension: engine range or build range, activation events, ent
 
 Checked against `redhat.vscode-yaml` 1.14.0 from Open VSX (telemetry found through `redhat.telemetry.enabled`) and String Manipulation 9.16.0 from the JetBrains Marketplace (plugin.xml read through zip → jar → member). Tests: `tests/test_ide.py`.
 
+**Marketplace signatures** are verified (`handlers/vsixsign.py`). The Marketplace publishes each extension's signature as a separate asset, `<extension>.sigzip`, holding `.signature.manifest` (JSON: the package's size and SHA-256, and each entry's, keyed by its base64 name) and `.signature.p7s` (CMS over the manifest). A delivery carries the `.sigzip` beside the `.vsix`. The CMS signature must reach a certificate pinned as `type: x509` for `ide.vsix`, the package must match its size and digest, and every entry its digest: altered is `package.signature.invalid`, an unpinned chain `package.signature.untrusted`, and a `.vsix` with no `.sigzip` beside it `package.signature.missing`. Checked on a real extension (redhat.vscode-yaml 1.15.0, signed by Microsoft's Visual Studio Marketplace certificate), whose signer sends the signed attributes unsorted: the CMS reader re-sorts them, as DER requires.
+
 Not done:
 
-* Marketplace signatures (`.signature.p7s` in a separate `.sigzip`) are not verified, for the same reason as NuGet's ([29.6](29-more-ecosystems.md)).
 * Engine and build ranges are recorded, not compared with the high side's editor version. A `runtime`-style compatibility rule could do that when the site states its versions.
 * Visual Studio (`.vsix` with `extension.vsixmanifest` only), Eclipse plugins and Neovim plugins are inventoried, not identified.

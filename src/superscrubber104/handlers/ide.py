@@ -32,6 +32,7 @@ from superscrubber104.core.model import (
     Subject,
     ToolRef,
 )
+from superscrubber104.handlers import vsixsign
 from superscrubber104.handlers.common import (
     TooLarge,
     full_path,
@@ -60,6 +61,8 @@ _PLATFORM_MODULES = re.compile(r"^(com\.intellij\.modules\.|com\.intellij$)")
 def _kind(view: ArtifactView) -> str | None:
     name = name_of(view.ref)
     path = full_path(view.ref)
+    if name.lower().endswith(".vsix") and view.head(4) == b"PK\x03\x04":
+        return "ide.vsix"  # the package as a whole: its Marketplace signature
     if name == "package.json":  # any size: one too large to read is a recorded gap
         head = view.head(1 << 16)
         if b'"engines"' in head and b'"vscode"' in head and b'"publisher"' in head:
@@ -76,14 +79,20 @@ def _kind(view: ArtifactView) -> str | None:
 class IdeExtensionHandler:
     name = "ide"
     version = "1"
-    kinds = frozenset({"ide.vscode-extension", "ide.jetbrains-plugin"})
+    kinds = frozenset({"ide.vscode-extension", "ide.jetbrains-plugin", "ide.vsix"})
 
     def detect(self, artifact: ArtifactView) -> Detection | None:
         kind = _kind(artifact)
         return Detection(kind, 80) if kind else None
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
-        if _kind(artifact) == "ide.vscode-extension":
+        kind = _kind(artifact)
+        if kind == "ide.vsix":
+            checked = vsixsign.record(artifact, ctx, TOOL)
+            return Inspection(
+                kind="ide.vsix", verifications={artifact.ref: checked} if checked else {}
+            )
+        if kind == "ide.vscode-extension":
             return self._vscode(artifact, ctx)
         return self._jetbrains(artifact, ctx)
 
