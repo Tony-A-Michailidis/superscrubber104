@@ -62,7 +62,7 @@ WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
 WARN            not assessed: malware.detected  [f6490e189d646738]
                 bundle: the check did not run: no malware scanner is configured (plugins.clamav)
 ...
-83 of 214 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 7 warn, 0 allowed
+84 of 215 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 8 warn, 0 allowed
 verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
 ```
 
@@ -82,17 +82,20 @@ The demo exits 0 only when everything happens as described, and the test suite r
 
 ## A real delivery
 
-The demo's files are synthetic. superscrubber104 has also been tried on 3.5 GB of real, public projects: the [private-gpt](https://github.com/zylon-ai/private-gpt) RAG application, the [MCP reference servers](https://github.com/modelcontextprotocol/servers) and a client configuration that starts them, three Hugging Face models with every format their repositories publish, a small client with hash-pinned wheels, and the `python:3.12-slim` image. It inspected 1,800 files and 5,645 archive members in 27 seconds and blocked the delivery for 19 reasons, each one real:
+The demo's files are synthetic. superscrubber104 has also been tried on 3.5 GB of real, public projects: the [private-gpt](https://github.com/zylon-ai/private-gpt) RAG application, the [MCP reference servers](https://github.com/modelcontextprotocol/servers) and a client configuration that starts them, three Hugging Face models with every format their repositories publish, a small client with hash-pinned wheels, and the `python:3.12-slim` image. It inspected 1,800 files and 5,645 archive members in 53 seconds and blocked the delivery for 206 reasons. 184 are absolute symbolic links in the image's root filesystem, which a tool that extracts the layers would follow onto the host; they keep their severity, marked as being in a root filesystem, for the site's policy to weigh. The other 22 are each a reason the delivery could not work offline as it stands:
 
 | Blockers | Why |
 |---|---|
-| 2 × `mcp.server.runtime-fetch` | `uvx` and `npx` download the MCP servers when they start |
-| 5 × `*.environment.unresolvable` | private-gpt, three Python MCP servers and the npm workspace arrived without their packages |
 | 8 × `offline.endpoint.cloud-ai` | private-gpt defaults to `api.openai.com` |
+| 6 × `*.environment.unresolvable` | private-gpt, three Python MCP servers and the npm workspace arrived without their packages |
+| 4 × `mcp.server.capability` (shell) | the MCP repository's release scripts start processes |
+| 2 × `mcp.server.runtime-fetch` | `uvx` and `npx` download the MCP servers when they start |
 | 1 × `model.pickle.unknown-import` | a model's `training_args.bin` is a pickle importing training classes, which inference does not need |
-| 3 × `mcp.server.capability` (shell) | the MCP repository's release scripts start processes |
+| 1 × `secret.detected` | a string shaped like an AWS access key id in one of private-gpt's tests |
 
-The first run also reported findings that were superscrubber104's mistakes: a multi-platform image saved for one platform was called incomplete, coreutils' `sha256sum` was taken for a checksum list, an application's `skills` package for agent skills. Each was fixed with a regression test built from the real layout. [The full account](examples/demo/real-delivery.md) and [the report itself](examples/demo/real-delivery-report.pdf) (PDF) are in `examples/demo/`.
+With every scanner (ClamAV, Trivy, Semgrep, Bandit, SkillSpector, the KEV feed and the offline OSV match) it took 51 minutes. The OSV match found 655 advisories, 544 of them on packages private-gpt's lockfile declares but the delivery does not hold, which no other scanner sees; two are in CISA's catalogue of exploited vulnerabilities.
+
+The trials also found superscrubber104's own mistakes: a multi-platform image saved for one platform was called incomplete, coreutils' `sha256sum` was taken for a checksum list, an application's `skills` package for agent skills, and the Debian packages in an image were left unmatched against OSV because their versions do not name their release. Each was fixed with a regression test built from the real layout. [The full account](examples/demo/real-delivery.md) and [the first run's report](examples/demo/real-delivery-report.pdf) (PDF) are in `examples/demo/`.
 
 A second, smaller trial is pinned so that anyone can repeat it: [examples/ai-trial/](examples/ai-trial/README.md) builds a delivery from DistilBERT in five formats, its dataset and the official MCP servers, then inspects, packs and verifies it in about two minutes.
 
@@ -114,7 +117,7 @@ BLOCK           model.pickle.unknown-import  [3f930721fb6da0fb]
                 hint: add trusted classes to the policy's 'pickle-globals' allowlist
                 approvals: 0 of 2 required
 ...
-32 of 214 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 37 warn, 0 allowed
+32 of 215 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 37 warn, 0 allowed
 verdict: BLOCKED - a policy blocker stands; it can be overridden by an approval quorum
 ```
 
@@ -187,7 +190,7 @@ WARN            not assessed: malware.detected  [f6490e189d646738]
 WARN            not assessed: replay.bundle.expired  [0d542c3bfff6f26f]
                 bundle: the check did not run: the policy does not set transfer.maxBundleAge
 ...
-32 of 214 rules exercised, 36 checks passed; findings: 0 block, 0 need approval, 4 warn, 0 allowed
+32 of 215 rules exercised, 36 checks passed; findings: 0 block, 0 need approval, 4 warn, 0 allowed
 verdict: PASSED
 $ superscrubber104 report import -f html -o import/report.html
 ```
@@ -271,7 +274,7 @@ superscrubber104 is pre-alpha: every command works end to end and is tested, but
 
 * [bundles and verification](docs/design/18-bundle-and-verification.md) (18.8), [volumes and deltas](docs/design/26-volumes-and-deltas.md) (26.4), [reports](docs/design/25-reports-and-controls.md) (25.6);
 * [model packages](docs/design/19-model-packages.md) (19.5), [signatures and evaluation](docs/design/24-signatures-and-eval.md) (24.3), [data and knowledge](docs/design/22-data-and-knowledge.md) (22.5), [offline readiness](docs/design/23-offline-and-runtime.md) (23.6);
-* [agents, containers and packages](docs/design/20-software-and-agents.md) (20.8), [scanners](docs/design/21-scanners-and-basics.md) (21.4): ClamAV, Trivy, Semgrep, Bandit and the KEV feed have been run for real once, on [the real delivery](examples/demo/real-delivery.md#with-real-scanners); qemu-img and osslsigncode only against stand-ins;
+* [agents, containers and packages](docs/design/20-software-and-agents.md) (20.8), [scanners](docs/design/21-scanners-and-basics.md) (21.4): ClamAV, Trivy, Semgrep, Bandit, SkillSpector, the KEV feed and the OSV match have been run for real on [the real delivery](examples/demo/real-delivery.md#with-every-scanner); qemu-img and osslsigncode only against stand-ins;
 * [vendor trust](docs/design/27-vendor-trust.md) (27.7), [mirrors](docs/design/28-package-mirrors.md) (28.5), [more ecosystems](docs/design/29-more-ecosystems.md) (29.6), [infrastructure code](docs/design/30-infrastructure-code.md) (30.5), [IDE extensions](docs/design/31-ide-extensions.md) (31.3);
 * [VM images](docs/design/32-vm-images.md) (32.6), [patching](docs/design/33-patching-and-feeds.md) (33.6), [staging](docs/design/34-staging.md) (34.4), [Zarf and Hauler](docs/design/35-zarf-and-hauler.md) (35.5 and 35.6).
 

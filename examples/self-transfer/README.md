@@ -35,38 +35,38 @@ From a run on AlmaLinux 10 (WSL), with Python 3.12. The high side runs inside `u
 == 2. Low side: build the delivery (superscrubber104 and the wheels it depends on) ==
 cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
 click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
-cryptography==50.0.2 --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079
+cryptography==51.0.0 --hash=sha256:f757462a434cacd8ce84f669b6ff375bf4dcf15588bbba66fa8fd0ddb8b6483d
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
-superscrubber104==0.1.0 --hash=sha256:09f15d8e8d00956b3eae207bb1af1f225d4e0e7c6dd243a4cfb7a5ddf8296412
-SHA256SUMS digest, to send out of band: b7c03557827c879ea781b24afc9a7e5aa11b9136a398d4ac92b3d1f3d2e78a07
+superscrubber104==0.2.0 --hash=sha256:a0d9f9a2bc94a723f49cfa2b0bb35580953343e613183cf524f924152f6abc8e
+SHA256SUMS digest, to send out of band: 2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
 
 == 4. Low side: superscrubber104 packs itself ==
-36 of 214 rules exercised, 4712 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
+37 of 215 rules exercised, 4825 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
 verdict: PASSED
-manifest: sha256:7e5cb44f02a5ad32d67e90e001c263adffd86eacb1f7d12de274b076d654cec0
-bundle:   bundle (signed by ed25519:3deace72f872af71cbcabf55402ffacdf57cd69bb03bc6a307f44a00ca8e3a2a)
+manifest: sha256:956298ade8ba0ede77f8d4062a2b82cad4d0aa8208688cb66704b17f8bd9cd64
+bundle:   bundle (signed by ed25519:089b03decd6c8ed77f308196d4d0ffd3f44987afbd11f393fbfc9901080e032d)
 [pack exit 0]
 
 == 6. High side, with no network ==
 no network: pypi.org cannot be reached
 
 -- 6a. check the first crossing with standard tools --
-expected: b7c03557827c879ea781b24afc9a7e5aa11b9136a398d4ac92b3d1f3d2e78a07
-actual:   b7c03557827c879ea781b24afc9a7e5aa11b9136a398d4ac92b3d1f3d2e78a07
+expected: 2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
+actual:   2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
 every file matches SHA256SUMS
 
 -- 6b. install from the bundle, offline, every wheel checked against its hash --
-superscrubber104, version 0.1.0
+superscrubber104, version 0.2.0
 
 -- 6c. the installed superscrubber104 verifies the signed bundle it came in --
-52 of 214 rules exercised, 4746 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
+53 of 215 rules exercised, 4859 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
 verdict: PASSED
 [verify exit 0]
 
 == 7. The same media, altered in transit: the first-crossing checks refuse it ==
-appended one byte to wheels/cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl
-wheels/cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl: FAILED
+appended one byte to wheels/cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl
+wheels/cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl: FAILED
 sha256sum: WARNING: 1 computed checksum did NOT match
 ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE. If you have updated the package versions, please update the hashes. Otherwise, examine the package contents carefully; someone may have tampered with them.
 pip refused the altered wheel; nothing was installed
@@ -75,8 +75,8 @@ pip refused the altered wheel; nothing was installed
 The 45 warnings are all recorded in the evidence; nothing is lowered or left out:
 
 * 38 are the external hosts the packages' code names (`origin: third-party package`), listed for the reader.
-* 3 are the scanners this example does not configure (malware, vulnerabilities, static analysis), recorded as not assessed. A real crossing configures them on the low side, as [docs/scanners.md](../../docs/scanners.md) describes, and carries the scanners and their databases across the same way.
-* 4 are accepted by the site's own rules in both policies, each as narrow as the finding it accepts: superscrubber104's offline check naming the download it looks for (`ollama pull`, twice), a constant in `cryptography`'s OID table shaped like a password assignment and marked a placeholder, and the OpenSSH key header `cryptography`'s parser looks for, a constant with no key body. Without those rules the bundle blocks on the key header and needs three approvals; the policy's digest is in the evidence either way.
+* 4 are the scanners and data this example does not configure (malware, vulnerabilities, the OSV copy, static analysis), recorded as not assessed. A real crossing configures them on the low side, as [docs/scanners.md](../../docs/scanners.md) describes, and carries the scanners and their databases across the same way.
+* 3 are accepted by the site's own rules in both policies, each as narrow as the finding it accepts: superscrubber104's offline check naming the download it looks for (`ollama pull`, twice), and the OpenSSH key header `cryptography`'s parser looks for, a constant with no key body. A fourth rule accepts a constant in `cryptography`'s OID table shaped like a password assignment; `cryptography` 50 had it, 51 does not. Without those rules the bundle blocks on the key header and needs approvals; the policy's digest is in the evidence either way.
 
 Before the zero-trust audit of 2026-11-29 the bundle also blocked on superscrubber104's own source: a comment in its secrets check quoted AWS's documented example key, which an "example" filter used to hide. The comment no longer quotes it; the repository holds no credential-shaped string at all.
 

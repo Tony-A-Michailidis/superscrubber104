@@ -33,5 +33,5 @@ Every run passed with the same findings: one licence approval (the default polic
 ## Limits
 
 * One machine, one run of each; times will vary with the disk and the cache. Run it on the machine that will do the transfer.
-* No scanners: ClamAV and Trivy add their own time, which for ClamAV is roughly that of reading every byte again (13 minutes for 3.3 GB in [the real delivery](../demo/real-delivery.md#with-real-scanners)).
+* No scanners: ClamAV and Trivy add their own time, which for ClamAV is roughly that of reading every byte again (13 minutes for 3.3 GB in [the real delivery](../demo/real-delivery.md#with-every-scanner)).
 * `pack --link` hard-links the files; without it, `pack` also copies every byte into the bundle.

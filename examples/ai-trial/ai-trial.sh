@@ -80,10 +80,30 @@ ss request show request.yaml --delivery delivery | tail -1
 echo "[show exit ${PIPESTATUS[0]}]"
 
 step "5. Pack, then verify as the receiving side"
-ss keygen -o keys --name pack --holder build-pipeline > /dev/null 2>&1
+ss keygen -o keys --name pack --holder build-pipeline > keygen.txt 2>&1
+# The receiving side pins the packing key in its policy (a key given with --pubkey alone is
+# trust.signer.unpinned, which blocks). Otherwise the default policy.
+KEY_ID="$(sed -n 's/^ *key id: //p' keygen.txt)"
+KEY_SHA="$("$PYTHON" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' keys/pack.pub)"
+cat > policy.yaml <<EOF
+apiVersion: superscrubber104/v1alpha1
+kind: Policy
+metadata:
+  name: ai-trial-high-side
+  version: "1"
+identity:
+  enclave: enclave-b
+trust:
+  signers:
+    - keyId: "$KEY_ID"
+      publicKey: keys/pack.pub
+      sha256: "$KEY_SHA"
+      holder: build-pipeline
+      roles: [pack]
+EOF
 ss pack delivery --request request.yaml --key keys/pack.key -o bundle --link > pack.txt
 echo "[pack exit $?]"
-ss verify bundle --pubkey keys/pack.pub --state state --out import > verify.txt
+ss verify bundle --policy policy.yaml --state state --out import > verify.txt
 echo "[verify exit $?]"
 summary verify.txt
 ss report import -f html -o import/report.html > /dev/null

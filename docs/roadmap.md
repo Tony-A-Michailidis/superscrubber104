@@ -164,19 +164,13 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | 2: controls as code | Control-mapped gap reports for coding-agent setups on workstations and repositories, with the same policy and evidence model |
 | 3: MCP policy gateway | Runtime enforcement between agents and their tool servers: a rule written once is enforced at the gate, on the workstation and at run time |
 
-## Zero-trust audit: still open (2026-11-29)
+## Zero-trust audit (2026-11-29)
 
-Nothing is to be skipped, lowered or left unknown. These remain from the audit of that day:
-
-| Item | Today |
-|---|---|
-| [The first real delivery](../examples/demo/real-delivery.md) re-written with the zero-trust numbers | numbers predate the audit |
+Every item the audit left open is done; nothing is to be skipped, lowered or left unknown, and anything found later is added here.
 
 ## Upkeep
 
 * Keep the "known limits" of the design documents in step with what is built, as each item here is done.
-* Release 0.2.0: the changelog's Unreleased section holds the request commands, Zarf completeness, the SkillSpector plugin and the noise fixes from the second trial.
-* Re-run [the first real delivery](../examples/demo/real-delivery.md) with the current code; its numbers predate many fixes.
 * Add the scanners, SkillSpector included, to the pinned [ai-trial](../examples/ai-trial/README.md) run, as a standing benchmark.
 
 ## Local setup and account housekeeping
