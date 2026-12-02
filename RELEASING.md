@@ -8,8 +8,8 @@
 4. Tag the commit and push the tag:
 
    ```console
-   $ git tag -a v0.1.0 -m "superscrubber104 0.1.0"
-   $ git push origin v0.1.0
+   $ git tag -a v0.2.0 -m "superscrubber104 0.2.0"
+   $ git push origin v0.2.0
    ```
 
 The [release workflow](.github/workflows/release.yml) then runs the tests again, checks that the tag matches `__version__` and that the changelog has a section for it, builds the wheel and the sdist, and publishes a GitHub release with:
