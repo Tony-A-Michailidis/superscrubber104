@@ -100,6 +100,11 @@ def test_osv_range_rules() -> None:
     git_only = (("GIT", (("introduced", "abc"), ("fixed", "def"))),)
     assert affects(_entry(git_only), "1.0")[0] is None  # cannot tell, never "not affected"
     assert affects(_entry(two_windows), "garbage")[0] is None
+    # A listed version that cannot be ordered does not undo what the ranges decide (seen on
+    # ipython 9.10, whose advisories list historic versions PEP 440 cannot read).
+    listed_odd = ("rel-0.8.4", "0.9")
+    assert affects(_entry(two_windows, versions=listed_odd), "1.5")[0] is False
+    assert affects(_entry(versions=listed_odd), "1.5")[0] is None  # the list alone cannot say
 
 
 def test_purls_name_their_osv_package() -> None:
@@ -236,6 +241,40 @@ def test_an_ecosystem_is_covered_only_by_its_own_export(tmp_path: Path) -> None:
     gaps = [str(f.not_assessed_reason) for f in advisory if f.result is Result.NOT_ASSESSED]
     assert any("holds no npm advisories" in g for g in gaps)
     assert "GHSA-1111-2222-3333" not in {f.attributes.get("id") for f in advisory}
+
+
+def test_a_root_filesystem_names_the_release_of_its_packages(tmp_path: Path) -> None:
+    """dpkg versions rarely name their Debian release (``8.0-1``); the root filesystem's
+    os-release does. Seen on python:3.12-slim, whose 246 packages were all recorded gaps."""
+    record = _record(
+        "DEBIAN-CVE-2026-1",
+        "Debian:13",
+        "curl",
+        affected={
+            "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "8.1-1"}]}]
+        },
+    )
+    files = {"Debian/all.zip": _export([record])}
+    write(tmp_path / "osv", files)
+    policy = f"plugins:\n  osv:\n    database: {(tmp_path / 'osv').as_posix()}\n"
+    status = "Package: curl\nStatus: install ok installed\nArchitecture: amd64\nVersion: 8.0-1\n"
+    delivery = write(
+        tmp_path / "d",
+        {
+            "rootfs/etc/os-release": 'ID=debian\nVERSION_ID="13"\n',
+            "rootfs/var/lib/dpkg/status": status,
+            "other/var/lib/dpkg/status": status,  # no os-release around it: still a gap
+        },
+    )
+    found = findings_of(inspect(delivery, policy_yaml=policy, plugins=True))
+    advisory = found.get("vuln.component.advisory", [])
+    [hit] = [f for f in advisory if f.result is Result.FAIL]
+    assert hit.subject.artifact is not None and hit.subject.artifact.path.startswith("rootfs/")
+    assert hit.detail["ecosystem"] == "Debian:13"
+    gaps = [f for f in advisory if f.result is Result.NOT_ASSESSED]
+    assert [g.subject.artifact.path for g in gaps if g.subject.artifact] == [
+        "other/var/lib/dpkg/status"
+    ]
 
 
 def test_without_a_copy_the_gap_is_recorded(tmp_path: Path) -> None:

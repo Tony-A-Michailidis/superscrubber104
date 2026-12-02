@@ -355,16 +355,18 @@ def affects(entry: Entry, version: str) -> tuple[bool | None, list[str]]:
     """Whether the entry covers ``version`` (None: cannot tell), and the fixed versions it names."""
     kind = kind_of(entry.ecosystem)
     fixed = sorted({v for _, events in entry.ranges for k, v in events if k == "fixed"})
-    unknown = False
     if kind is None:
         return None, fixed
+    # Listed versions match by equality only: one that cannot be ordered is not this version
+    # unless it is the same text, but it leaves the list unable to say "not affected" on its own.
+    listed_unknown = False
     for listed in entry.versions:
         try:
             if listed == version or compare(kind, listed, version) == 0:
                 return True, fixed
         except Unorderable:
-            unknown = True
-    placed = False
+            listed_unknown = True
+    placed = range_unknown = False
     for range_type, events in entry.ranges:
         if range_type not in ("ECOSYSTEM", "SEMVER"):
             continue
@@ -374,10 +376,14 @@ def affects(entry: Entry, version: str) -> tuple[bool | None, list[str]]:
                 return True, fixed
             placed = True
         except Unorderable:
-            unknown = True
-    if unknown or (not placed and not entry.versions and entry.ranges):
-        return None, fixed  # only GIT ranges, or versions that cannot be ordered
-    return False, fixed
+            range_unknown = True
+    if range_unknown:
+        return None, fixed  # a range this version cannot be placed against
+    if placed:
+        return False, fixed  # every range placed it outside
+    if entry.versions and not listed_unknown:
+        return False, fixed  # a complete list that does not name it
+    return None, fixed  # only GIT ranges, or nothing this version can be placed against
 
 
 def _in_range(kind: str, events: tuple[tuple[str, str], ...], version: str) -> bool:

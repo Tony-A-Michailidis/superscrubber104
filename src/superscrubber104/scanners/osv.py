@@ -22,12 +22,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from superscrubber104.core.interfaces import Context
-from superscrubber104.core.model import Analysis, Severity, Subject
+from superscrubber104.core.model import (
+    Analysis,
+    ArtifactRef,
+    ComponentType,
+    Severity,
+    Subject,
+)
 from superscrubber104.core.policy import PluginPolicy
 from superscrubber104.feeds.osv_match import (
     Copy,
     CopyError,
     Entry,
+    Package,
     affects,
     files_of,
     in_scope,
@@ -57,9 +64,73 @@ class _Place:
     subject: Subject
     how: str  # "delivered" or "declared"
     also_in: tuple[str, ...] = ()
+    releases: tuple[str, ...] = ()  # the OSV ecosystems the root filesystem around it names
+
+
+# Where a root filesystem's package database or release file sits, below its root.
+_ROOTED = (
+    "etc/os-release",
+    "usr/lib/os-release",
+    "var/lib/dpkg/status",
+    "lib/apk/db/installed",
+    "var/lib/rpm/rpmdb.sqlite",
+    "usr/lib/sysimage/rpm/rpmdb.sqlite",
+    "var/lib/rpm/Packages",
+)
+
+
+def _release(identifier: str, version: str) -> tuple[str, str] | None:
+    """(package type, OSV ecosystem) for an os-release ID and VERSION_ID."""
+    major = version.split(".")[0]
+    names = {
+        "debian": ("deb", f"Debian:{major}"),
+        "ubuntu": ("deb", f"Ubuntu:{version}"),
+        "almalinux": ("rpm", f"AlmaLinux:{major}"),
+        "rocky": ("rpm", f"Rocky Linux:{major}"),
+        "alpine": ("apk", "Alpine:v" + ".".join(version.split(".")[:2])),
+    }
+    return names.get(identifier.lower())
+
+
+def _scopes(ref: ArtifactRef) -> list[tuple[str, ...]]:
+    """The places a file sits in, innermost first: its root filesystem (the folder or layer it is
+    rooted in), then each archive around it (an image's other layers, then the image)."""
+    parts = (ref.path, *ref.member)
+    last = parts[-1]
+    root = next((last[: -len(r)] for r in _ROOTED if last.endswith(r)), last.rpartition("/")[0])
+    return [(*parts[:-1], root), *(parts[:i] for i in range(len(parts) - 1, 0, -1))]
+
+
+def _release_map(analysis: Analysis) -> dict[tuple[str, ...], set[tuple[str, str]]]:
+    """For each place, the (package type, OSV ecosystem) its os-release files name."""
+    found: dict[tuple[str, ...], set[tuple[str, str]]] = {}
+    for component in analysis.components:
+        if component.type is not ComponentType.OPERATING_SYSTEM or not component.version:
+            continue
+        release = _release(component.name, component.version)
+        if release is None:
+            continue
+        for ref in component.evidence:
+            for scope in _scopes(ref):
+                found.setdefault(scope, set()).add(release)
+    return found
+
+
+def _releases_for(
+    purl: str, refs: tuple[ArtifactRef, ...], releases: dict[tuple[str, ...], set[tuple[str, str]]]
+) -> tuple[str, ...]:
+    """The releases named nearest a distribution package that does not name its own."""
+    kind = purl[4:].split("/", 1)[0]
+    for ref in refs:
+        for scope in _scopes(ref):
+            named = sorted(e for t, e in releases.get(scope, set()) if t == kind)
+            if named:
+                return tuple(named)
+    return ()
 
 
 def _places(analysis: Analysis) -> Iterator[_Place]:
+    releases = _release_map(analysis)
     for component in analysis.components:
         if not in_scope(component.purl):
             continue
@@ -70,7 +141,10 @@ def _places(analysis: Analysis) -> Iterator[_Place]:
         else:
             subject = Subject.of_component(component.bom_ref)
         also = tuple(r.display for r in component.evidence[1:20])
-        yield _Place(component.purl, subject, "delivered", also)
+        named: tuple[str, ...] = ()
+        if package_of(component.purl).ecosystem is None:
+            named = _releases_for(component.purl, component.evidence, releases)
+        yield _Place(component.purl, subject, "delivered", also, named)
     for unit in analysis.units:
         declared = unit.attributes.get("declared")
         for purl in declared if isinstance(declared, list) else []:
@@ -142,6 +216,15 @@ class OsvCopy:
     def _match(self, place: _Place, copy: Copy, ready: Ready, ctx: Context) -> int:
         """Records what the copy says about one package; 1 when it is clean."""
         package = package_of(place.purl)
+        if package.ecosystem is None and len(place.releases) == 1:
+            # The root filesystem it was installed in names its release (os-release).
+            package = Package(place.releases[0], package.name, package.version)
+        elif package.ecosystem is None and place.releases:
+            names = ", ".join(place.releases)
+            self._gap(
+                place, ctx, ready, f"the root filesystem around it names several releases: {names}"
+            )
+            return 0
         if package.ecosystem is None:
             self._gap(place, ctx, ready, package.why_not or "no OSV ecosystem")
             return 0
@@ -160,6 +243,7 @@ class OsvCopy:
             elif hit:
                 matched += 1
                 self._finding(place, package.name, package.version, entry, fixed, ctx, ready)
+
         if unknown:
             kind = kind_of(package.ecosystem) or "unknown"
             self._gap(
