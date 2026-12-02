@@ -11,7 +11,7 @@ Developers on the high side need their editors and AI coding assistants. Extensi
 | VS Code (and Open VSX builds such as VSCodium) | a `package.json` with `engines.vscode` and `publisher`: inside a `.vsix` (`extension/package.json`, found as an archive member) or in an unpacked extension directory (`~/.vscode/extensions/<id>-<version>/`) | `publisher.name` (lower case), `version` |
 | JetBrains IDEs | `META-INF/plugin.xml` with `<idea-plugin>`: inside the plugin jar, itself usually inside the plugin zip | `<id>` (or `<name>`), `<version>`, `<vendor>` |
 
-Native binaries in either are inspected by the executables handler like any other archive member ([21](21-scanners-and-basics.md)). Their JavaScript and Java are third-party code: the secret and offline checks see it, marked `origin: third-party package`, and static analysis scans it one level inside the extension's archive.
+Native binaries in either are inspected by the executables handler like any other archive member ([21](21-scanners-and-basics.md)). Their JavaScript and Java are third-party code: the secret and offline checks see it, marked `origin: third-party package`, and static analysis scans it inside the extension's archive.
 
 ## 31.2 Checks
 

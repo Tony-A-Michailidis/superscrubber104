@@ -725,35 +725,40 @@ def test_scanner_errors_name_no_folder_of_the_operator(tmp_path: Path) -> None:
     assert str(Path.home()) not in message and Path.home().as_posix() not in message
 
 
-def test_source_in_a_nested_archive_is_a_gap(
+def test_source_in_nested_archives_is_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One level inside an archive is extracted and scanned; deeper is a recorded gap."""
+    """Archives inside archives, an image's layers included, are written out once each and the
+    source in them is scanned and reported on its full member path."""
     import io
     import zipfile
+
+    from tests.software_fixtures import docker_archive
 
     tools = FakeTools(monkeypatch)
     tools.handlers["semgrep"] = _semgrep
     tools.handlers["bandit"] = _bandit
+    deepest = io.BytesIO()
+    with zipfile.ZipFile(deepest, "w") as archive:
+        archive.writestr("deep/run.py", "import os\n")
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w") as archive:
-        archive.writestr("deep/run.py", "import os\n")
+        archive.writestr("deepest.zip", deepest.getvalue())
     outer = io.BytesIO()
     with zipfile.ZipFile(outer, "w") as archive:
         archive.writestr("inner.zip", inner.getvalue())
         archive.writestr("top/run.py", "import os\n")
-    root = write(tmp_path / "d", {"bundle.zip": outer.getvalue()})
+    image = docker_archive([{"etc/os-release": "ID=debian\n", "app/serve.py": "import os\n"}])
+    root = write(tmp_path / "d", {"bundle.zip": outer.getvalue(), "images/app.tar": image})
     result = inspect(root, policy_yaml=_sast_policy(tmp_path / "tools"), plugins=True)
     found = findings_of(result)["sast.finding"]
-    scanned = {f.subject.display for f in found if f.result is Result.FAIL}
-    assert "bundle.zip!/top/run.py#line 1" in scanned
-    gaps = {
-        f.subject.display: str(f.not_assessed_reason)
-        for f in found
-        if f.result is Result.NOT_ASSESSED
-    }
-    assert "1 source file(s) in a nested archive" in gaps["bundle.zip"]
-    assert "bundle.zip!/inner.zip!/deep/run.py" in gaps["bundle.zip"]
+    scanned = {f.subject.display.split("#")[0] for f in found if f.result is Result.FAIL}
+    assert {
+        "bundle.zip!/top/run.py",
+        "bundle.zip!/inner.zip!/deepest.zip!/deep/run.py",  # three archives deep
+    } <= scanned
+    assert any(d.startswith("images/app.tar!/") and d.endswith("app/serve.py") for d in scanned)
+    assert [f for f in found if f.result is Result.NOT_ASSESSED] == []
 
 
 def test_trivy_scans_a_root_filesystem_inside_an_archive(
@@ -792,6 +797,54 @@ def test_trivy_scans_a_root_filesystem_inside_an_archive(
     root = write(tmp_path / "d", {"system/rootfs.tar": out.getvalue()})
     result = inspect(root, policy_yaml=_trivy_policy(tmp_path / "tools"), plugins=True)
     assert seen["files"] == ["etc/os-release", "var/lib/dpkg/status"]  # only what Trivy reads
+    gaps = [
+        f
+        for f in result.assessment.findings
+        if f.rule == "vuln.component.known"
+        and f.result is Result.NOT_ASSESSED
+        and "root filesystem" in str(f.not_assessed_reason)
+    ]
+    assert gaps == []
+
+
+def test_trivy_scans_a_root_filesystem_nested_in_archives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rootfs tarball inside a zip: the zip's member is written out, then its package
+    databases are copied out and scanned, as one level inside is."""
+    import io
+    import tarfile
+    import zipfile
+
+    seen: dict[str, list[str]] = {}
+    trivy = _trivy()
+
+    def recording(args: Sequence[str]) -> Completed:
+        if args and args[0] == "rootfs":
+            folder = Path(args[1])
+            seen["files"] = sorted(
+                p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
+            )
+        return trivy(args)
+
+    tools = FakeTools(monkeypatch)
+    tools.handlers["trivy"] = recording
+    rootfs = io.BytesIO()
+    with tarfile.open(fileobj=rootfs, mode="w") as archive:
+        for name, data in {
+            "etc/os-release": b'ID=debian\nVERSION_ID="12"\n',
+            "var/lib/dpkg/status": b"Package: openssl\nStatus: install ok installed\n"
+            b"Version: 3.0.14-1\n\n",
+        }.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as packed:
+        packed.writestr("system/rootfs.tar", rootfs.getvalue())
+    root = write(tmp_path / "d", {"delivery.zip": outer.getvalue()})
+    result = inspect(root, policy_yaml=_trivy_policy(tmp_path / "tools"), plugins=True)
+    assert seen["files"] == ["etc/os-release", "var/lib/dpkg/status"]
     gaps = [
         f
         for f in result.assessment.findings

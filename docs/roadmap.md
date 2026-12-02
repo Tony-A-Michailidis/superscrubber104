@@ -171,8 +171,6 @@ Nothing is to be skipped, lowered or left unknown. These remain from the audit o
 
 | Item | Today |
 |---|---|
-| Source code in nested archives (an image's layers), for static analysis | one level inside an archive is extracted and scanned; deeper is one recorded gap per archive |
-| A root filesystem in a nested archive, for Trivy | one level inside an archive is scanned from its package databases; deeper is a recorded gap |
 | VSIX signatures (CMS); NuGet repository countersignatures and timestamps | recorded, not verified; jar and NuGet primary signatures are verified |
 | Capability patterns and tool-description extraction for MCP servers in Go, Java, Kotlin, C# and Rust | the servers are recognised; both checks are recorded as not assessed |
 | SkillSpector's OSV lookup | needs a network; its built-in list only |

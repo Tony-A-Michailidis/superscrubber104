@@ -32,7 +32,7 @@ PROVIDED = {
     "RA-5": "Vulnerability findings from a pinned scanner and database, with database age and "
     "CISA KEV marking.",
     "SA-11": "Static analysis of every source file, third-party code and archive members included "
-    "(nested archives are recorded as not assessed); evaluation sets and behavioural comparison.",
+    "at any depth; evaluation sets and behavioural comparison.",
     "SA-22": "Scanner versions and minimum versions; runtime components and compatibility.",
     "SC-28": "Encrypted disk images are reported: nothing inside them can be inspected, and the "
     "key must cross separately.",

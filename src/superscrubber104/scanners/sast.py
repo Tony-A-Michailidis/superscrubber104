@@ -4,8 +4,9 @@ What is scanned is all source on disk: the delivery's own files, scripts, agent 
 MCP servers and clients, model custom code (``modeling_*.py``) and third-party code in
 ``site-packages``, ``node_modules`` and virtual environments too, whose findings carry
 ``origin: third-party package`` for the policy to weigh. A tampered library is exactly where a
-payload would hide. Source one level inside an archive is extracted into the scanner's private
-working directory and scanned there; deeper, or what cannot be extracted, is not assessed.
+payload would hide. Source inside archives, at any depth (an image's layers included), is
+extracted into the scanner's private working directory and scanned there; what cannot be
+extracted is not assessed, with the reason.
 
 Semgrep is given only local rules, from the pinned rules directory, with metrics and the version
 check off; it never fetches rules from a registry. Bandit uses its built-in tests.
@@ -19,7 +20,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import ClassVar
 
-from superscrubber104.archive import ARCHIVE_ERRORS, capped, iter_members
+from superscrubber104.archive import ARCHIVE_ERRORS, Spool, capped, iter_members
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, ArtifactRef, Severity, Subject
 from superscrubber104.core.paths import check_member_name
@@ -72,6 +73,7 @@ def archived_source(analysis: Analysis) -> list[str]:
 
 
 _MEMBER_LIMIT = 64 << 20  # one source file, extracted for scanning
+_NESTED_LIMIT = 64 << 30  # one nested archive (an image layer), written out to reach inside
 _SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
@@ -81,53 +83,43 @@ def extract_archived_source(
     workdir: Path,
     suffixes: tuple[str, ...] | None = None,
 ) -> tuple[list[Target], list[tuple[str, str]]]:
-    """Source files one level inside top-level archives, copied into the scanner's private
+    """Source files inside top-level archives, at any depth, copied into the scanner's private
     working directory so that it can read them, as targets that name their archive member.
 
-    Returns (targets, gaps): every source file that could not be extracted (in a nested
-    archive, too large, unreadable, encrypted, missing) is a gap, ``(path, reason)``, never
-    left out. Names are made safe; members are read through a size cap; nothing is run.
+    Nested archives (an image's layers, a zip in a zip) are written out once each by a
+    ``Spool``. Returns (targets, gaps): every source file that could not be extracted (too large,
+    unreadable, encrypted, missing) is a gap, ``(path, reason)``, never left out. Names are made
+    safe; members are read through a size cap; nothing is run.
     """
     by_path = {t.ref.path: t for t in targets}
-    wanted: dict[str, set[str]] = {}
+    wanted: dict[tuple[str, tuple[str, ...]], set[str]] = {}
     gaps: list[tuple[str, str]] = []
-    nested: dict[str, list[str]] = {}
     for artifact in analysis.artifacts:
         ref = artifact.ref
         if not ref.member or not _is_source(artifact.kinds):
             continue
         if suffixes and not ref.member[-1].lower().endswith(suffixes):
             continue
-        if len(ref.member) > 1:  # one gap per archive, with the count and a sample
-            nested.setdefault(ref.path, []).append(ref.display)
-            continue
-        wanted.setdefault(ref.path, set()).add(ref.member[0])
-    for path, listed in sorted(nested.items()):
-        sample = ", ".join(sorted(listed)[:3])
-        gaps.append(
-            (
-                path,
-                f"{len(listed)} source file(s) in a nested archive are not extracted for "
-                f"scanning, such as {sample}"[:300],
-            )
-        )
+        wanted.setdefault((ref.path, ref.member[:-1]), set()).add(ref.member[-1])
+    spool = Spool(workdir / "spool", _NESTED_LIMIT)
     out: list[Target] = []
-    for index, (path, names) in enumerate(sorted(wanted.items())):
+    for index, ((path, chain), names) in enumerate(sorted(wanted.items())):
+        holder = "!/".join((path, *chain))
         target = by_path.get(path)
         if target is None:
-            gaps += [(f"{path}!/{n}", "the archive is not on disk") for n in sorted(names)]
+            gaps += [(f"{holder}!/{n}", "the archive is not on disk") for n in sorted(names)]
             continue
         folder = workdir / "archived" / str(index)
         folder.mkdir(parents=True, exist_ok=True)
         found: set[str] = set()
         try:
-            for member in iter_members(target.location):
+            for member in iter_members(spool.archive(target.location, chain)):
                 name, _ = check_member_name(member.name)
                 if name not in names or name in found:
                     continue
                 found.add(name)
                 if member.open is None:
-                    gaps.append((f"{path}!/{name}", "the member cannot be read (encrypted?)"))
+                    gaps.append((f"{holder}!/{name}", "the member cannot be read (encrypted?)"))
                     continue
                 destination = folder / f"{len(found)}-{_SAFE.sub('_', posixpath.basename(name))}"
                 try:
@@ -138,16 +130,16 @@ def extract_archived_source(
                             size += len(block)
                 except ARCHIVE_ERRORS as exc:
                     destination.unlink(missing_ok=True)
-                    gaps.append((f"{path}!/{name}", f"not extracted for scanning: {exc}"[:300]))
+                    gaps.append((f"{holder}!/{name}", f"not extracted for scanning: {exc}"[:300]))
                     continue
-                out.append(Target(ArtifactRef(path, (name,)), destination, size))
+                out.append(Target(ArtifactRef(path, (*chain, name)), destination, size))
         except ARCHIVE_ERRORS as exc:
             gaps += [
-                (f"{path}!/{n}", f"the archive could not be read: {exc}"[:300])
+                (f"{holder}!/{n}", f"the archive could not be read: {exc}"[:300])
                 for n in sorted(names - found)
             ]
             continue
-        gaps += [(f"{path}!/{n}", "not found in the archive") for n in sorted(names - found)]
+        gaps += [(f"{holder}!/{n}", "not found in the archive") for n in sorted(names - found)]
     return out, gaps
 
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO, Any, cast
 
 from superscrubber104.core.model import EntryType
+from superscrubber104.core.paths import check_member_name
 
 
 def zstd_module() -> Any:
@@ -220,3 +221,36 @@ def iter_members(location: Path) -> Iterator[Member]:
             yield from members("tar", decompress(fmt, raw))
             return
     raise ValueError(f"not a zip or tar archive: {fmt}")
+
+
+class Spool:
+    """Archives nested inside archives, written once each to a private directory, so that what
+    is inside them can be read: ``archive(location, chain)`` is the innermost archive of the
+    member chain, on disk. Every member is matched by the name the analyzer gives it
+    (``check_member_name``), never used as a path, and copied through a size cap."""
+
+    def __init__(self, directory: Path, limit: int) -> None:
+        self.directory, self.limit = directory, limit
+        self._done: dict[tuple[str, tuple[str, ...]], Path] = {}
+
+    def archive(self, location: Path, chain: tuple[str, ...]) -> Path:
+        if not chain:
+            return location
+        key = (str(location), chain)
+        if key in self._done:
+            return self._done[key]
+        parent = self.archive(location, chain[:-1])
+        for member in iter_members(parent):
+            if check_member_name(member.name)[0] != chain[-1]:
+                continue
+            if member.open is None:
+                raise ValueError(f"{chain[-1]} cannot be read (encrypted, or not a file)")
+            self.directory.mkdir(parents=True, exist_ok=True)
+            destination = self.directory / f"{len(self._done)}.archive"
+            with member.open() as source, destination.open("wb") as sink:
+                bounded = capped(source, self.limit)
+                while block := bounded.read(1 << 20):
+                    sink.write(block)
+            self._done[key] = destination
+            return destination
+        raise ValueError(f"{chain[-1]} is not in the archive")

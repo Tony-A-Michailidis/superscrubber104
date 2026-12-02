@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from superscrubber104.archive import ARCHIVE_ERRORS, capped, iter_members
+from superscrubber104.archive import ARCHIVE_ERRORS, Spool, capped, iter_members
 from superscrubber104.core.canonical import JSON
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import (
@@ -72,6 +72,7 @@ _ROOTFS_FILES = (
     "usr/lib/sysimage/rpm/rpmdb.sqlite",
 )
 _ROOTFS_FILE_LIMIT = 512 << 20
+_NESTED_LIMIT = 64 << 30  # one archive a root filesystem is nested in
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,8 +354,8 @@ class Trivy:
         ctx: Context,
         index: int,
     ) -> "_Job | None":
-        """A Trivy job for a root filesystem one level inside an archive, from its package
-        databases copied out; anything else is a recorded gap."""
+        """A Trivy job for a root filesystem inside an archive, at any depth, from its package
+        databases copied out; what cannot be read is a recorded gap."""
         member = ref.member[-1]
         suffix = next(s for s in _OS_RELEASE if member.endswith(s))
         root = member[: -len(suffix)]
@@ -366,13 +367,17 @@ class Trivy:
                 self.rules, Subject.of_artifact(ref), tool=ready.tool, reason=reason[:300]
             )
 
-        if len(ref.member) > 1 or target is None:
-            gap("a root filesystem in a nested archive; its OS packages were not scanned")
+        if target is None:
+            gap("the archive holding the root filesystem is not on disk")
             return None
         folder = ready.workdir / f"rootfs-{index}"
         copied = 0
         try:
-            for item in iter_members(target.location):
+            # the archive that holds it, written out first when it is nested (any depth)
+            holder = Spool(ready.workdir / "spool", _NESTED_LIMIT).archive(
+                target.location, ref.member[:-1]
+            )
+            for item in iter_members(holder):
                 name, _ = check_member_name(item.name)
                 relative = name[len(root) :] if name.startswith(root) else None
                 if relative not in _ROOTFS_FILES or item.open is None:

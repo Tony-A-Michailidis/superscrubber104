@@ -185,7 +185,7 @@ plugins:
     timeout: 1h
 ```
 
-superscrubber104 runs `semgrep scan --config <rules> --json --output <file> --metrics=off --disable-version-check --quiet [args...] <files...>` over every source file on disk, in batches: the delivery's own source, scripts, MCP servers and clients, agent hooks and model custom code, and third-party code under `site-packages`, `node_modules` and virtual environments, marked `origin: third-party package`. Source one level inside an archive is extracted into the scanner's private working directory and scanned, reported on its member; source in a nested archive is recorded as not assessed.
+superscrubber104 runs `semgrep scan --config <rules> --json --output <file> --metrics=off --disable-version-check --quiet [args...] <files...>` over every source file on disk, in batches: the delivery's own source, scripts, MCP servers and clients, agent hooks and model custom code, and third-party code under `site-packages`, `node_modules` and virtual environments, marked `origin: third-party package`. Source inside archives, at any depth (an image's layers included), is extracted into the scanner's private working directory and scanned, reported on its member path.
 
 Each finding has the attributes `scanner`, `ruleId` and `category`. `ruleId` is the rule's own id. Semgrep prefixes ids with the directory the rules were loaded from (`home.user.tools.semgrep.rules.python.lang...`); superscrubber104 removes that prefix, so the evidence does not carry the operator's directory and a rule has the same id on every host. `category` comes from the rule's metadata (`security`, `correctness`, `maintainability`, `best-practice`, ...); every Bandit finding is `security`.
 
