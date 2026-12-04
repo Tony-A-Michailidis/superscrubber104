@@ -75,21 +75,21 @@
     <p class="lead">Check everything in the delivery and sign it into a bundle. To check without making a bundle, fill only the first fields and click <em>Inspect only</em>.</p>
     <form id="pack-form" class="form" autocomplete="off">
       <label>What to deliver <span class="hint">folders or files, one per line; each becomes a top-level folder of its own name</span>
-        <span class="with-browse"><textarea name="inputs" rows="3" required placeholder="C:\Deliveries\project\delivery" data-browse="any"></textarea></span></label>
+        <span class="with-browse"><textarea name="inputs" rows="3" required placeholder="e.g. C:\Deliveries\project\delivery" data-browse="any"></textarea></span></label>
       <div class="row">
         <label>Policy <span class="hint">the rules and the scanners to use; empty: built-in defaults, no scanners</span>
-          <span class="with-browse"><input name="policy" placeholder="policy.yaml" data-browse="file"></span></label>
+          <span class="with-browse"><input name="policy" placeholder="e.g. /home/you/scanners/policy.yaml" data-browse="file"></span></label>
         <label>Transfer request <span class="hint">optional: who asked for this transfer and what it holds</span>
-          <span class="with-browse"><input name="request" placeholder="request.yaml" data-browse="file"></span></label>
+          <span class="with-browse"><input name="request" placeholder="e.g. request.yaml (optional)" data-browse="file"></span></label>
       </div>
       <div class="row">
         <label>Packing key <span class="hint">the private key file (NAME.key). <button type="button" class="link" data-go="keys">No key yet? Generate one</button></span>
-          <span class="with-browse"><input name="key" placeholder="keys/pack.key" data-browse="file"></span></label>
+          <span class="with-browse"><input name="key" placeholder="e.g. /home/you/keys/pack.key" data-browse="file"></span></label>
         <label>Key passphrase <span class="hint">if the key has one; never stored</span><input name="passphrase" type="password"></label>
       </div>
       <div class="row">
         <label>Bundle folder <span class="hint">a new folder; the bundle is written there</span>
-          <span class="with-browse"><input name="out" placeholder="bundles/project" data-browse="folder"></span></label>
+          <span class="with-browse"><input name="out" placeholder="e.g. /home/you/bundles/project (a new folder)" data-browse="folder"></span></label>
         <label>Volume size <span class="hint">optional, to split for removable media, e.g. 25GB</span><input name="volumeSize"></label>
       </div>
       <label class="check"><input type="checkbox" name="link"> Hard-link files into the bundle instead of copying (same disk only)</label>

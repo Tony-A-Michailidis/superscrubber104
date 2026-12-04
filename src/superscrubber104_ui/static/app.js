@@ -409,20 +409,42 @@ function showKey(job) {
   $("#keys-result").hidden = false;
 }
 
+function markMissing(form, names) {
+  for (const element of form.elements) element.classList.remove("missing");
+  names.forEach((name, i) => {
+    const element = form.elements[name];
+    if (!element) return;
+    element.classList.add("missing");
+    if (i === 0) element.focus();
+    element.addEventListener("input", () => element.classList.remove("missing"), { once: true });
+  });
+}
+
 // --- pack -----------------------------------------------------------------------------------
 const packView = new JobView($("#pack-job"));
 $("#pack-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const fields = formFields(event.target);
-  if (!fields.key.trim() || !fields.out.trim()) {
-    notice("To pack, give the packing key and a bundle folder. To check without packing, use Inspect only.");
+  const missing = [["inputs", "What to deliver"], ["key", "Packing key"], ["out", "Bundle folder"]]
+    .filter(([name]) => !String(fields[name] || "").trim());
+  if (missing.length) {
+    notice(`To pack, fill in: ${missing.map(([, label]) => label).join(", ")}. To check without packing, use Inspect only.`);
+    markMissing(event.target, missing.map(([name]) => name));
+    return;
+  }
+  if (!fields.policy.trim() && !confirm("No policy: the built-in defaults are used, and no scanner runs. Pack anyway?")) {
+    markMissing(event.target, ["policy"]);
     return;
   }
   startJob("pack", fields, packView);
 });
 $("#inspect-only").addEventListener("click", () => {
   const fields = formFields($("#pack-form"));
-  if (!fields.inputs.trim()) { notice("Say what to inspect: at least one folder or file."); return; }
+  if (!fields.inputs.trim()) { notice("Say what to inspect: at least one folder or file."); markMissing($("#pack-form"), ["inputs"]); return; }
+  if (!fields.policy.trim() && !confirm("No policy: the built-in defaults are used, and no scanner runs. Inspect anyway?")) {
+    markMissing($("#pack-form"), ["policy"]);
+    return;
+  }
   startJob("inspect", { inputs: fields.inputs, policy: fields.policy }, packView);
 });
 

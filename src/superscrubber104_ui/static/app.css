@@ -58,6 +58,8 @@ label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
 input, textarea, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; }
 input[type="checkbox"] { width: auto; }
+input.missing, textarea.missing { border-color: var(--block); box-shadow: 0 0 0 2px color-mix(in srgb, var(--block) 35%, transparent); }
+::placeholder { color: var(--muted); opacity: .7; font-style: italic; }
 textarea { resize: vertical; }
 .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
