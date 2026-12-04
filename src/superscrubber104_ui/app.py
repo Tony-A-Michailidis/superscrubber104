@@ -17,9 +17,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from superscrubber104 import __version__
-from superscrubber104_ui.jobs import JobError, Jobs
+from superscrubber104.rule_reference import rules_data
+from superscrubber104_ui.jobs import JobError, Jobs, to_local
 
 BODY_LIMIT = 1 << 20
+BROWSE_LIMIT = 5000  # entries shown in one folder; the rest are counted
 ASSESSMENT_LIMIT = 256 << 20
 TOKEN_HEADER = "x-session-token"  # noqa: S105 - a header name, not a secret
 
@@ -119,7 +121,22 @@ class App:
     def _get(self, path: str) -> Response:
         parts = path.strip("/").split("/")
         if parts == ["api", "info"]:
-            return _json(200, {"version": __version__, "cwd": str(Path.cwd())})
+            wsl = self.jobs.wsl
+            places = [str(Path.home())]
+            if wsl:
+                places += sorted(str(p) for p in Path("/mnt").glob("?") if p.is_dir())
+            return _json(
+                200,
+                {
+                    "version": __version__,
+                    "cwd": str(Path.cwd()),
+                    "home": str(Path.home()),
+                    "wsl": wsl,
+                    "places": places,
+                },
+            )
+        if parts == ["api", "rules"]:
+            return _json(200, {r["id"]: r for r in rules_data() if isinstance(r, dict)})
         if parts == ["api", "jobs"]:
             return _json(200, [self.jobs.view(j, full=False) for j in self.jobs.all()])
         if len(parts) >= 3 and parts[:2] == ["api", "jobs"]:
@@ -161,12 +178,50 @@ class App:
                 return _error(404, "no such job")
             except JobError as exc:
                 return _error(409, str(exc))
+        if parts == ["api", "browse"]:
+            where = body.get("path")
+            if where is not None and (not isinstance(where, str) or "\0" in where):
+                return _error(400, "give a folder path")
+            return _browse(to_local(where.strip(), self.jobs.wsl) if where else str(Path.home()))
         if parts == ["api", "assessment"]:
             where = body.get("path")
             if not isinstance(where, str) or not where.strip() or "\0" in where:
                 return _error(400, "give the path of an assessment file")
             return _assessment(Path(where.strip()))
         return _error(404, "not found")
+
+
+def _browse(where: str) -> Response:
+    """The names, kinds and sizes in one folder, for the path picker: nothing is opened or read.
+    A file's path shows its folder, with the file selected."""
+    path = Path(where).expanduser()
+    selected = None
+    if path.is_file():
+        selected, path = path.name, path.parent
+    if not path.is_dir():
+        return _error(404, f"no folder at {where}")
+    entries: list[dict[str, Any]] = []
+    try:
+        children = sorted(path.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower()))
+    except OSError as exc:
+        return _error(403, f"cannot list {path}: {exc.strerror or exc}")
+    for child in children[:BROWSE_LIMIT]:
+        try:
+            folder = child.is_dir()
+            size = None if folder else child.stat().st_size
+        except OSError:
+            folder, size = False, None
+        entries.append({"name": child.name, "folder": folder, "size": size})
+    return _json(
+        200,
+        {
+            "path": str(path),
+            "parent": str(path.parent) if path.parent != path else None,
+            "entries": entries,
+            "more": max(0, len(children) - BROWSE_LIMIT),
+            "selected": selected,
+        },
+    )
 
 
 def _assessment(path: Path) -> Response:

@@ -90,8 +90,24 @@ function subjectText(subject) {
   if (subject.locator) text += "#" + subject.locator;
   return text;
 }
+function bar(share) {
+  const value = Math.max(0, Math.min(1, share || 0));
+  return el("div", { class: "bar" }, el("div", { style: { width: `${(value * 100).toFixed(1)}%` } }));
+}
+function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* optional */ } }
+function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
-// --- tabs -----------------------------------------------------------------------------------
+// --- what the server tells us ---------------------------------------------------------------
+let INFO = { home: "", wsl: false, places: [] };
+let RULES = {};
+async function rule(id) {
+  if (!Object.keys(RULES).length) {
+    try { RULES = await api("GET", "/api/rules"); } catch (e) { RULES = {}; }
+  }
+  return RULES[id] || null;
+}
+
+// --- tabs and the guide ---------------------------------------------------------------------
 function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-selected", tab.dataset.tab === name ? "true" : "false");
@@ -101,10 +117,122 @@ function showTab(name) {
   }
   if (name === "jobs") refreshJobs();
 }
+function showGuide(visible) {
+  $("#guide").hidden = !visible;
+  remember("ss104-guide-hidden", visible ? "" : "1");
+}
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-go]");
+  if (target) { event.preventDefault(); showTab(target.dataset.go); window.scrollTo({ top: 0 }); }
+});
+$("#guide-open").addEventListener("click", () => showGuide(true));
+$("#guide-close").addEventListener("click", () => showGuide(false));
+
+// --- the path picker ------------------------------------------------------------------------
+const picker = { input: null, mode: "any", path: "", selected: null };
+
+function addBrowseButtons() {
+  for (const field of document.querySelectorAll("[data-browse]")) {
+    const button = el("button", { type: "button", class: "browse", text: "Browse", onclick: () => openPicker(field) });
+    field.parentElement.append(button);
+  }
+}
+
+async function openPicker(field) {
+  picker.input = field;
+  picker.mode = field.dataset.browse;
+  picker.selected = null;
+  $("#picker-title").textContent = { folder: "Choose a folder", file: "Choose a file", any: "Choose a file or folder" }[picker.mode];
+  $("#picker-choose").hidden = picker.mode === "file";
+  const current = field.tagName === "TEXTAREA" ? "" : field.value.trim();
+  clear($("#picker-places")).append(...(INFO.places || []).map((place) =>
+    el("button", { type: "button", class: "chip-button", text: place, onclick: () => browse(place) })));
+  $("#picker").showModal();
+  await browse(current || picker.path || INFO.home);
+}
+
+async function browse(path) {
+  let data;
+  try { data = await api("POST", "/api/browse", { path }); }
+  catch (error) { $("#picker-note").textContent = error.message; return; }
+  picker.path = data.path;
+  $("#picker-path").value = data.path;
+  $("#picker-up").disabled = !data.parent;
+  $("#picker-up").onclick = () => data.parent && browse(data.parent);
+  $("#picker-note").textContent = data.more ? `${data.more} more entries not shown` : "";
+  const join = (name) => data.path.replace(/\/$/, "") + "/" + name;
+  clear($("#picker-list")).append(...data.entries.map((entry) => {
+    const pickable = entry.folder ? picker.mode !== "file" : picker.mode !== "folder";
+    return el("div", { class: `picker-row ${entry.folder ? "folder" : "file"} ${entry.name === data.selected ? "selected" : ""}` },
+      el("button", {
+        type: "button", class: "link name",
+        text: (entry.folder ? "📁 " : "📄 ") + entry.name,
+        onclick: () => entry.folder ? browse(join(entry.name)) : pickable && choose(join(entry.name)),
+        disabled: !entry.folder && !pickable,
+      }),
+      el("span", { class: "muted", text: entry.folder ? "" : bytes(entry.size) }),
+      pickable ? el("button", { type: "button", class: "small", text: "Choose", onclick: () => choose(join(entry.name)) }) : null);
+  }));
+}
+function choose(path) {
+  const field = picker.input;
+  if (field.tagName === "TEXTAREA") {
+    const lines = field.value.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.includes(path)) lines.push(path);
+    field.value = lines.join("\n");
+  } else {
+    field.value = path;
+  }
+  field.dispatchEvent(new Event("input"));
+  $("#picker").close();
+}
+$("#picker-choose").addEventListener("click", () => choose(picker.path));
+$("#picker-close").addEventListener("click", () => $("#picker").close());
+$("#picker-go").addEventListener("click", () => browse($("#picker-path").value));
+$("#picker-path").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); browse($("#picker-path").value); } });
 
 // --- a job, live ----------------------------------------------------------------------------
 const PHASES = ["read", "analyse", "units", "scanners", "checks", "assess"];
 const PHASE_NAMES = { read: "Read and hash", analyse: "Analyse", units: "Units", scanners: "Scanners", checks: "Checks", assess: "Decide" };
+const SCANNER_WORK = {
+  kev: "Loading CISA's catalogue of exploited vulnerabilities",
+  clamav: "ClamAV is scanning for malware",
+  trivy: "Trivy is looking up known vulnerabilities",
+  osv: "Matching packages against the local OSV copy",
+  semgrep: "Semgrep is analysing source code",
+  bandit: "Bandit is analysing Python code",
+  skillspector: "SkillSpector is checking agent skills and MCP servers",
+  "qemu-img": "qemu-img is checking disk images",
+  osslsigncode: "osslsigncode is checking Windows signatures",
+};
+const KIND_NAMES = { pack: "Pack", verify: "Verify", inspect: "Inspect", approve: "Approve", report: "Report", keygen: "Generate a key" };
+
+function wallElapsed(job) { return (job.ended || Date.now() / 1000) - job.started; }
+
+function nowText(job, p) {
+  if (job.status === "cancelled") return "Cancelled.";
+  if (job.status !== "running") {
+    if (p.done) return `Finished: ${String(p.done.verdict).toUpperCase()} (exit ${p.done.exit}).`;
+    if (p.failed) return `Stopped: ${p.failed}`;
+    return job.exit === 0 ? "Finished." : `Finished with exit ${job.exit}: see the output below.`;
+  }
+  if (!p.phase) return job.kind === "keygen" ? "Generating the key..." : "Starting...";
+  const file = p.file || {};
+  if (p.phase === "read") {
+    if (p.inFile) return `Reading and hashing ${p.inFile.path}: ${bytes(p.inFile.done)} of ${bytes(p.inFile.size)}`;
+    return file.path ? `Reading and hashing ${file.path} (${bytes(file.size)})` : "Reading the delivery...";
+  }
+  if (p.phase === "analyse") return file.path ? `Analysing ${file.path} (${bytes(file.size)})` : "Analysing...";
+  if (p.phase === "scanners") {
+    const active = (p.scanners || []).find((s) => s.state === "running" || s.state === "preflight");
+    if (!active) return "Starting the scanners...";
+    if (active.state === "preflight") return `Checking ${active.name} before it runs: pinned hashes, version, age of its data`;
+    const work = SCANNER_WORK[active.name] || `${active.name} is running`;
+    return active.step && active.step.label ? `${work}: ${active.step.label}` : work;
+  }
+  if (p.activity && p.activity.label) return p.activity.label;
+  return `${PHASE_NAMES[p.phase] || p.phase}...`;
+}
 
 class JobView {
   constructor(container, onDone) {
@@ -140,19 +268,19 @@ class JobView {
   render(job) {
     const p = job.progress || {};
     const running = job.status === "running";
-    const elapsed = (job.ended || Date.now() / 1000) - job.started;
+    const wall = wallElapsed(job);
     const done = p.done || {};
     const head = el("div", { class: "job-head" },
-      el("span", { class: "title", text: `${job.kind} ${job.id}` }),
+      el("span", { class: "title", text: `${KIND_NAMES[job.kind] || job.kind} ${job.id}` }),
       el("span", { class: `chip s-${job.status}`, text: job.status }),
-      el("span", { class: "muted", text: `${duration(elapsed)} ${running ? "so far" : ""}` }),
+      el("span", { class: "muted", text: `${duration(wall)}${running ? " so far" : ""}` }),
       done.verdict ? el("span", { class: `chip v-${done.verdict}`, text: done.verdict.toUpperCase() }) : null,
       job.exit !== null && job.exit !== undefined ? el("span", { class: "muted", text: `exit ${job.exit}` }) : null,
       running ? el("button", { type: "button", text: "Cancel", onclick: () => this.cancel(job.id) }) : null,
       job.assessmentReady ? el("button", { type: "button", text: "Open the evidence", onclick: () => openEvidence(job.id) }) : null,
-      job.report && !running ? el("a", { href: "#", text: "Download the report", onclick: (e) => { e.preventDefault(); downloadReport(job.id); } }) : null,
+      job.report && !running ? el("button", { type: "button", text: "Download the report", onclick: () => downloadReport(job.id) }) : null,
     );
-    const parts = [head, el("pre", { class: "cmd", text: job.command.join(" ") })];
+    const parts = [head, el("div", { class: `now ${running ? "running" : ""}`, text: nowText(job, p) })];
 
     if (p.phases && p.phases.length) {
       const seen = new Set(p.phases);
@@ -161,34 +289,50 @@ class JobView {
         text: PHASE_NAMES[name],
       }))));
     }
-    if (p.total) {
-      const index = p.file && p.file.phase === "analyse" ? p.file.index : (seen(p, "analyse") ? p.total : 0);
-      const share = p.bytes ? Math.min(1, p.bytesDone / p.bytes) : index / p.total;
+    if (running && (p.phase === "read" || p.phase === "analyse") && p.total) {
+      const share = p.bytes ? p.doneBytes / p.bytes : p.index / p.total;
       parts.push(el("div", {},
-        el("div", { class: "muted", text: `Analysed ${index} of ${p.total} files, ${bytes(p.bytesDone)} of ${bytes(p.bytes)}` }),
-        el("div", { class: "bar" }, el("div", { style: { width: `${(share * 100).toFixed(1)}%` } }))));
-    } else if (p.read) {
-      parts.push(el("div", { class: "muted", text: `Read ${p.read} files` }));
-    }
-    if (p.file && running && p.phase !== "scanners") {
-      parts.push(el("div", { class: "mono muted", text: `${p.file.phase}: ${p.file.path} (${bytes(p.file.size)})` }));
+        el("div", { class: "muted", text: `${p.phase === "read" ? "Read" : "Analysed"} ${Math.max(0, p.index - 1)} of ${p.total} files, ${bytes(p.doneBytes)} of ${bytes(p.bytes)}` }),
+        bar(share)));
+      if (p.inFile && p.inFile.size) {
+        parts.push(el("div", {}, el("div", { class: "muted mono", text: `${p.inFile.path}: ${bytes(p.inFile.done)} of ${bytes(p.inFile.size)}` }), bar(p.inFile.done / p.inFile.size)));
+      }
+    } else if (running && p.activity && p.activity.total) {
+      parts.push(el("div", {},
+        el("div", { class: "muted", text: `Step ${p.activity.index} of ${p.activity.total}` }),
+        bar((p.activity.index - 1) / p.activity.total)));
     }
     if (p.scanners && p.scanners.length) {
       const rows = p.scanners.filter((s) => s.state !== "not-configured").map((s) => {
-        const time = s.state === "running" ? duration((p.elapsed || 0) - (s.started || 0)) : s.took !== undefined ? duration(s.took) : "";
+        const live = s.state === "running" || s.state === "preflight";
+        const time = live ? duration(wall - (s.began ?? s.started ?? 0)) : s.took !== undefined ? duration(s.took) : "";
+        const step = s.step;
+        let progressCell = el("td", { class: "muted", text: s.reason || "" });
+        if (step && step.total && (s.state === "running" || s.state === "done")) {
+          const share = s.state === "done" ? 1 : step.bytes ? step.doneBytes / step.bytes : step.index / step.total;
+          const words = step.bytes ? `${step.index} of ${step.total} files, ${bytes(step.doneBytes)} of ${bytes(step.bytes)}` : `${step.index} of ${step.total}`;
+          progressCell = el("td", { class: "progress-cell" }, bar(share), el("div", { class: "muted small-text", text: s.state === "done" ? "complete" : words }));
+        } else if (s.state === "running") {
+          progressCell = el("td", { class: "muted", text: "working; this scanner reports no steps" });
+        }
         return el("tr", {},
           el("td", { text: s.name }),
           el("td", { class: `s-${s.state}`, text: s.state }),
           el("td", { text: time }),
-          el("td", { class: "muted", text: s.reason || (p.step && p.step.scanner === s.name && s.state === "running" ? `folder ${p.step.index} of ${p.step.total}: ${p.step.label}` : "") }));
+          progressCell);
       });
       const off = p.scanners.filter((s) => s.state === "not-configured").map((s) => s.name);
       parts.push(el("div", {},
-        rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Scanner", "State", "Time", ""].map((h) => el("th", { text: h })))), el("tbody", {}, rows)) : null,
-        off.length ? el("div", { class: "muted", text: `Not configured: ${off.join(", ")}` }) : null));
+        rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Scanner", "State", "Time", "Progress"].map((h) => el("th", { text: h })))), el("tbody", {}, rows)) : null,
+        off.length ? el("div", { class: "muted", text: `Not configured in the policy: ${off.join(", ")}` }) : null));
+    }
+    if (job.converted && job.converted.length) {
+      parts.push(el("details", {}, el("summary", { text: `${job.converted.length} Windows path(s) translated for WSL` }),
+        el("ul", { class: "mono small-text" }, job.converted.map((c) => el("li", { text: `${c.from}  ->  ${c.to}` })))));
     }
     if (p.failed) parts.push(el("div", { class: "d-block", text: `Failed: ${p.failed}` }));
-    parts.push(el("details", { open: !running && job.output ? true : null },
+    parts.push(el("details", {}, el("summary", { text: "The command that ran" }), el("pre", { class: "cmd", text: job.command.join(" ") })));
+    parts.push(el("details", { open: !running && job.output && job.exit !== 0 && job.exit !== 1 ? true : null },
       el("summary", { text: "Output" }), el("pre", { class: "out", text: job.output || "" })));
     clear(this.container).append(...parts);
   }
@@ -198,7 +342,6 @@ class JobView {
     catch (error) { notice(error.message); }
   }
 }
-function seen(progress, phase) { return (progress.phases || []).includes(phase); }
 
 async function startJob(kind, fields, view) {
   notice("");
@@ -212,14 +355,74 @@ async function startJob(kind, fields, view) {
   }
 }
 
+// --- keys -----------------------------------------------------------------------------------
+const ROLE_DEFAULTS = {
+  pack: { name: "pack", holder: "build-pipeline", help: "The low side signs each bundle with it; the high side pins its public key to trust those bundles." },
+  approve: { name: "approver", holder: "", help: "A reviewer signs approvals with it; the high side's policy pins its public key with the approve role. One per person: approvals count distinct holders." },
+  receipt: { name: "receipt", holder: "high-side", help: "The high side signs the receipt of each import with it, for the low side or an auditor to check." },
+};
+$("#keys-form").elements.role.addEventListener("change", (event) => {
+  const form = $("#keys-form"), defaults = ROLE_DEFAULTS[event.target.value];
+  form.elements.name.value = defaults.name;
+  form.elements.holder.value = defaults.holder;
+  $("#role-help").textContent = defaults.help;
+});
+const keysView = new JobView($("#keys-job"), showKey);
+$("#keys-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = formFields(event.target);
+  if (fields.passphrase !== fields.passphrase2) { notice("The two passphrases differ."); return; }
+  if (!fields.passphrase && !confirm("Without a passphrase, anyone who can read the key file can sign with it. Generate it anyway?")) return;
+  delete fields.passphrase2;
+  $("#keys-result").hidden = true;
+  startJob("keygen", fields, keysView);
+});
+
+function showKey(job) {
+  if (job.exit !== 0) return;
+  const output = job.output || "";
+  const keyId = (/key id: (\S+)/.exec(output) || [])[1] || "";
+  const snippetAt = output.indexOf("trust:");
+  const snippet = snippetAt >= 0 ? output.slice(snippetAt).trim() : "";
+  const folder = (job.command[job.command.indexOf("-o") + 1] || "").replace(/\/$/, "");
+  const name = job.command[job.command.indexOf("--name") + 1];
+  const role = job.command[job.command.indexOf("--role") + 1];
+  const privatePath = `${folder}/${name}.key`, publicPath = `${folder}/${name}.pub`;
+  const copy = el("button", { type: "button", text: "Copy", onclick: async () => {
+    try { await navigator.clipboard.writeText(snippet); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Select and copy it"; }
+  } });
+  const use = role === "approve"
+    ? el("button", { type: "button", class: "primary", text: "Use it to approve", onclick: () => { $("#approve-form").elements.key.value = privatePath; showTab("verify"); } })
+    : role === "pack"
+      ? el("button", { type: "button", class: "primary", text: "Use it to pack", onclick: () => { $("#pack-form").elements.key.value = privatePath; showTab("pack"); } })
+      : el("button", { type: "button", class: "primary", text: "Use it for receipts", onclick: () => { $("#verify-form").elements.key.value = privatePath; showTab("verify"); } });
+  clear($("#keys-result")).append(
+    el("h2", { text: "Your key is ready" }),
+    el("dl", { class: "kv" },
+      el("dt", { text: "Key id" }), el("dd", { class: "mono", text: keyId }),
+      el("dt", { text: "Private key" }), el("dd", { class: "mono", text: `${privatePath}  (keep it here, readable only by you)` }),
+      el("dt", { text: "Public key" }), el("dd", { class: "mono", text: `${publicPath}  (give it to the other side)` })),
+    el("h3", { text: "For the other side's policy" }),
+    el("p", { class: "muted", text: "Give the public key file and these lines to whoever keeps the other side's policy; they go under trust: signers. The sha256 pins the exact file, so a swapped key is refused." }),
+    el("pre", { class: "cmd", text: snippet }),
+    el("div", { class: "actions" }, copy, use));
+  $("#keys-result").hidden = false;
+}
+
 // --- pack -----------------------------------------------------------------------------------
 const packView = new JobView($("#pack-job"));
 $("#pack-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  startJob("pack", formFields(event.target), packView);
+  const fields = formFields(event.target);
+  if (!fields.key.trim() || !fields.out.trim()) {
+    notice("To pack, give the packing key and a bundle folder. To check without packing, use Inspect only.");
+    return;
+  }
+  startJob("pack", fields, packView);
 });
 $("#inspect-only").addEventListener("click", () => {
   const fields = formFields($("#pack-form"));
+  if (!fields.inputs.trim()) { notice("Say what to inspect: at least one folder or file."); return; }
   startJob("inspect", { inputs: fields.inputs, policy: fields.policy }, packView);
 });
 
@@ -252,12 +455,20 @@ async function loadDecisions(job) {
   for (const decision of open) {
     const finding = findings.get(decision.finding);
     if (!finding) continue;
+    const about = await rule(finding.rule);
     const context = Object.entries(finding.attributes || {}).map(([k, v]) => el("span", { class: "chip", text: `${k}: ${v}` }));
+    const assessed = finding.result === "not-assessed"
+      ? el("div", { class: "d-require-approval", text: `Not assessed: ${finding.notAssessedReason || "the check could not run"}` })
+      : null;
     body.append(el("tr", {},
       el("td", {}, el("input", { type: "checkbox", value: finding.id, "aria-label": `select ${finding.id}` })),
       el("td", { class: `d-${decision.disposition}`, text: `${decision.disposition}${decision.approvalsRequired ? ` (${decision.approvalsRequired} needed)` : ""}` }),
-      el("td", { text: finding.severity }),
-      el("td", {}, el("div", { text: finding.rule }), el("div", { class: "muted", text: finding.title || "" })),
+      el("td", {},
+        el("div", { text: finding.title || finding.rule }),
+        el("div", { class: "muted small-text", text: `${finding.rule}, ${finding.severity}` }),
+        assessed,
+        about ? el("details", {}, el("summary", { text: "What this means" }),
+          el("p", { text: about.rationale }), about.remediation ? el("p", { class: "muted", text: `What to do: ${about.remediation}` }) : null) : null),
       el("td", { class: "where", text: subjectText(finding.subject) }),
       el("td", {}, context)));
   }
@@ -358,12 +569,12 @@ const DISPOSITION_ORDER = { block: 0, "require-approval": 1, warn: 2, allow: 3 }
 function filteredRows() {
   const text = $("#f-text").value.trim().toLowerCase();
   const disposition = $("#f-disposition").value, result = $("#f-result").value;
-  const severity = $("#f-severity").value, rule = $("#f-rule").value;
+  const severity = $("#f-severity").value, ruleId = $("#f-rule").value;
   return evidence.rows.filter(({ finding, decision }) => {
     if (disposition && decision.disposition !== disposition) return false;
     if (result && finding.result !== result) return false;
     if (severity && finding.severity !== severity) return false;
-    if (rule && finding.rule !== rule) return false;
+    if (ruleId && finding.rule !== ruleId) return false;
     if (text) {
       const hay = [finding.rule, finding.title, subjectText(finding.subject), JSON.stringify(finding.attributes || {}), finding.notAssessedReason || ""].join(" ").toLowerCase();
       if (!hay.includes(text)) return false;
@@ -381,13 +592,12 @@ function renderFindings() {
   const body = clear($("#ev-findings tbody"));
   for (const { finding, decision } of rows.slice(0, evidence.shown)) {
     const label = finding.result === "fail" ? decision.disposition : `${decision.disposition || ""} (${finding.result})`;
-    const row = el("tr", { class: evidence.selected === finding.id ? "selected" : "", onclick: () => showFinding(finding.id) },
+    body.append(el("tr", { class: evidence.selected === finding.id ? "selected" : "", onclick: () => showFinding(finding.id) },
       el("td", { class: `d-${decision.disposition}`, text: label }),
       el("td", { text: finding.severity }),
       el("td", { text: finding.rule }),
       el("td", { class: "where", text: subjectText(finding.subject) }),
-      el("td", { text: finding.title || "" }));
-    body.append(row);
+      el("td", { text: finding.title || "" })));
   }
   $("#ev-more").hidden = rows.length <= evidence.shown;
 }
@@ -396,25 +606,30 @@ for (const id of ["#f-text", "#f-disposition", "#f-result", "#f-severity", "#f-r
 }
 $("#ev-more").addEventListener("click", () => { evidence.shown += 500; renderFindings(); });
 
-function showFinding(id) {
+async function showFinding(id) {
   evidence.selected = id;
   const entry = evidence.rows.find((r) => r.finding.id === id);
   if (!entry) return;
   const { finding, decision } = entry;
+  const about = await rule(finding.rule);
   const kv = (pairs) => el("dl", { class: "kv" }, pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
   const panel = clear($("#ev-detail"));
   panel.append(
     el("h3", { text: finding.title || finding.rule }),
+    finding.result === "not-assessed" ? el("p", { class: "d-require-approval", text: `Not assessed: the check could not run here. ${finding.notAssessedReason || ""}` }) : null,
+    about ? el("div", { class: "explain" },
+      el("h4", { text: "What this means" }), el("p", { text: about.rationale }),
+      about.remediation ? el("h4", { text: "What to do" }) : null, about.remediation ? el("p", { text: about.remediation }) : null) : null,
     kv([
       ["Finding", finding.id], ["Rule", `${finding.rule} (v${finding.ruleVersion})`], ["Result", finding.result],
       ["Severity", finding.severity], ["Where", subjectText(finding.subject)],
       ["Decision", decision.disposition], ["Decided by", decision.matched], ["Final", decision.final ? "yes: no policy or approval can change it" : "no"],
       ["Approvals needed", decision.approvalsRequired || ""], ["Controls", (finding.controls || []).join(", ")],
       ["Tool", finding.tool ? `${finding.tool.name} ${finding.tool.version}` : ""],
-      ["Not assessed because", finding.notAssessedReason], ["Error", finding.error],
+      ["Error", finding.error],
     ]),
-    Object.keys(finding.attributes || {}).length ? el("div", {}, el("h3", { text: "Attributes" }), kv(Object.entries(finding.attributes).map(([k, v]) => [k, String(v)]))) : null,
-    finding.detail && Object.keys(finding.detail).length ? el("div", {}, el("h3", { text: "Detail" }), el("pre", { text: JSON.stringify(finding.detail, null, 2) })) : null,
+    Object.keys(finding.attributes || {}).length ? el("div", {}, el("h4", { text: "Attributes" }), kv(Object.entries(finding.attributes).map(([k, v]) => [k, String(v)]))) : null,
+    finding.detail && Object.keys(finding.detail).length ? el("div", {}, el("h4", { text: "Detail" }), el("pre", { text: JSON.stringify(finding.detail, null, 2) })) : null,
   );
   panel.hidden = false;
   $(".split").classList.add("open");
@@ -457,16 +672,23 @@ async function refreshJobs() {
   let jobs;
   try { jobs = await api("GET", "/api/jobs"); } catch (error) { notice(error.message); return; }
   clear($("#jobs-table tbody")).append(...jobs.map((job) => el("tr", { onclick: () => jobsView.show(job.id) },
-    el("td", { text: when(job.started) }), el("td", { text: job.kind }),
+    el("td", { text: when(job.started) }), el("td", { text: KIND_NAMES[job.kind] || job.kind }),
     el("td", { class: `s-${job.status}`, text: job.status }), el("td", { text: job.exit ?? "" }),
     el("td", { class: "where", text: job.command.join(" ") }))));
 }
 
 // --- start ----------------------------------------------------------------------------------
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => showTab(tab.dataset.tab));
+addBrowseButtons();
 showTab("pack");
+showGuide(!recall("ss104-guide-hidden"));
 if (!TOKEN) {
   notice("No session token: open the address superscrubber104-ui printed when it started.");
 } else {
-  api("GET", "/api/info").then((info) => { $("#version").textContent = info.version; }).catch((error) => notice(error.message));
+  api("GET", "/api/info").then((info) => {
+    INFO = info;
+    $("#version").textContent = info.version;
+    const out = $("#keys-form").elements.out;
+    if (!out.value) out.value = `${info.home}/keys`;
+  }).catch((error) => notice(error.message));
 }

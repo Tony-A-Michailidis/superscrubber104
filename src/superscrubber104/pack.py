@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +33,13 @@ from superscrubber104.core.model import (
     Verdict,
 )
 from superscrubber104.core.policy import Policy
-from superscrubber104.core.progress import NO_PROGRESS, Progress
+from superscrubber104.core.progress import (
+    NO_PROGRESS,
+    Progress,
+    Steps,
+    byte_meter,
+    watching,
+)
 from superscrubber104.core.request import TransferRequest, load_request
 from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Signer, sign_envelope
@@ -43,7 +49,7 @@ from superscrubber104.scanners import run_scanners, targets
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeWriter
-from superscrubber104.walker import FileView, Source, plan_inputs, scan
+from superscrubber104.walker import FileView, Source, measure, plan_inputs, scan
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,13 +79,14 @@ def _store(
     base: dict[str, Entry],
     chunk_size: int,
     link: bool,
+    meter: Callable[[int], None] | None = None,
 ) -> tuple[FileDigest, Path, bool]:
     """Put one file in the payload. Returns its digest, where analysis reads it, and whether
     it is carried from the base snapshot (and so not stored at all)."""
     previous = base.get(source.path)
     if previous is not None and previous.size == source.location.stat().st_size:
         with source.location.open("rb") as stream:
-            content = hash_stream(stream, chunk_size=chunk_size)
+            content = hash_stream(stream, chunk_size=chunk_size, on_bytes=meter)
         if content.sha256 == previous.sha256:
             return content, source.location, True
     if writer is not None:
@@ -93,9 +100,17 @@ def _store(
             pass  # another filesystem, or links not allowed: copy instead
         else:
             with target.open("rb") as stream:
-                return hash_stream(stream, chunk_size=chunk_size), target, False
+                return hash_stream(stream, chunk_size=chunk_size, on_bytes=meter), target, False
     with source.location.open("rb") as stream, target.open("xb") as sink:
-        return hash_stream(stream, sink=sink, chunk_size=chunk_size), target, False
+        digest = hash_stream(stream, sink=sink, chunk_size=chunk_size, on_bytes=meter)
+        return digest, target, False
+
+
+def _size(location: Path) -> int:
+    try:
+        return location.stat().st_size
+    except OSError:
+        return 0
 
 
 def _prepare_output(output: Path, inputs: Sequence[Path]) -> None:
@@ -155,7 +170,9 @@ def pack(
     with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
         analyzer = Analyzer(ctx, handlers or default_handlers(), Path(scratch))
 
-        progress.emit("phase", name="read")
+        total_files, total_bytes = measure(planned) if watching(progress) else (None, None)
+        progress.emit("phase", name="read", total=total_files, bytes=total_bytes)
+        read_bytes = 0
         for prefix, location in planned:
             for source in scan(prefix, location):
                 if not source.safe:
@@ -167,9 +184,21 @@ def pack(
                 ref = ArtifactRef(source.path)
                 target = payload / source.path
                 if source.entry_type is EntryType.FILE:
-                    content, location, carried = _store(
-                        source, target, writer, base_entries, chunk_size, link
+                    size = _size(source.location)
+                    progress.emit(
+                        "file",
+                        phase="read",
+                        index=len(files) + 1,
+                        total=total_files,
+                        path=source.path,
+                        size=size,
+                        doneBytes=read_bytes,
                     )
+                    meter = byte_meter(progress, "read", source.path, size, read_bytes)
+                    content, location, carried = _store(
+                        source, target, writer, base_entries, chunk_size, link, meter
+                    )
+                    read_bytes += content.size
                     entries.append(
                         Entry(
                             path=source.path,
@@ -182,9 +211,6 @@ def pack(
                     )
                     files[source.path] = FileView(
                         ref, location, content.size, content.sha256, files.get
-                    )
-                    progress.emit(
-                        "file", phase="read", index=len(files), path=source.path, size=content.size
                     )
                     continue
                 if source.entry_type is EntryType.DIRECTORY:
@@ -200,6 +226,7 @@ def pack(
         progress.emit(
             "phase", name="analyse", total=len(files), bytes=sum(v.size for v in files.values())
         )
+        analysed = 0
         for index, view in enumerate(files.values(), 1):
             progress.emit(
                 "file",
@@ -208,27 +235,37 @@ def pack(
                 total=len(files),
                 path=view.ref.path,
                 size=view.size,
+                doneBytes=analysed,
             )
             analyzer.analyze(view)
+            analysed += view.size
         progress.emit("phase", name="units")
         analysis = finish(analyzer, default_assemblers())
 
     plugins = run_scanners(ctx, targets(files.values()), analysis)
     progress.emit("phase", name="checks")
+    step = Steps(progress, "checks", 5)
+    step("Checking file names and paths")
     check_paths(entries, ctx)
+    step("Checking the delivery against the transfer request")
     check_request(request, entries, ctx)
     check_request_units(request, analysis.units, ctx)
+    step("Checking the policy")
     check_policy(ctx)
 
+    step("Writing the manifest")
     manifest = Manifest.create(entries, chunk_size=chunk_size, base=base_digest)
     subjects = {layout.MANIFEST: layout.write(output / layout.MANIFEST, manifest)}
     if writer is not None:
         subjects[volumes.INDEX] = volumes.write_index(output, writer.finish())
     manifest_digest = sha256_digest(subjects[layout.MANIFEST])
 
+    step("Writing the analysis")
     subjects[layout.ANALYSIS] = layout.write(output / layout.ANALYSIS, analysis)
 
     progress.emit("phase", name="assess")
+    decide = Steps(progress, "assess", 2)
+    decide("Deciding every finding under the policy")
     assessment = session.finish(
         Stage.PACK,
         manifest_digest=manifest_digest,
@@ -243,6 +280,7 @@ def pack(
 
     layout.write(output / layout.DESCRIPTOR, BundleDescriptor())
     signed = assessment.summary.verdict is not Verdict.REFUSED
+    decide("Signing the bundle" if signed else "Refused: writing the bundle without a signature")
     if signed:
         provenance = Provenance(
             bundle_id=bundle_id or uuid.uuid4().hex,

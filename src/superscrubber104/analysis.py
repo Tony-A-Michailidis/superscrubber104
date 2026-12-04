@@ -31,10 +31,21 @@ def finish(analyzer: Analyzer, assemblers: Sequence[UnitAssembler]) -> Analysis:
     units: list[Unit] = []
     components: list[Component] = list(analyzer.components)
     verified: dict[ArtifactRef, list[Verification]] = defaultdict(list)
-    for assembler in assemblers:
-        claims = [c for c in analyzer.claims if c.kind is assembler.kind]
-        if not claims:
-            continue
+    working = [
+        (a, claims)
+        for a in assemblers
+        if (claims := [c for c in analyzer.claims if c.kind is a.kind])
+    ]
+    steps = len(working) + len(_CHECKS)
+    for index, (assembler, claims) in enumerate(working, 1):
+        ctx.progress.emit(
+            "step",
+            phase="units",
+            index=index,
+            total=steps,
+            label=f"Assembling {assembler.kind.value.replace('-', ' ')} units "
+            f"from {len(claims)} files",
+        )
         try:
             for assembly in assembler.assemble(claims, ctx):
                 units.append(assembly.unit)
@@ -54,13 +65,41 @@ def finish(analyzer: Analyzer, assemblers: Sequence[UnitAssembler]) -> Analysis:
         replace(a, verifications=(*a.verifications, *verified[a.ref])) if a.ref in verified else a
         for a in analyzer.artifacts
     ]
+    step = iter(range(len(working) + 1, steps + 1))
+
+    def say(label: str) -> None:
+        ctx.progress.emit("step", phase="units", index=next(step), total=steps, label=label)
+
+    say(_CHECKS[0])
     units = link_knowledge_bases(units, ctx)
+    say(_CHECKS[1])
     check_offline(analyzer.artifacts, units, ctx)
+    say(_CHECKS[2])
     check_evals(analyzer.artifacts, units, ctx)
+    say(_CHECKS[3])
     units = link_runtime_profiles(units, analyzer.artifacts, components, ctx)
+    say(_CHECKS[4])
     check_mirror_content(analyzer.artifacts, units, ctx)
+    say(_CHECKS[5])
     check_extension_dependencies(analyzer.artifacts, ctx)
+    say(_CHECKS[6])
     check_superseded(analyzer.artifacts, ctx)
+    say(_CHECKS[7])
     check_renamed_packages(analyzer.artifacts, ctx)
+    say(_CHECKS[8])
     check_upstream_trust(artifacts, ctx)
     return Analysis.create(RUNTIME, artifacts, units, components)
+
+
+# The checks across the whole delivery, in the order finish() runs them, as progress names them.
+_CHECKS = (
+    "Linking knowledge bases to their embedding models",
+    "Checking offline readiness across the delivery",
+    "Checking evaluation references",
+    "Matching units to runtime profiles",
+    "Checking package mirror contents",
+    "Checking IDE extension dependencies",
+    "Checking for superseded OS packages",
+    "Checking for renamed packages",
+    "Checking upstream signatures and checksums",
+)

@@ -18,8 +18,11 @@ A user interface to watch runs, configure the tool and approve or reject finding
 
 Built (2026-12-04, [doc 36](design/36-front-end.md)): `superscrubber104-ui`, with a screen for each of the operator who packs, the reviewer who verifies and approves, and the assessor who reads the evidence, a list of jobs, and every long run shown as it happens (`--progress` events from the core). One user, localhost only, no roles.
 
+The aim is an interface as friendly and intuitive as possible: nobody should need the command line or this documentation to use it.
+
 | Next | What | Risk |
 |---|---|---|
+| 0 | Friendliness, first: **built 2026-12-04** (a Keys screen that generates keys with their role and policy lines; Windows paths translated under WSL; a folder and file picker; a line that always says what the run is doing, with totals and bars for every phase, large files and each scanner whose work can be counted; plain-language help beside findings; a first-run guide; parser warnings kept out of the output). Still to come: a guided first transfer end to end, and help beside every policy setting | low |
 | 1 | Policy workbench: edit the policy with schema validation; re-assess existing evidence under the edited policy and show what changes | low |
 | 2 | Roles and separation of duties (packer, approver, assessor), with several users on one host, and a signed log of interface actions | medium: needs its own design |
 | 3 | Screens for `stage`, `patch`, `eval` and the request commands | low |
@@ -29,17 +32,23 @@ Built (2026-12-04, [doc 36](design/36-front-end.md)): `superscrubber104-ui`, wit
 
 Everything below, in the order it will be taken up after the front end. Each item is a row in the tables that follow, or in the upkeep list.
 
-1. **Cosign verification** for signed container images and Hauler hauls. The real delivery's image carries one cosign signature, recorded as not assessed.
-2. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
-3. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.
-4. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
-5. **Upkeep**: the real delivery's report regenerated; the scanners added to the pinned AI trial.
-6. **Zarf split packages and chunked hauls.**
-7. **VM guests inspected with libguestfs**, in a sandboxed plugin.
-8. **Signatures still only recorded**: OVA certificates and JetBrains Marketplace plugins.
-9. **GPU driver, CUDA and firmware advisories.**
-10. **Phase 2** (controls as code for coding agents), then **phase 3** (an MCP policy gateway).
-11. The rest of the tables, by group, most likely to matter for a real AI delivery first.
+1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
+   * SciPy reported as AGPL-3.0 (it is BSD): licence identification picks a licence out of bundled licence texts; fix the matcher.
+   * The OSV copy (465,375 advisories, 14 ecosystems) takes minutes to load and most of 13 GB of memory: load only the ecosystems the delivery holds, or an on-disk index.
+   * Semgrep ran 458 batches of 200 files (2.5 hours), reloading its rules each time: one run over the extracted folder (with Semgrep's default ignores switched off, so nothing is skipped), and identical archives scanned once and reported everywhere they occur.
+   * Trivy wrote an unpinned `java-db/trivy-java.db` into its pinned cache when a scan needed its Java database, which then refused it (correctly): give each Trivy run a private copy of its cache, and fetch and pin the Java database on the connected side.
+   * ClamAV's limits (`--max-files`, the size limits) left six files not assessed: settle and document limits that scan model weights and large images, and record each limit in the evidence.
+2. **Cosign verification** for signed container images and Hauler hauls. The real delivery's image carries one cosign signature, recorded as not assessed.
+3. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
+4. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.
+5. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
+6. **Upkeep**: the real delivery's report regenerated; the scanners added to the pinned AI trial.
+7. **Zarf split packages and chunked hauls.**
+8. **VM guests inspected with libguestfs**, in a sandboxed plugin.
+9. **Signatures still only recorded**: OVA certificates and JetBrains Marketplace plugins.
+10. **GPU driver, CUDA and firmware advisories.**
+11. **Phase 2** (controls as code for coding agents), then **phase 3** (an MCP policy gateway).
+12. The rest of the tables, by group, most likely to matter for a real AI delivery first.
 
 ## Trust and verification
 

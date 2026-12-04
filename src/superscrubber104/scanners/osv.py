@@ -30,6 +30,7 @@ from superscrubber104.core.model import (
     Subject,
 )
 from superscrubber104.core.policy import PluginPolicy
+from superscrubber104.core.progress import ScannerSteps
 from superscrubber104.feeds.osv_match import (
     Copy,
     CopyError,
@@ -206,7 +207,12 @@ class OsvCopy:
         for relative, expected in ready.policy.files.items():
             if copy.sha256.get(relative) != expected:
                 raise ScanError(f"{relative} changed after its pin was checked")
-        clean = sum(self._match(place, copy, ready, ctx) for place in _places(analysis))
+        places = list(_places(analysis))
+        steps = ScannerSteps(ctx.progress, self.name, len(places))
+        clean = 0
+        for index, place in enumerate(places, 1):
+            steps(index, place.subject.display)
+            clean += self._match(place, copy, ready, ctx)
         if clean:
             ctx.recorder.passed(RULE, clean)
 

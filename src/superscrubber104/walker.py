@@ -76,6 +76,21 @@ def scan(prefix: str, location: Path, *, safe: bool = True) -> Iterator[Source]:
         yield from scan(f"{prefix}/{child}" if prefix else child, location / name, safe=child_safe)
 
 
+def measure(planned: Sequence[tuple[str, Path]]) -> tuple[int, int]:
+    """How many regular files the planned inputs hold, and their bytes: a walk of names and
+    sizes only, so that progress can show a total before anything is read."""
+    files = size = 0
+    for prefix, location in planned:
+        for source in scan(prefix, location):
+            if source.safe and source.entry_type is EntryType.FILE:
+                files += 1
+                try:
+                    size += source.location.stat().st_size
+                except OSError:
+                    continue
+    return files, size
+
+
 _HEAD_CACHE = 65536
 
 

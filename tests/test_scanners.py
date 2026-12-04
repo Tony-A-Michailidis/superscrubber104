@@ -41,6 +41,7 @@ class FakeTools:
         workdir: Path,
         ok: Sequence[int] = (0,),
         stdin: bytes | None = None,
+        on_line: Callable[[str], None] | None = None,
     ) -> Completed:
         self.calls.append(list(command))
         tool = Path(command[0]).stem
@@ -52,6 +53,9 @@ class FakeTools:
             result = self.handlers[tool](command[1:])
         finally:
             os.chdir(previous)
+        if on_line is not None:  # the output as it would have appeared, line by line
+            for line in result.stdout.splitlines():
+                on_line(line)
         if result.returncode not in ok:
             raise ScanError(f"exit code {result.returncode}")
         return result
@@ -853,3 +857,34 @@ def test_trivy_scans_a_root_filesystem_nested_in_archives(
         and "root filesystem" in str(f.not_assessed_reason)
     ]
     assert gaps == []
+
+
+def test_clamav_reports_each_file_as_it_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Progress follows clamscan's own output: a bar by files and bytes, never a guess."""
+    from superscrubber104.model_inspect import inspect_paths
+    from tests.models_helpers import make_policy
+
+    tools = FakeTools(monkeypatch)
+    tools.handlers["clamscan"] = _clamscan({})
+    root = write(tmp_path / "d", {"a.bin": b"x" * 10, "b.bin": b"y" * 30, "empty.txt": ""})
+    policy = make_policy(tmp_path / "policy", _clamav_policy(tmp_path / "tools"))
+    events: list[dict[str, object]] = []
+
+    class Watcher:
+        def emit(self, event: str, **data: object) -> None:
+            events.append({"event": event, **data})
+
+    inspect_paths([root], policy=policy, now=NOW, run_plugins=True, progress=Watcher())
+    steps = [e for e in events if e["event"] == "step" and e.get("scanner") == "clamav"]
+    assert steps[0]["index"] == 0 and steps[0]["total"] == 2  # the empty file is not sent
+    assert steps[-1] == {
+        "event": "step",
+        "scanner": "clamav",
+        "index": 2,
+        "total": 2,
+        "label": "b.bin",
+        "doneBytes": 40,
+        "bytes": 40,
+    }

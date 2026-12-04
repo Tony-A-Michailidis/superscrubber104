@@ -18,6 +18,7 @@ offline setting set anywhere?).
 import ast
 import json
 import re
+import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -317,7 +318,12 @@ def _docstrings(text: str) -> set[int]:
     template, another Python version, a hostile file) keeps every line.
     """
     try:
-        tree = ast.parse(text)
+        # The parser warns about the delivered code (an invalid escape such as "\." in a regex
+        # string); those warnings are the delivery's, not the run's, and must not fill its output.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            warnings.simplefilter("ignore", DeprecationWarning)
+            tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return set()
     lines: set[int] = set()

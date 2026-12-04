@@ -18,6 +18,7 @@ from pathlib import Path
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, Subject
 from superscrubber104.core.policy import PluginPolicy
+from superscrubber104.core.progress import ScannerSteps
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target, files_under
 
 # Every file type clamscan loads from a database directory (signatures, allow lists, YARA).
@@ -103,6 +104,25 @@ class ClamAV:
         listing = ready.workdir / "clamscan-files.txt"
         listing.write_text("".join(f"{t.location}\n" for t in scanned), encoding="utf-8")
         assert ready.policy.database is not None  # noqa: S101 - checked by data()
+        sizes = {_key(str(t.location)): t for t in scanned}
+        steps = ScannerSteps(ctx.progress, self.name, len(scanned), sum(t.size for t in scanned))
+        seen: set[str] = set()
+        done_bytes = 0
+
+        def reported(line: str) -> None:
+            nonlocal done_bytes
+            match = _LINE.match(line.strip())
+            if match is None:
+                return
+            key = _key(match["path"])
+            target = sizes.get(key)
+            if target is None or key in seen:
+                return
+            seen.add(key)
+            done_bytes += target.size
+            steps(len(seen), target.ref.path, done_bytes)
+
+        steps(0, f"scanning {len(scanned)} files", 0)
         completed = ready.run(
             [
                 f"--database={ready.policy.database}",
@@ -115,6 +135,7 @@ class ClamAV:
                 *ready.policy.args,
             ],
             ok=(0, 1),  # 1: something was found
+            on_line=reported,
         )
         results: dict[str, list[tuple[str, str | None]]] = {}
         for line in completed.stdout.splitlines():

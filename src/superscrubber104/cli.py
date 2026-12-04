@@ -167,9 +167,17 @@ def main() -> None:
 @click.option("-o", "--out", type=click.Path(file_okay=False, path_type=Path), default=Path())
 @click.option("--name", default="signing", show_default=True, help="Base name of the key files.")
 @click.option("--holder", default="CHANGE-ME", help="Who holds this key (for the policy snippet).")
+@click.option(
+    "--role",
+    type=click.Choice([r.value for r in KeyRole]),
+    default=KeyRole.PACK.value,
+    show_default=True,
+    help="What the key is for, in the policy snippet: pack bundles, approve findings, or sign "
+    "receipts.",
+)
 @_PASSPHRASE
 @_reports_errors
-def keygen(out: Path, name: str, holder: str, passphrase_env: str | None) -> None:
+def keygen(out: Path, name: str, holder: str, role: str, passphrase_env: str | None) -> None:
     """Create an Ed25519 key pair: NAME.key (private) and NAME.pub."""
     out.mkdir(parents=True, exist_ok=True)
     key = generate_key()
@@ -192,7 +200,7 @@ def keygen(out: Path, name: str, holder: str, passphrase_env: str | None) -> Non
         f"      publicKey: {public.as_posix()}\n"
         f'      sha256: "{pin}"\n'
         f"      holder: {holder}\n"
-        "      roles: [pack]"
+        f"      roles: [{role}]"
     )
 
 

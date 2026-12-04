@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -77,15 +78,24 @@ class Ready:
     tool: ToolRef
 
     def run(
-        self, args: Sequence[str], *, ok: Sequence[int] = (0,), stdin: bytes | None = None
+        self,
+        args: Sequence[str],
+        *,
+        ok: Sequence[int] = (0,),
+        stdin: bytes | None = None,
+        on_line: Callable[[str], None] | None = None,
     ) -> "Completed":
+        """Run the scanner. ``on_line`` is called with each line of its output as it appears
+        (for progress only: the result is still read from the whole output)."""
         assert self.binary is not None  # noqa: S101 - data-only plugins never run
+        follow = {"on_line": on_line} if on_line is not None else {}
         return run_process(
             [str(self.binary), *args],
             timeout=self.policy.timeout.total_seconds(),
             workdir=self.workdir,
             ok=ok,
             stdin=stdin,
+            **follow,
         )
 
 
@@ -142,22 +152,33 @@ def run_process(
     workdir: Path,
     ok: Sequence[int] = (0,),
     stdin: bytes | None = None,
+    on_line: Callable[[str], None] | None = None,
 ) -> Completed:
-    """Run one command. Raises ScanError on a timeout or an unexpected exit code."""
+    """Run one command. Raises ScanError on a timeout or an unexpected exit code.
+
+    With ``on_line``, the output is followed while the command runs and each complete line is
+    passed to it as it appears (for progress); the result is the same either way.
+    """
     out_path = workdir / f"stdout-{len(list(workdir.glob('stdout-*')))}.txt"
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     try:
-        with out_path.open("wb") as out:
-            proc = subprocess.run(  # noqa: S603 - argument list, no shell
-                list(command),
-                input=stdin if stdin is not None else b"",
-                stdout=out,
-                stderr=subprocess.PIPE,
-                cwd=workdir,
-                env=scrubbed_environment(workdir),
-                timeout=timeout,
-                check=False,
-                creationflags=flags,
+        if on_line is None:
+            with out_path.open("wb") as out:
+                proc = subprocess.run(  # noqa: S603 - argument list, no shell
+                    list(command),
+                    input=stdin if stdin is not None else b"",
+                    stdout=out,
+                    stderr=subprocess.PIPE,
+                    cwd=workdir,
+                    env=scrubbed_environment(workdir),
+                    timeout=timeout,
+                    check=False,
+                    creationflags=flags,
+                )
+            returncode, stderr_bytes = proc.returncode, proc.stderr
+        else:
+            returncode, stderr_bytes = _followed(
+                command, out_path, workdir, timeout, flags, stdin, on_line
             )
     except subprocess.TimeoutExpired as exc:
         raise ScanError(f"timed out after {int(timeout)}s") from exc
@@ -166,11 +187,58 @@ def run_process(
     if out_path.stat().st_size > _OUTPUT_LIMIT:
         raise ScanError("output is larger than superscrubber104 will read")
     stdout = out_path.read_bytes().decode("utf-8", "replace")
-    stderr = proc.stderr[-65536:].decode("utf-8", "replace")
-    if proc.returncode not in ok:
+    stderr = stderr_bytes[-65536:].decode("utf-8", "replace")
+    if returncode not in ok:
         tail = _masked((stderr.strip() or stdout.strip())[-2000:], workdir)[-500:]
-        raise ScanError(f"exit code {proc.returncode}: {tail}")
-    return Completed(proc.returncode, stdout, stderr)
+        raise ScanError(f"exit code {returncode}: {tail}")
+    return Completed(returncode, stdout, stderr)
+
+
+def _followed(
+    command: Sequence[str],
+    out_path: Path,
+    workdir: Path,
+    timeout: float,
+    flags: int,
+    stdin: bytes | None,
+    on_line: Callable[[str], None],
+) -> tuple[int, bytes]:
+    """Run a command whose output is followed line by line while it runs. Its error output
+    goes to a file (a pipe left unread could fill and stall it)."""
+    err_path = out_path.with_name(out_path.name.replace("stdout-", "stderr-"))
+    started = time.monotonic()
+    pending = b""
+    with out_path.open("wb") as out, err_path.open("wb") as err:
+        proc = subprocess.Popen(  # noqa: S603 - argument list, no shell
+            list(command),
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
+            cwd=workdir,
+            env=scrubbed_environment(workdir),
+            creationflags=flags,
+        )
+        if stdin is not None and proc.stdin is not None:
+            proc.stdin.write(stdin)
+            proc.stdin.close()
+        with out_path.open("rb") as follow:
+            while True:
+                finished = proc.poll() is not None
+                pending += follow.read(1 << 20)
+                *lines, pending = pending.split(b"\n")
+                for line in lines:
+                    on_line(line.rstrip(b"\r").decode("utf-8", "replace"))
+                if finished and not lines:
+                    break
+                if time.monotonic() - started > timeout:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(list(command), timeout)
+                if not lines:
+                    time.sleep(0.25)
+            if pending.rstrip(b"\r"):
+                on_line(pending.rstrip(b"\r").decode("utf-8", "replace"))
+    return proc.returncode, err_path.read_bytes()
 
 
 def version_tuple(version: str) -> tuple[int, ...]:

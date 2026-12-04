@@ -30,16 +30,25 @@ browser ──HTTP (127.0.0.1 only, session token)──► superscrubber104_ui
 | `event` | Fields | When |
 |---|---|---|
 | `start` | `command` | the run begins |
-| `phase` | `name` (`read`, `analyse`, `units`, `scanners`, `checks`, `assess`), and `total` and `bytes` when known | a phase begins |
-| `file` | `phase`, `index`, `total` (when known), `path`, `size` | each top-level file is read or analysed |
-| `scanner` | `name`, `state` (`preflight`, `running`, `done`, `failed`, `not-configured`) | each configured scanner, in run order |
-| `step` | `scanner`, `index`, `total`, `label` | a step inside a scanner (each SkillSpector folder) |
+| `phase` | `name` (`read`, `analyse`, `units`, `scanners`, `checks`, `assess`), and `total` and `bytes` when known (the read phase counts names and sizes first, only when someone watches) | a phase begins |
+| `file` | `phase`, `index`, `total`, `path`, `size`, `doneBytes` (the phase's bytes before this file) | before each top-level file is read or analysed |
+| `bytes` | `phase`, `path`, `done`, `size`, `doneBytes` | every 64 MiB of a large file, so it never looks frozen |
+| `step` | `phase`, `index`, `total`, `label` | a named step of the units, checks or decide phase ("Checking offline readiness across the delivery") |
+| `scanner` | `name`, `state` (`preflight`, `running`, `done`, `failed`, `not-configured`), `reason` | each scanner, in run order |
+| `step` | `scanner`, `index`, `total`, `label`, and `doneBytes` and `bytes` where known | how far a scanner has got, at most once a second and always the last: ClamAV by the files `clamscan` reports (its output is followed line by line), Trivy by its runs, OSV by package, Semgrep and Bandit by batch, SkillSpector by folder |
 | `done` | `verdict`, `exit` | the run ends |
 
 Every event carries `elapsed`, seconds since the start. Paths are delivery paths, never the host's.
 
+Python's parser warnings about delivered code (an invalid escape in a regex string) are silenced while the code is read, so they never fill a run's output.
+
+**Paths.** Under WSL, a Windows path in a form (`C:\...`, `\\wsl.localhost\<distro>\...`) is translated to its WSL path before the command is built, and each translation is kept with the job and shown with it. **Browse** lists one folder at a time (`POST /api/browse`): names, kinds and sizes, nothing opened or read, at most 5,000 entries shown (the rest counted).
+
+**Help.** `GET /api/rules` gives every rule's title, rationale and remediation, shown as "What this means" and "What to do" beside each finding. A first-run guide names the five steps, with a link to each screen.
+
 **Screens.**
 
+* **Keys:** what the key is for (packing, approving, receipts), its name and holder, the folder, a passphrase typed twice; `superscrubber104 keygen --role ...` writes it, and the screen shows the key id, both paths and the policy lines for the other side, with Copy and a button that puts the key in the right form.
 * **Pack (low-side operator):** the delivery folder, the transfer request, the packing key, the policy, the output folder, volume size and hard links; then the run, live, and its verdict, findings and output.
 * **Verify and approve (high-side reviewer):** a bundle, this side's policy, state folder and output folder; `verify` live; then the findings that block or need approval, each with its context; select findings, write the justification, give the approver's key, and `approve`; then verify again to see whether the quorum is met.
 * **Evidence (assessor):** open an assessment (`assessment.*.json`) and read it: the verdict and counts, the plugins and their data, every finding filterable by rule, result, disposition, severity, path and attribute, with its detail and the policy entry that decided it, and the control matrix. Read only.
@@ -56,7 +65,8 @@ What it protects: the signing keys and their passphrases, the evidence and its i
 | Hostile evidence: file names, finding details and scanner text are written by whoever made the delivery | the page never builds HTML from data: text is set with `textContent`; a Content Security Policy allows scripts and styles from the interface only (`default-src 'none'`, no inline script, no `eval`), no frames (`frame-ancestors 'none'`), and `X-Content-Type-Options: nosniff` |
 | Command injection through a form field | commands are argument lists built from fixed parts and the form's values, never a shell string; values that are paths stay single arguments |
 | Reading files through the static server | static files are served from a fixed table of names, never from a path in the URL |
-| A passphrase leaks | it is passed to the one child process as an environment variable and never written to the job folder, the output or the log; the job record says only that one was given |
+| Reading files through the picker | it lists names, kinds and sizes of one folder; it never returns a file's content (the same person can already read their own files) |
+| A passphrase leaks | it is passed to the one child process as an environment variable and never written to the job folder, the output or the log; the job record says only that one was given; a new key's passphrase is typed twice and the page warns before making a key without one |
 | A key is copied | the interface never opens a private key; the child process does, exactly as on the command line |
 | A forged approval | approvals are signed by `superscrubber104 approve` with the approver's key; the interface cannot sign, and the verifying side's policy decides whether an approval counts |
 | Runaway jobs fill the disk or the process table | one job per command kind at a time; a job's captured output is capped; jobs can be cancelled |
@@ -66,6 +76,6 @@ Not addressed yet, and recorded as limits: several users on one host with differ
 ## 36.4 Limits
 
 * One user, localhost only, no roles.
-* Progress inside a scanner process is only what the scanner's plugin can see: ClamAV and Trivy report as one step each; SkillSpector by folder.
+* Progress inside a scanner is what the scanner lets the plugin see: a Trivy run, a Semgrep or Bandit batch, or a SkillSpector folder is one step however long it takes; a scanner's pre-flight (loading a large OSV copy) shows only its clock.
 * The evidence screen loads the whole assessment into the page; a delivery with hundreds of thousands of findings is slow to filter.
 * `stage`, `patch`, `eval` and the request commands have no screen yet; the command line does them.

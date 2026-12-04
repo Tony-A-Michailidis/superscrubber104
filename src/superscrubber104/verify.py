@@ -44,7 +44,7 @@ from superscrubber104.core.model import (
     Subject,
 )
 from superscrubber104.core.policy import KeyRole, Policy
-from superscrubber104.core.progress import NO_PROGRESS, Progress
+from superscrubber104.core.progress import NO_PROGRESS, Progress, Steps, byte_meter
 from superscrubber104.core.request import TransferRequest, parse_request
 from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
@@ -263,7 +263,7 @@ class _Verifier:
         progress = self.ctx.progress
         stored = [e for e in self.manifest.entries if e.entry_type is EntryType.FILE]
         progress.emit("phase", name="read", total=len(stored), bytes=sum(e.size for e in stored))
-        read = 0
+        read = read_bytes = 0
 
         for entry in self.manifest.entries:
             subject = Subject.of_path(entry.path)
@@ -276,7 +276,9 @@ class _Verifier:
                     total=len(stored),
                     path=entry.path,
                     size=entry.size,
+                    doneBytes=read_bytes,
                 )
+                read_bytes += entry.size
             if entry.carried:
                 source = self._from_base(entry)
                 if source is None:
@@ -298,8 +300,9 @@ class _Verifier:
             matched += 1
             if entry.entry_type is EntryType.DIRECTORY:
                 continue
+            meter = byte_meter(progress, "read", entry.path, entry.size, read_bytes - entry.size)
             with source.location.open("rb") as stream:
-                actual = hash_stream(stream, chunk_size=self.manifest.chunk_size)
+                actual = hash_stream(stream, chunk_size=self.manifest.chunk_size, on_bytes=meter)
             self.files[entry.path] = FileView(
                 ArtifactRef(entry.path), source.location, actual.size, actual.sha256, self.files.get
             )
@@ -526,9 +529,13 @@ def verify(
         verifier.payload()
         verifier.inspect(handlers or default_handlers())
         progress.emit("phase", name="checks")
+        step = Steps(progress, "checks", 2)
+        step("Checking the chain of custody")
         verifier.custody()
+        step("Checking the ledger of earlier imports (replay, order, expiry)")
         verifier.history(ledger)
         progress.emit("phase", name="assess")
+        Steps(progress, "assess", 1)("Deciding every finding under this side's policy")
         assessment = session.finish(
             Stage.VERIFY,
             manifest_digest=verifier.manifest_digest,

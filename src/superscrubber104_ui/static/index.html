@@ -11,36 +11,88 @@
 <header class="top">
   <div class="brand">superscrubber104 <span id="version" class="muted"></span></div>
   <nav class="tabs" role="tablist">
+    <button class="tab" data-tab="keys" role="tab">Keys</button>
     <button class="tab" data-tab="pack" role="tab">Pack</button>
     <button class="tab" data-tab="verify" role="tab">Verify &amp; approve</button>
     <button class="tab" data-tab="evidence" role="tab">Evidence</button>
     <button class="tab" data-tab="jobs" role="tab">Jobs</button>
   </nav>
+  <button type="button" id="guide-open" class="link">Guide</button>
 </header>
 
 <div id="notice" class="notice" hidden></div>
 
 <main>
+  <!-- First-run guide ------------------------------------------------------------------------ -->
+  <section id="guide" class="guide" hidden>
+    <div class="guide-head">
+      <h1>Start here</h1>
+      <button type="button" id="guide-close" class="link">Hide the guide</button>
+    </div>
+    <p class="lead">superscrubber104 checks everything in a delivery, signs it into a bundle on the connected (low) side, and checks it again on the disconnected (high) side before anyone uses it. Each step below is one screen.</p>
+    <ol class="guide-steps">
+      <li><strong>Make your keys.</strong> The low side needs a <em>packing key</em> to sign bundles; each reviewer on the high side needs an <em>approver key</em>. <button type="button" class="link" data-go="keys">Keys</button></li>
+      <li><strong>Check a delivery.</strong> Point at the folders and click <em>Inspect only</em>: everything is checked, nothing is copied or signed. <button type="button" class="link" data-go="pack">Pack</button></li>
+      <li><strong>Pack it.</strong> Add your packing key and a bundle folder, and click <em>Pack</em>. The bundle is what crosses. <button type="button" class="link" data-go="pack">Pack</button></li>
+      <li><strong>On the high side, verify it.</strong> The high side checks the bundle again with its own policy, and reviewers approve what needs approving. <button type="button" class="link" data-go="verify">Verify &amp; approve</button></li>
+      <li><strong>Read the evidence.</strong> Every finding, why it was decided as it was, and which controls it supports. <button type="button" class="link" data-go="evidence">Evidence</button></li>
+    </ol>
+    <p class="muted">Paths: type them as Windows shows them (<code>C:\Deliveries\x</code>) or use <em>Browse</em>; on WSL they are translated for you. Every action runs the <code>superscrubber104</code> command; the Jobs tab shows exactly what ran.</p>
+  </section>
+
+  <!-- Keys --------------------------------------------------------------------------------- -->
+  <section id="tab-keys" class="panel" hidden>
+    <h1>Generate a key</h1>
+    <p class="lead">A key pair: a <strong>private key</strong> that signs, which never leaves this machine, and a <strong>public key</strong> that the other side pins in its policy to know the signature is yours.</p>
+    <form id="keys-form" class="form" autocomplete="off">
+      <label>What is it for?
+        <select name="role">
+          <option value="pack">Packing bundles (the low side)</option>
+          <option value="approve">Approving findings (a reviewer on the high side)</option>
+          <option value="receipt">Signing import receipts (the high side)</option>
+        </select>
+        <span class="hint" id="role-help">The low side signs each bundle with it; the high side pins its public key to trust those bundles.</span>
+      </label>
+      <div class="row">
+        <label>Key name <span class="hint">the file names: NAME.key and NAME.pub</span><input name="name" required value="pack"></label>
+        <label>Who holds it <span class="hint">a person or a system, shown in the policy; approvals count distinct holders</span><input name="holder" required value="build-pipeline"></label>
+      </div>
+      <label>Folder for the key files <span class="hint">created if it does not exist; keep it private</span>
+        <span class="with-browse"><input name="out" required data-browse="folder"></span></label>
+      <div class="row">
+        <label>Passphrase <span class="hint">recommended: protects the private key; asked for each time it is used</span><input name="passphrase" type="password"></label>
+        <label>Passphrase again<input name="passphrase2" type="password"></label>
+      </div>
+      <div class="actions"><button type="submit" class="primary">Generate the key</button></div>
+    </form>
+    <div id="keys-job" class="job" hidden></div>
+    <div id="keys-result" class="result" hidden></div>
+  </section>
+
   <!-- Low-side operator ------------------------------------------------------------------- -->
   <section id="tab-pack" class="panel" hidden>
     <h1>Pack a delivery</h1>
-    <p class="lead">Inspect the delivery and sign it into a bundle, as <code>superscrubber104 pack</code> does. Paths are on this machine.</p>
+    <p class="lead">Check everything in the delivery and sign it into a bundle. To check without making a bundle, fill only the first fields and click <em>Inspect only</em>.</p>
     <form id="pack-form" class="form" autocomplete="off">
-      <label>Delivery folders or files <span class="hint">one per line</span>
-        <textarea name="inputs" rows="3" required placeholder="/data/delivery"></textarea></label>
+      <label>What to deliver <span class="hint">folders or files, one per line; each becomes a top-level folder of its own name</span>
+        <span class="with-browse"><textarea name="inputs" rows="3" required placeholder="C:\Deliveries\project\delivery" data-browse="any"></textarea></span></label>
       <div class="row">
-        <label>Transfer request <span class="hint">optional</span><input name="request" placeholder="request.yaml"></label>
-        <label>Policy <span class="hint">optional; built-in defaults otherwise</span><input name="policy" placeholder="low/policy.yaml"></label>
+        <label>Policy <span class="hint">the rules and the scanners to use; empty: built-in defaults, no scanners</span>
+          <span class="with-browse"><input name="policy" placeholder="policy.yaml" data-browse="file"></span></label>
+        <label>Transfer request <span class="hint">optional: who asked for this transfer and what it holds</span>
+          <span class="with-browse"><input name="request" placeholder="request.yaml" data-browse="file"></span></label>
       </div>
       <div class="row">
-        <label>Packing key<input name="key" required placeholder="keys/pack.key"></label>
+        <label>Packing key <span class="hint">the private key file (NAME.key). <button type="button" class="link" data-go="keys">No key yet? Generate one</button></span>
+          <span class="with-browse"><input name="key" placeholder="keys/pack.key" data-browse="file"></span></label>
         <label>Key passphrase <span class="hint">if the key has one; never stored</span><input name="passphrase" type="password"></label>
       </div>
       <div class="row">
-        <label>Bundle folder<input name="out" required placeholder="/media/transfer/bundle"></label>
-        <label>Volume size <span class="hint">optional, e.g. 25GB</span><input name="volumeSize"></label>
+        <label>Bundle folder <span class="hint">a new folder; the bundle is written there</span>
+          <span class="with-browse"><input name="out" placeholder="bundles/project" data-browse="folder"></span></label>
+        <label>Volume size <span class="hint">optional, to split for removable media, e.g. 25GB</span><input name="volumeSize"></label>
       </div>
-      <label class="check"><input type="checkbox" name="link"> Hard-link files into the bundle instead of copying</label>
+      <label class="check"><input type="checkbox" name="link"> Hard-link files into the bundle instead of copying (same disk only)</label>
       <div class="actions">
         <button type="submit" class="primary">Pack</button>
         <button type="button" id="inspect-only">Inspect only, in place</button>
@@ -52,24 +104,31 @@
   <!-- High-side reviewer ------------------------------------------------------------------ -->
   <section id="tab-verify" class="panel" hidden>
     <h1>Verify and approve a bundle</h1>
-    <p class="lead">Verify a bundle with this side's own policy, keys and checks, then decide what needs a reviewer, as <code>verify</code> and <code>approve</code> do.</p>
+    <p class="lead">Check a bundle again with this side's own policy, keys and scanners, then decide what needs a reviewer.</p>
     <form id="verify-form" class="form" autocomplete="off">
-      <label>Bundle folder<input name="bundle" required placeholder="/media/transfer/bundle"></label>
+      <label>Bundle folder <span class="hint">the bundle as it arrived</span>
+        <span class="with-browse"><input name="bundle" required data-browse="folder"></span></label>
       <div class="row">
-        <label>This side's policy<input name="policy" placeholder="high/policy.yaml"></label>
-        <label>State folder <span class="hint">the ledger of earlier imports</span><input name="state" placeholder="high/state"></label>
+        <label>This side's policy <span class="hint">it pins the packing key it trusts</span>
+          <span class="with-browse"><input name="policy" data-browse="file"></span></label>
+        <label>State folder <span class="hint">this side's record of earlier imports; catches a replayed bundle</span>
+          <span class="with-browse"><input name="state" data-browse="folder"></span></label>
       </div>
       <div class="row">
-        <label>Evidence folder <span class="hint">optional; kept with the job otherwise</span><input name="out"></label>
-        <label>Packer's public key <span class="hint">only if the policy pins none</span><input name="pubkey"></label>
+        <label>Evidence folder <span class="hint">optional; kept with the job otherwise</span>
+          <span class="with-browse"><input name="out" data-browse="folder"></span></label>
+        <label>Packer's public key <span class="hint">only if the policy pins none (it then blocks: pin it)</span>
+          <span class="with-browse"><input name="pubkey" data-browse="file"></span></label>
       </div>
       <details>
         <summary>More: receipt key, volumes</summary>
         <div class="row">
-          <label>Receipt signing key <span class="hint">optional</span><input name="key"></label>
+          <label>Receipt signing key <span class="hint">optional</span>
+            <span class="with-browse"><input name="key" data-browse="file"></span></label>
           <label>Its passphrase<input name="passphrase" type="password"></label>
         </div>
-        <label>Volume media <span class="hint">one folder per line</span><textarea name="volumes" rows="2"></textarea></label>
+        <label>Volume media <span class="hint">one folder per line</span>
+          <span class="with-browse"><textarea name="volumes" rows="2" data-browse="folder"></textarea></span></label>
       </details>
       <div class="actions"><button type="submit" class="primary">Verify</button></div>
     </form>
@@ -79,17 +138,18 @@
       <h2>Findings to decide</h2>
       <p class="muted" id="decide-note"></p>
       <div class="table-wrap"><table class="grid" id="decide-table">
-        <thead><tr><th></th><th>Decision</th><th>Severity</th><th>Rule</th><th>Where</th><th>Context</th></tr></thead>
+        <thead><tr><th></th><th>Decision</th><th>Finding</th><th>Where</th><th>Context</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <form id="approve-form" class="form" autocomplete="off">
         <h3>Approve the selected findings</h3>
         <p class="muted">Signed with your key by <code>superscrubber104 approve</code>. Whether it counts is the verifying policy's decision: verify again to see.</p>
         <div class="row">
-          <label>Your approver key<input name="key" required></label>
+          <label>Your approver key <span class="hint"><button type="button" class="link" data-go="keys">No key yet? Generate one</button></span>
+            <span class="with-browse"><input name="key" required data-browse="file"></span></label>
           <label>Its passphrase<input name="passphrase" type="password"></label>
         </div>
-        <label>Justification <span class="hint">signed with the approval</span><textarea name="justification" rows="3" required></textarea></label>
+        <label>Justification <span class="hint">why this is acceptable; signed with the approval</span><textarea name="justification" rows="3" required></textarea></label>
         <div class="actions">
           <button type="submit" class="primary">Approve selected</button>
           <button type="button" id="verify-again">Verify again</button>
@@ -103,12 +163,13 @@
   <section id="tab-evidence" class="panel" hidden>
     <h1>Evidence</h1>
     <form id="evidence-form" class="form inline" autocomplete="off">
-      <label>Assessment file or evidence folder<input name="path" required placeholder="import/assessment.verify.json"></label>
+      <label>Assessment file or evidence folder <span class="hint">assessment.*.json, or the bundle or evidence folder that holds one</span>
+        <span class="with-browse"><input name="path" required data-browse="any"></span></label>
       <div class="actions"><button type="submit" class="primary">Open</button></div>
     </form>
     <div id="evidence" hidden>
       <div id="ev-head" class="summary"></div>
-      <div class="actions"><button type="button" id="ev-report">Render the HTML report</button> <span id="ev-report-state" class="muted"></span></div>
+      <div class="actions"><button type="button" id="ev-report">Download the HTML report</button> <span id="ev-report-state" class="muted"></span></div>
       <h2>Plugins</h2>
       <div class="table-wrap"><table class="grid" id="ev-plugins">
         <thead><tr><th>Plugin</th><th>Present</th><th>Version</th><th>Data</th><th>Data age</th><th>Pinned</th><th>Reason</th></tr></thead>
@@ -151,5 +212,24 @@
     <div id="jobs-job" class="job" hidden></div>
   </section>
 </main>
+
+<!-- Path picker ------------------------------------------------------------------------------ -->
+<dialog id="picker">
+  <div class="picker-head">
+    <strong id="picker-title">Choose</strong>
+    <button type="button" id="picker-close" class="link">Close</button>
+  </div>
+  <div class="picker-bar">
+    <button type="button" id="picker-up">Up</button>
+    <input id="picker-path" aria-label="Folder">
+    <button type="button" id="picker-go">Go</button>
+  </div>
+  <div id="picker-places" class="picker-places"></div>
+  <div id="picker-list" class="picker-list"></div>
+  <div class="picker-foot">
+    <span id="picker-note" class="muted"></span>
+    <button type="button" id="picker-choose" class="primary">Choose this folder</button>
+  </div>
+</dialog>
 </body>
 </html>

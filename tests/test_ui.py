@@ -92,9 +92,18 @@ def test_a_run_reports_its_progress(tmp_path: Path) -> None:
     analysed = [e for e in events if e["event"] == "file" and e["phase"] == "analyse"]
     assert [e["index"] for e in analysed] == [1, 2] and {e["total"] for e in analysed} == {2}
     assert all(not Path(e["path"]).is_absolute() for e in analysed)  # delivery paths only
-    summary = summarise(events)
-    assert summary["done"] == {"verdict": "passed", "exit": 0}
-    assert summary["total"] == 2 and summary["bytesDone"] == summary["bytes"]
+    # Every phase knows its size before it starts, the read phase too (a walk of names and sizes).
+    read = next(e for e in events if e["event"] == "phase" and e["name"] == "read")
+    assert (read["total"], read["bytes"]) == (2, len("print(1)\n") + len("hello\n"))
+    reads = [e for e in events if e["event"] == "file" and e["phase"] == "read"]
+    assert [e["doneBytes"] for e in reads] == [0, reads[0]["size"]]  # reported before each read
+    # The units, checks and decide phases name what they are doing.
+    labels = [e["label"] for e in events if e["event"] == "step" and not e.get("scanner")]
+    assert "Checking offline readiness across the delivery" in labels
+    assert "Deciding every finding under the policy" in labels
+    summary = summarise(events[: events.index(analysed[-1]) + 1])
+    assert (summary["phase"], summary["total"], summary["index"]) == ("analyse", 2, 2)
+    assert summarise(events)["done"] == {"verdict": "passed", "exit": 0}
 
 
 def test_progress_never_changes_the_evidence(tmp_path: Path) -> None:
@@ -120,7 +129,7 @@ def test_summary_follows_scanners_and_steps() -> None:
     ]
     summary = summarise(events)
     clamav, skill, trivy = summary["scanners"]
-    assert (clamav["state"], clamav["took"]) == ("done", 60.0)
+    assert (clamav["state"], clamav["took"]) == ("done", 60.5)  # its pre-flight counts too
     assert skill["state"] == "running" and summary["step"]["index"] == 3
     assert (trivy["state"], trivy["reason"]) == ("failed", "no db")
 

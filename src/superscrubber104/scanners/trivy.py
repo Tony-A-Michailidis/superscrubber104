@@ -37,6 +37,7 @@ from superscrubber104.core.model import (
 )
 from superscrubber104.core.paths import check_member_name
 from superscrubber104.core.policy import PluginPolicy
+from superscrubber104.core.progress import ScannerSteps
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target
 from superscrubber104.scanners.kev import KevFeed
 
@@ -294,7 +295,9 @@ class Trivy:
             )
             return
         failures = 0
-        for job in jobs:
+        steps = ScannerSteps(ctx.progress, self.name, len(jobs))
+        for index, job in enumerate(jobs, 1):
+            steps(index, job.label)
             output = ready.workdir / f"trivy-{len(list(ready.workdir.glob('trivy-*')))}.json"
             try:
                 ready.run([*job.args, *self._common(ready), "--output", str(output)])

@@ -25,6 +25,7 @@ from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, ArtifactRef, Severity, Subject
 from superscrubber104.core.paths import check_member_name
 from superscrubber104.core.policy import PluginPolicy
+from superscrubber104.core.progress import ScannerSteps
 from superscrubber104.handlers.common import (
     TEST_CONTEXT,
     TEST_PATH,
@@ -182,7 +183,10 @@ class _Sast:
         if not chosen:
             return
         flagged: set[str] = set()
-        for batch in _batches(chosen):
+        batches = _batches(chosen)
+        steps = ScannerSteps(ctx.progress, self.name, len(batches))
+        for number, batch in enumerate(batches, 1):
+            steps(number, f"batch {number} of {len(batches)}: {len(batch)} of {len(chosen)} files")
             output = ready.workdir / f"{self.name}-{len(list(ready.workdir.glob('*.json')))}.json"
             ready.run(self.command(ready, batch, output), ok=(0, 1))
             try:
