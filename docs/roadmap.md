@@ -159,6 +159,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 
 | Item | Today | Where |
 |---|---|---|
+| A plugin for the site's licensed antivirus (one that reads files over 2 GiB whole), pinned and pre-flighted like ClamAV, beside it under the `malware` capability; until then a file over ClamAV's 2 GiB ceiling is `malware.scan.partial` | ClamAV only | [21](design/21-scanners-and-basics.md) |
 | Grype and OSV-Scanner plugins | Trivy, and superscrubber104's own offline OSV match (`plugins.osv`) | [21](design/21-scanners-and-basics.md) |
 | OSV match for Alpine (apk version ordering) and for Red Hat, Fedora and SUSE packages (ecosystem names); CVSS v4 scores | recorded gaps; Trivy covers them inside images; a CVSS v4-only advisory takes its own rating, or high | [21](design/21-scanners-and-basics.md) |
 | Semgrep rule timeouts (12 in the real delivery, in image layers and wheels): per-file limits and a retry with a longer one | recorded as not assessed | [21](design/21-scanners-and-basics.md) |
