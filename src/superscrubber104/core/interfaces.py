@@ -25,6 +25,7 @@ from superscrubber104.core.model import (
     Verification,
 )
 from superscrubber104.core.policy import Policy
+from superscrubber104.core.progress import NO_PROGRESS, Progress
 from superscrubber104.core.rules import Recorder
 
 
@@ -79,6 +80,8 @@ class Context:
     # Path globs whose documents will be fed to a model (knowledge-base corpora): from the
     # transfer request's ``unit: knowledge-base`` entries, or given on the command line.
     corpora: tuple[str, ...] = ()
+    # Progress for people watching the run (never evidence): core.progress.
+    progress: Progress = NO_PROGRESS
 
 
 @runtime_checkable

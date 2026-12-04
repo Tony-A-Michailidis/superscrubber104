@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- A local web interface, `superscrubber104-ui` ([doc 36](docs/design/36-front-end.md)): a screen for the operator who packs, one for the reviewer who verifies and approves, one for the assessor who reads the evidence, and the jobs run from them. Long runs are shown as they happen (phase, file, each scanner and its time, SkillSpector's folders). Every action is a run of the command line with the same arguments; the interface decides nothing, never opens a private key (a passphrase goes to the one child process that needs it), listens on the loopback address only, and needs a session token on every call. Python's standard library only, and no script or style the page does not serve itself.
+- `pack`, `verify` and `model inspect` take `--progress FILE`: progress events, one JSON object per line, for people watching. Never evidence.
+
+### Security
+
+- The source may not import `http.server`, `socketserver` or `webbrowser` (ruff), except the interface's listener, `superscrubber104_ui/serve.py`, which refuses any address but loopback.
+
 ## [0.2.0] - 2026-12-02
 
 The zero-trust release. The tool no longer lowers or drops any finding, leaves no file or code out of scope, and records every check it cannot make as not assessed. It also verifies jar, NuGet and VS Code Marketplace signatures with their timestamps and countersignatures, scans source and root filesystems in archives at any depth, checks MCP servers in seven languages, and matches every package against a pinned, offline OSV copy. A site upgrading from 0.1.0 will see more findings: several default severities are higher, third-party code is checked, and `vuln.component.advisory` is not assessed until `plugins.osv` is configured.

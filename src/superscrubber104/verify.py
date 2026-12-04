@@ -44,6 +44,7 @@ from superscrubber104.core.model import (
     Subject,
 )
 from superscrubber104.core.policy import KeyRole, Policy
+from superscrubber104.core.progress import NO_PROGRESS, Progress
 from superscrubber104.core.request import TransferRequest, parse_request
 from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
@@ -259,9 +260,23 @@ class _Verifier:
         else:
             found = {s.path: s for s in scan("", root)} if root.is_dir() else {}
         matched = 0
+        progress = self.ctx.progress
+        stored = [e for e in self.manifest.entries if e.entry_type is EntryType.FILE]
+        progress.emit("phase", name="read", total=len(stored), bytes=sum(e.size for e in stored))
+        read = 0
 
         for entry in self.manifest.entries:
             subject = Subject.of_path(entry.path)
+            if entry.entry_type is EntryType.FILE:
+                read += 1
+                progress.emit(
+                    "file",
+                    phase="read",
+                    index=read,
+                    total=len(stored),
+                    path=entry.path,
+                    size=entry.size,
+                )
             if entry.carried:
                 source = self._from_base(entry)
                 if source is None:
@@ -364,8 +379,21 @@ class _Verifier:
         corpora = self.request.corpora if self.request else ()
         with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
             analyzer = Analyzer(replace(self.ctx, corpora=corpora), handlers, Path(scratch))
-            for view in self.files.values():
+            files, progress = self.files, self.ctx.progress
+            progress.emit(
+                "phase", name="analyse", total=len(files), bytes=sum(v.size for v in files.values())
+            )
+            for index, view in enumerate(files.values(), 1):
+                progress.emit(
+                    "file",
+                    phase="analyse",
+                    index=index,
+                    total=len(files),
+                    path=view.ref.path,
+                    size=view.size,
+                )
                 analyzer.analyze(view)
+            progress.emit("phase", name="units")
             analysis = finish(analyzer, default_assemblers())
         self.analysis = analysis
         self.plugins = run_scanners(self.ctx, targets(self.files.values()), analysis)
@@ -467,6 +495,7 @@ def verify(
     volume_dirs: Sequence[Path] = (),
     bases: Sequence[Path] = (),
     use: Callable[[Verified], None] | None = None,
+    progress: Progress = NO_PROGRESS,
 ) -> VerifyResult:
     """Verify ``bundle`` against ``policy``.
 
@@ -486,7 +515,7 @@ def verify(
     if pubkey is not None and policy.signers_with_role(KeyRole.PACK):
         raise ConfigError("the policy pins its own pack signers; --pubkey cannot add another")
     now = now or utc_now()
-    session = Session.start(policy, now)
+    session = Session.start(policy, now, progress=progress)
     ledger = Ledger(state) if state is not None else None
 
     verifier = _Verifier(bundle, policy, pubkey, session.ctx)
@@ -496,8 +525,10 @@ def verify(
         verifier.control_files()
         verifier.payload()
         verifier.inspect(handlers or default_handlers())
+        progress.emit("phase", name="checks")
         verifier.custody()
         verifier.history(ledger)
+        progress.emit("phase", name="assess")
         assessment = session.finish(
             Stage.VERIFY,
             manifest_digest=verifier.manifest_digest,

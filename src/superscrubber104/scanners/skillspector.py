@@ -224,7 +224,8 @@ class SkillSpector:
             )
         known = {a.ref.path for a in analysis.artifacts if not a.ref.member}
         failures = 0
-        for root in roots:
+        for step, root in enumerate(roots, 1):
+            ctx.progress.emit("step", scanner=self.name, index=step, total=len(roots), label=root)
             location = _on_disk(root, targets)
             subject = Subject.of_path(root)
             if location is None:

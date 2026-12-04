@@ -206,6 +206,20 @@ Exit codes are the same for every command, so they work as CI gates:
 | 2 | Usage or configuration error |
 | 3 | Refused: an integrity or authenticity check failed, a block the policy marks `overridable: false` stands, or the tool itself failed part-way |
 
+### The local interface
+
+The same commands have a web interface, for this machine only:
+
+```console
+$ superscrubber104-ui
+superscrubber104 interface, for this machine only. Open:
+  http://127.0.0.1:8765/#token=...
+```
+
+It has a screen for the low-side operator who packs, one for the high-side reviewer who verifies and approves, and one for the assessor who reads the evidence. A long run, such as a 50-minute scan, is shown as it happens: the phase, the file in hand, each scanner and how long it has taken. Every action is a run of the `superscrubber104` command with the same arguments you would type, and the interface shows that command's own output and evidence; it decides nothing itself and never opens a private key. It listens on the loopback address only, and every call needs the session token in the address it prints. Under WSL, open that address in the Windows browser. The design and its threat model are in [doc 36](docs/design/36-front-end.md).
+
+`pack`, `verify` and `model inspect` take `--progress FILE` to write the same progress events for any other tool to follow, one JSON object per line.
+
 ## What it checks
 
 One line per area; [docs/features.md](docs/features.md) has the detail and each design document the specification. `superscrubber104 rules` lists every check, as does [docs/rules.md](docs/rules.md).
@@ -288,6 +302,7 @@ superscrubber104 is pre-alpha: every command works end to end and is tested, but
 | 1d | `eval` | Behavioural verification of models on both sides of the gap; model signatures | built |
 | 2 | controls-as-code | Control-mapped gap reports for coding-agent setups | planned |
 | 3 | MCP policy gateway | Runtime enforcement between agents and MCP servers | planned |
+| UI | `superscrubber104-ui` | A local web interface: pack, verify and approve, read the evidence, watch long runs | built (one user, localhost; roles and the policy workbench to come) |
 
 What is not built yet, item by item, is in [docs/roadmap.md](docs/roadmap.md). The design documents are in [docs/design/](docs/design/README.md).
 

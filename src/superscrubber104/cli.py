@@ -1,10 +1,11 @@
 """Command-line entry point."""
 
+import contextlib
 import functools
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import ParamSpec
 
@@ -15,8 +16,9 @@ from superscrubber104.analyzer import TOOL
 from superscrubber104.approvals import approve as run_approve
 from superscrubber104.bundle import encode
 from superscrubber104.core.errors import ConfigError, Superscrubber104Error
-from superscrubber104.core.model import Analysis, Stage, Verdict
+from superscrubber104.core.model import Analysis, Assessment, Stage, Verdict
 from superscrubber104.core.policy import KeyRole, Policy, load_policy
+from superscrubber104.core.progress import NO_PROGRESS, JsonLinesProgress, Progress
 from superscrubber104.core.request import load_request
 from superscrubber104.core.serde import from_data, to_data
 from superscrubber104.core.signing import (
@@ -74,6 +76,38 @@ from superscrubber104.volumes import check_volume
 
 P = ParamSpec("P")
 _FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
+_PROGRESS = click.option(
+    "--progress",
+    "progress_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Append progress events to this file while the run goes, one JSON object per line "
+    "(for people watching; never evidence).",
+)
+
+
+@contextlib.contextmanager
+def _watched(path: Path | None, command: str) -> Iterator[Progress]:
+    """Progress for one run: ``start``, then ``failed`` if it raises; the command emits ``done``."""
+    if path is None:
+        yield NO_PROGRESS
+        return
+    reporter = JsonLinesProgress(path)
+    reporter.emit("start", command=command)
+    try:
+        yield reporter
+    except Exception as exc:
+        reporter.emit("failed", error=str(exc)[:500])
+        raise
+    finally:
+        reporter.close()
+
+
+def _done(progress: Progress, assessment: "Assessment") -> int:
+    code = exit_code(assessment)
+    progress.emit("done", verdict=assessment.summary.verdict.value, exit=code)
+    return code
+
+
 _PASSPHRASE = click.option(
     "--passphrase-env",
     metavar="VAR",
@@ -179,6 +213,7 @@ def keygen(out: Path, name: str, holder: str, passphrase_env: str | None) -> Non
 )
 @click.option("--link", is_flag=True, help="Hard-link files into the payload instead of copying.")
 @click.option("-v", "--verbose", is_flag=True, help="Also list allowed findings.")
+@_PROGRESS
 @_PASSPHRASE
 @_reports_errors
 def pack(
@@ -191,6 +226,7 @@ def pack(
     delta_from: Path | None,
     link: bool,
     verbose: bool,
+    progress_path: Path | None,
     passphrase_env: str | None,
 ) -> None:
     """Inventory, inspect and sign INPUTS into a bundle.
@@ -206,23 +242,26 @@ def pack(
         size = parse_size(volume_size) if volume_size else None
     except ValueError as exc:
         raise ConfigError(f"--volume-size: {exc}") from exc
-    result = run_pack(
-        inputs,
-        out,
-        signer=signer,
-        policy=_policy(policy),
-        request_path=request,
-        volume_size=size,
-        delta_from=delta_from,
-        link=link,
-    )
+    with _watched(progress_path, "pack") as progress:
+        result = run_pack(
+            inputs,
+            out,
+            signer=signer,
+            policy=_policy(policy),
+            request_path=request,
+            volume_size=size,
+            delta_from=delta_from,
+            link=link,
+            progress=progress,
+        )
+        code = _done(progress, result.assessment)
     click.echo(render(result.assessment, verbose=verbose))
     click.echo(f"manifest: {result.manifest_digest}")
     if result.signed:
         click.echo(f"bundle:   {result.bundle} (signed by {signer.key_id})")
     else:
         click.echo(f"bundle:   {result.bundle} (NOT SIGNED: refused)")
-    sys.exit(exit_code(result.assessment))
+    sys.exit(code)
 
 
 @main.command()
@@ -255,6 +294,7 @@ def pack(
     help="An accepted earlier bundle that this delta's carried files come from (repeatable).",
 )
 @click.option("-v", "--verbose", is_flag=True, help="Also list allowed findings.")
+@_PROGRESS
 @_PASSPHRASE
 @_reports_errors
 def verify(
@@ -267,6 +307,7 @@ def verify(
     volume_dirs: tuple[Path, ...],
     bases: tuple[Path, ...],
     verbose: bool,
+    progress_path: Path | None,
     passphrase_env: str | None,
 ) -> None:
     """Verify BUNDLE with this side's own policy, keys and checks.
@@ -281,20 +322,23 @@ def verify(
         raise ConfigError(
             "no trusted signer: pin one in the policy (trust.signers) or pass --pubkey"
         )
-    result = run_verify(
-        bundle,
-        policy=loaded,
-        pubkey=load_verify_key(pubkey) if pubkey else None,
-        state=state,
-        receipt_signer=_key(key, passphrase_env),
-        out=out,
-        volume_dirs=volume_dirs,
-        bases=bases,
-    )
+    with _watched(progress_path, "verify") as progress:
+        result = run_verify(
+            bundle,
+            policy=loaded,
+            pubkey=load_verify_key(pubkey) if pubkey else None,
+            state=state,
+            receipt_signer=_key(key, passphrase_env),
+            out=out,
+            volume_dirs=volume_dirs,
+            bases=bases,
+            progress=progress,
+        )
+        code = _done(progress, result.assessment)
     click.echo(render(result.assessment, verbose=verbose))
     for path in result.outputs:
         click.echo(f"wrote:    {path}")
-    sys.exit(exit_code(result.assessment))
+    sys.exit(code)
 
 
 @main.command()
@@ -682,6 +726,7 @@ def model() -> None:
     "report).",
 )
 @click.option("-v", "--verbose", is_flag=True, help="Also list allowed findings.")
+@_PROGRESS
 @_reports_errors
 def model_inspect(
     inputs: tuple[Path, ...],
@@ -690,16 +735,19 @@ def model_inspect(
     corpus: tuple[str, ...],
     out: Path | None,
     verbose: bool,
+    progress_path: Path | None,
 ) -> None:
     """Record and check the model packages in INPUTS, in place, without packing.
 
     Exit codes are those of 'superscrubber104 verify'.
     """
-    result = inspect_paths(inputs, policy=_policy(policy), corpora=corpus)
-    if out is not None:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "analysis.inspect.json").write_bytes(encode(result.analysis))
-        (out / "assessment.inspect.json").write_bytes(encode(result.assessment))
+    with _watched(progress_path, "model inspect") as progress:
+        result = inspect_paths(inputs, policy=_policy(policy), corpora=corpus, progress=progress)
+        if out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "analysis.inspect.json").write_bytes(encode(result.analysis))
+            (out / "assessment.inspect.json").write_bytes(encode(result.assessment))
+        code = _done(progress, result.assessment)
     if as_json:
         document = {
             "units": [to_data(u) for u in result.analysis.units],
@@ -711,7 +759,7 @@ def model_inspect(
         click.echo(render_packages(result.analysis.units))
         click.echo()
         click.echo(render(result.assessment, verbose=verbose))
-    sys.exit(exit_code(result.assessment))
+    sys.exit(code)
 
 
 @main.group()

@@ -12,16 +12,18 @@ A user interface to watch runs, configure the tool and approve or reject finding
 
 * **The command line and the signed evidence stay the source of truth.** The interface reads assessments and writes approvals and policy files through the same core; it decides nothing itself.
 * **Offline and vendorable.** No CDN, no telemetry, every asset bundled: it crosses its own airlock like the rest.
-* **Optional.** A separate extra (`superscrubber104[ui]`); the core keeps its three dependencies, and a site that wants only the command line runs no web server.
+* **Optional.** Its own package beside the core, with no dependency of its own; the core still bans every network module, and nothing listens unless `superscrubber104-ui` is run.
 * **Approvals stay signed by people.** The interface never holds approvers' keys; each approver signs with their own (a hardware token where possible), in the existing approval format.
-* **It is attack surface on the high side.** Local-only by default, authenticated, every action in the ledger, with its own threat model in `docs/design/` before it is built.
+* **It is attack surface on the high side.** Local-only, authenticated by a session token, every action kept as a job (its command line, output and evidence; a signed log of actions comes with roles), with its own threat model ([doc 36](design/36-front-end.md#363-threat-model)).
 
-| Step | What | Risk |
+Built (2026-12-04, [doc 36](design/36-front-end.md)): `superscrubber104-ui`, with a screen for each of the operator who packs, the reviewer who verifies and approves, and the assessor who reads the evidence, a list of jobs, and every long run shown as it happens (`--progress` events from the core). One user, localhost only, no roles.
+
+| Next | What | Risk |
 |---|---|---|
-| 1 | Evidence browser: one offline file over an assessment; filter by rule, attribute, context and "decided by", drill into findings, the control matrix. Reads only | low |
-| 2 | Policy workbench: edit with schema validation; re-assess existing evidence under the edited policy and show what changes | low |
-| 3 | Approval workstation: the queue of findings to decide, with context, justification and quorum; approvers sign locally | medium: needs the threat model first |
-| 4 | Live runs and history across bundles; multi-user only if needed | high: users, authentication, more to accredit |
+| 1 | Policy workbench: edit the policy with schema validation; re-assess existing evidence under the edited policy and show what changes | low |
+| 2 | Roles and separation of duties (packer, approver, assessor), with several users on one host, and a signed log of interface actions | medium: needs its own design |
+| 3 | Screens for `stage`, `patch`, `eval` and the request commands | low |
+| 4 | History across bundles; a shared server for several reviewers, with TLS | high: users, authentication, more to accredit |
 
 ## On hold: the order
 

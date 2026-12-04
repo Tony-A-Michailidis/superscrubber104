@@ -33,6 +33,7 @@ from superscrubber104.core.model import (
     Verdict,
 )
 from superscrubber104.core.policy import Policy
+from superscrubber104.core.progress import NO_PROGRESS, Progress
 from superscrubber104.core.request import TransferRequest, load_request
 from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Signer, sign_envelope
@@ -122,6 +123,7 @@ def pack(
     volume_size: int | None = None,
     delta_from: Path | None = None,
     link: bool = False,
+    progress: Progress = NO_PROGRESS,
 ) -> PackResult:
     """Build a bundle from ``inputs`` in ``output``.
 
@@ -139,7 +141,7 @@ def pack(
     request: TransferRequest | None = load_request(request_path) if request_path else None
     planned = plan_inputs(inputs)
     _prepare_output(output, inputs)
-    session = Session.start(policy, now, request.corpora if request else ())
+    session = Session.start(policy, now, request.corpora if request else (), progress)
     ctx, recorder = session.ctx, session.ctx.recorder
 
     base_digest, base_entries = _load_base(delta_from) if delta_from else (None, {})
@@ -153,6 +155,7 @@ def pack(
     with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
         analyzer = Analyzer(ctx, handlers or default_handlers(), Path(scratch))
 
+        progress.emit("phase", name="read")
         for prefix, location in planned:
             for source in scan(prefix, location):
                 if not source.safe:
@@ -180,6 +183,9 @@ def pack(
                     files[source.path] = FileView(
                         ref, location, content.size, content.sha256, files.get
                     )
+                    progress.emit(
+                        "file", phase="read", index=len(files), path=source.path, size=content.size
+                    )
                     continue
                 if source.entry_type is EntryType.DIRECTORY:
                     if writer is None:
@@ -191,11 +197,24 @@ def pack(
                 )
                 analyzer.record(ref, source.entry_type, source.link_target)
 
-        for view in files.values():
+        progress.emit(
+            "phase", name="analyse", total=len(files), bytes=sum(v.size for v in files.values())
+        )
+        for index, view in enumerate(files.values(), 1):
+            progress.emit(
+                "file",
+                phase="analyse",
+                index=index,
+                total=len(files),
+                path=view.ref.path,
+                size=view.size,
+            )
             analyzer.analyze(view)
+        progress.emit("phase", name="units")
         analysis = finish(analyzer, default_assemblers())
 
     plugins = run_scanners(ctx, targets(files.values()), analysis)
+    progress.emit("phase", name="checks")
     check_paths(entries, ctx)
     check_request(request, entries, ctx)
     check_request_units(request, analysis.units, ctx)
@@ -209,6 +228,7 @@ def pack(
 
     subjects[layout.ANALYSIS] = layout.write(output / layout.ANALYSIS, analysis)
 
+    progress.emit("phase", name="assess")
     assessment = session.finish(
         Stage.PACK,
         manifest_digest=manifest_digest,

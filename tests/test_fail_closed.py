@@ -24,6 +24,7 @@ from click.testing import CliRunner
 from superscrubber104 import scanners
 from superscrubber104.cli import main
 from superscrubber104.core.model import Disposition, Result, Verdict
+from superscrubber104.core.progress import NO_PROGRESS
 from superscrubber104.formats.sigstore import BundleError, parse_bundle
 from superscrubber104.handlers.secrets import SecretsHandler
 from superscrubber104.units.model_package import ModelPackageAssembler
@@ -114,6 +115,7 @@ def test_a_scanner_that_raises_is_a_scan_error(monkeypatch: pytest.MonkeyPatch) 
     class Ctx:
         recorder = Recorder()
         policy = type("P", (), {"plugins": {"raising": object()}})()
+        progress = NO_PROGRESS
 
     monkeypatch.setattr(scanners, "Preflight", Preflight)
     monkeypatch.setattr(scanners, "CAPABILITIES", {})

@@ -132,13 +132,20 @@ def run_scanners(
             )
     ran: set[str] = set()
     failed: dict[str, list[str]] = {}  # capability -> why each configured scanner did not run
+    progress = ctx.progress
+    if not preflight_only:
+        progress.emit("phase", name="scanners", total=len(scanners))
     with tempfile.TemporaryDirectory(prefix="superscrubber104-scan-") as scratch:
         for scanner in scanners:
             policy = configured.get(scanner.name)
             if policy is None:
+                if not preflight_only:
+                    progress.emit("scanner", name=scanner.name, state="not-configured")
                 continue
             workdir = Path(scratch) / scanner.name
             workdir.mkdir()
+            if not preflight_only:
+                progress.emit("scanner", name=scanner.name, state="preflight")
             status, ready = Preflight(scanner, policy, ctx, workdir).run()
             statuses.append(status)
             if preflight_only:
@@ -146,7 +153,9 @@ def run_scanners(
             if ready is None:
                 why = f"{scanner.name} is configured but failed its pre-flight (see plugin.*)"
                 failed.setdefault(scanner.capability, []).append(why)
+                progress.emit("scanner", name=scanner.name, state="failed", reason=status.reason)
                 continue
+            progress.emit("scanner", name=scanner.name, state="running")
             try:
                 scanner.scan(ready, targets, analysis, ctx)
             except Exception as exc:
@@ -155,7 +164,9 @@ def run_scanners(
                 ctx.recorder.error("plugin.scan.error", subject, tool=ready.tool, error=error)
                 why = f"{scanner.name} is configured but failed (see plugin.scan.error)"
                 failed.setdefault(scanner.capability, []).append(why)
+                progress.emit("scanner", name=scanner.name, state="failed", reason="scan error")
                 continue
+            progress.emit("scanner", name=scanner.name, state="done")
             ran.add(scanner.capability)
     for capability, (rules, applies, reason) in CAPABILITIES.items():
         if capability not in ran and not preflight_only and applies(analysis):

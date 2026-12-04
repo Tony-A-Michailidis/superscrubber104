@@ -18,6 +18,7 @@ from superscrubber104.checks.transfer import check_policy
 from superscrubber104.core.interfaces import Handler
 from superscrubber104.core.model import Analysis, ArtifactRef, Assessment, EntryType, Stage, Subject
 from superscrubber104.core.policy import Policy
+from superscrubber104.core.progress import NO_PROGRESS, Progress
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import hash_stream
 from superscrubber104.scanners import run_scanners, targets
@@ -41,14 +42,16 @@ def inspect_paths(
     run_plugins: bool = True,
     corpora: Sequence[str] = (),
     stage: Stage = Stage.INSPECT,
+    progress: Progress = NO_PROGRESS,
 ) -> InspectResult:
     now = now or utc_now()
     planned = plan_inputs(inputs)
-    session = Session.start(policy, now, tuple(corpora))
+    session = Session.start(policy, now, tuple(corpora), progress)
     ctx = session.ctx
     files: dict[str, FileView] = {}
     with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
         analyzer = Analyzer(ctx, handlers or default_handlers(), Path(scratch))
+        progress.emit("phase", name="read")
         for prefix, location in planned:
             for source in scan(prefix, location):
                 if not source.safe:
@@ -63,13 +66,30 @@ def inspect_paths(
                     files[source.path] = FileView(
                         ref, source.location, digest.size, digest.sha256, files.get
                     )
+                    progress.emit(
+                        "file", phase="read", index=len(files), path=source.path, size=digest.size
+                    )
                 else:
                     analyzer.record(ref, source.entry_type, source.link_target)
-        for view in files.values():
+        progress.emit(
+            "phase", name="analyse", total=len(files), bytes=sum(v.size for v in files.values())
+        )
+        for index, view in enumerate(files.values(), 1):
+            progress.emit(
+                "file",
+                phase="analyse",
+                index=index,
+                total=len(files),
+                path=view.ref.path,
+                size=view.size,
+            )
             analyzer.analyze(view)
+        progress.emit("phase", name="units")
         analysis = finish(analyzer, default_assemblers())
     plugins = run_scanners(ctx, targets(files.values()), analysis) if run_plugins else ()
+    progress.emit("phase", name="checks")
     check_policy(ctx)
+    progress.emit("phase", name="assess")
     assessment = session.finish(
         stage,
         manifest_digest=None,

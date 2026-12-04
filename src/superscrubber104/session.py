@@ -19,6 +19,7 @@ from superscrubber104.core.model import (
     summarize,
 )
 from superscrubber104.core.policy import Policy, evaluate
+from superscrubber104.core.progress import NO_PROGRESS, Progress
 from superscrubber104.core.rules import FindingFactory, Recorder, RuleRegistry
 
 EXIT_OK = 0
@@ -41,11 +42,19 @@ class Session:
     ctx: Context
 
     @classmethod
-    def start(cls, policy: Policy, now: datetime, corpora: tuple[str, ...] = ()) -> "Session":
+    def start(
+        cls,
+        policy: Policy,
+        now: datetime,
+        corpora: tuple[str, ...] = (),
+        progress: Progress = NO_PROGRESS,
+    ) -> "Session":
         catalog = policy.catalog()
         registry = builtin_registry(catalog)
         factory = FindingFactory(registry, ControlMapping(catalog, policy.control_overrides))
-        ctx = Context(policy=policy, recorder=Recorder(factory), now=now, corpora=corpora)
+        ctx = Context(
+            policy=policy, recorder=Recorder(factory), now=now, corpora=corpora, progress=progress
+        )
         return cls(registry, ctx)
 
     def finish(

@@ -47,12 +47,14 @@ zstd = ["backports.zstd>=1.0; python_version < '3.14'"]
 
 [project.scripts]
 superscrubber104 = "superscrubber104.cli:main"
+# The local web interface (docs/design/36-front-end.md): nothing listens unless this is run.
+superscrubber104-ui = "superscrubber104_ui.serve:main"
 
 [tool.hatch.version]
 path = "src/superscrubber104/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/superscrubber104"]
+packages = ["src/superscrubber104", "src/superscrubber104_ui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -92,6 +94,8 @@ select = [
 # the suite blocks the network by replacing socket (conftest), and checks that it does
 "tests/conftest.py" = ["TID251"]
 "tests/test_cli.py" = ["TID251"]
+# The interface's listener, loopback only: the one file allowed a server socket.
+"src/superscrubber104_ui/serve.py" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # Never execute what we inspect, and never phone home.
@@ -110,6 +114,9 @@ select = [
 "xmlrpc".msg = "No network calls at runtime."
 "urllib3".msg = "No network calls at runtime."
 "aiohttp".msg = "No network calls at runtime."
+"http.server".msg = "No listening sockets; only superscrubber104_ui/serve.py, on loopback."
+"socketserver".msg = "No listening sockets; only superscrubber104_ui/serve.py, on loopback."
+"webbrowser".msg = "Only superscrubber104_ui/serve.py opens a browser, on request."
 
 [tool.mypy]
 python_version = "3.11"

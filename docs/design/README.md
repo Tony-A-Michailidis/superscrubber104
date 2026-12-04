@@ -39,5 +39,6 @@ The original project brief, split by topic. Section numbers (§N) are kept from 
 | [33-patching-and-feeds.md](33-patching-and-feeds.md) | new | `superscrubber104 patch inventory/plan/confirm`, OSV, updateinfo, MSRC CVRF and KEV feeds with freshness, emergency plans, Authenticode via osslsigncode (implemented) |
 | [34-staging.md](34-staging.md) | new | `superscrubber104 stage` and `superscrubber104 patch stage`: accepted bundles only, re-hash on copy, target layouts (files, models, PyPI, npm, dnf, apt, OCI, Windows), ledger events, downgrade protection (implemented) |
 | [35-zarf-and-hauler.md](35-zarf-and-hauler.md) | new | What Zarf 1.0 and Hauler 2.1 do (sourced), how superscrubber104 relates to them, and Zarf packages and Hauler hauls (as built) |
+| [36-front-end.md](36-front-end.md) | new | The local web interface: pack, verify and approve, and evidence screens, jobs over the command line, progress events, threat model (implemented) |
 
 The rule reference, [../rules.md](../rules.md), lists every check with its severity, default outcome and controls. It is generated from the catalogue by `superscrubber104 rules`.

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>superscrubber104</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">superscrubber104 <span id="version" class="muted"></span></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" data-tab="pack" role="tab">Pack</button>
+    <button class="tab" data-tab="verify" role="tab">Verify &amp; approve</button>
+    <button class="tab" data-tab="evidence" role="tab">Evidence</button>
+    <button class="tab" data-tab="jobs" role="tab">Jobs</button>
+  </nav>
+</header>
+
+<div id="notice" class="notice" hidden></div>
+
+<main>
+  <!-- Low-side operator ------------------------------------------------------------------- -->
+  <section id="tab-pack" class="panel" hidden>
+    <h1>Pack a delivery</h1>
+    <p class="lead">Inspect the delivery and sign it into a bundle, as <code>superscrubber104 pack</code> does. Paths are on this machine.</p>
+    <form id="pack-form" class="form" autocomplete="off">
+      <label>Delivery folders or files <span class="hint">one per line</span>
+        <textarea name="inputs" rows="3" required placeholder="/data/delivery"></textarea></label>
+      <div class="row">
+        <label>Transfer request <span class="hint">optional</span><input name="request" placeholder="request.yaml"></label>
+        <label>Policy <span class="hint">optional; built-in defaults otherwise</span><input name="policy" placeholder="low/policy.yaml"></label>
+      </div>
+      <div class="row">
+        <label>Packing key<input name="key" required placeholder="keys/pack.key"></label>
+        <label>Key passphrase <span class="hint">if the key has one; never stored</span><input name="passphrase" type="password"></label>
+      </div>
+      <div class="row">
+        <label>Bundle folder<input name="out" required placeholder="/media/transfer/bundle"></label>
+        <label>Volume size <span class="hint">optional, e.g. 25GB</span><input name="volumeSize"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="link"> Hard-link files into the bundle instead of copying</label>
+      <div class="actions">
+        <button type="submit" class="primary">Pack</button>
+        <button type="button" id="inspect-only">Inspect only, in place</button>
+      </div>
+    </form>
+    <div id="pack-job" class="job" hidden></div>
+  </section>
+
+  <!-- High-side reviewer ------------------------------------------------------------------ -->
+  <section id="tab-verify" class="panel" hidden>
+    <h1>Verify and approve a bundle</h1>
+    <p class="lead">Verify a bundle with this side's own policy, keys and checks, then decide what needs a reviewer, as <code>verify</code> and <code>approve</code> do.</p>
+    <form id="verify-form" class="form" autocomplete="off">
+      <label>Bundle folder<input name="bundle" required placeholder="/media/transfer/bundle"></label>
+      <div class="row">
+        <label>This side's policy<input name="policy" placeholder="high/policy.yaml"></label>
+        <label>State folder <span class="hint">the ledger of earlier imports</span><input name="state" placeholder="high/state"></label>
+      </div>
+      <div class="row">
+        <label>Evidence folder <span class="hint">optional; kept with the job otherwise</span><input name="out"></label>
+        <label>Packer's public key <span class="hint">only if the policy pins none</span><input name="pubkey"></label>
+      </div>
+      <details>
+        <summary>More: receipt key, volumes</summary>
+        <div class="row">
+          <label>Receipt signing key <span class="hint">optional</span><input name="key"></label>
+          <label>Its passphrase<input name="passphrase" type="password"></label>
+        </div>
+        <label>Volume media <span class="hint">one folder per line</span><textarea name="volumes" rows="2"></textarea></label>
+      </details>
+      <div class="actions"><button type="submit" class="primary">Verify</button></div>
+    </form>
+    <div id="verify-job" class="job" hidden></div>
+
+    <div id="decide" hidden>
+      <h2>Findings to decide</h2>
+      <p class="muted" id="decide-note"></p>
+      <div class="table-wrap"><table class="grid" id="decide-table">
+        <thead><tr><th></th><th>Decision</th><th>Severity</th><th>Rule</th><th>Where</th><th>Context</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <form id="approve-form" class="form" autocomplete="off">
+        <h3>Approve the selected findings</h3>
+        <p class="muted">Signed with your key by <code>superscrubber104 approve</code>. Whether it counts is the verifying policy's decision: verify again to see.</p>
+        <div class="row">
+          <label>Your approver key<input name="key" required></label>
+          <label>Its passphrase<input name="passphrase" type="password"></label>
+        </div>
+        <label>Justification <span class="hint">signed with the approval</span><textarea name="justification" rows="3" required></textarea></label>
+        <div class="actions">
+          <button type="submit" class="primary">Approve selected</button>
+          <button type="button" id="verify-again">Verify again</button>
+        </div>
+      </form>
+      <div id="approve-job" class="job" hidden></div>
+    </div>
+  </section>
+
+  <!-- Assessor ---------------------------------------------------------------------------- -->
+  <section id="tab-evidence" class="panel" hidden>
+    <h1>Evidence</h1>
+    <form id="evidence-form" class="form inline" autocomplete="off">
+      <label>Assessment file or evidence folder<input name="path" required placeholder="import/assessment.verify.json"></label>
+      <div class="actions"><button type="submit" class="primary">Open</button></div>
+    </form>
+    <div id="evidence" hidden>
+      <div id="ev-head" class="summary"></div>
+      <div class="actions"><button type="button" id="ev-report">Render the HTML report</button> <span id="ev-report-state" class="muted"></span></div>
+      <h2>Plugins</h2>
+      <div class="table-wrap"><table class="grid" id="ev-plugins">
+        <thead><tr><th>Plugin</th><th>Present</th><th>Version</th><th>Data</th><th>Data age</th><th>Pinned</th><th>Reason</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <h2>Findings</h2>
+      <div class="filters" id="ev-filters">
+        <input type="search" id="f-text" placeholder="Search rule, path, title, attributes">
+        <select id="f-disposition"><option value="">every decision</option><option>block</option><option>require-approval</option><option>warn</option><option>allow</option></select>
+        <select id="f-result"><option value="">every result</option><option>fail</option><option>not-assessed</option><option>error</option></select>
+        <select id="f-severity"><option value="">every severity</option><option>critical</option><option>high</option><option>medium</option><option>low</option><option>info</option></select>
+        <select id="f-rule"><option value="">every rule</option></select>
+        <span id="f-count" class="muted"></span>
+      </div>
+      <div class="split">
+        <div class="table-wrap"><table class="grid clickable" id="ev-findings">
+          <thead><tr><th>Decision</th><th>Severity</th><th>Rule</th><th>Where</th><th>Title</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button type="button" id="ev-more" hidden>Show more</button></div>
+        <aside id="ev-detail" class="detail" hidden></aside>
+      </div>
+      <h2>Coverage by control</h2>
+      <p class="muted">Counts of checks per control. Whether a control is satisfied is the assessor's judgement, not the tool's.</p>
+      <div class="table-wrap"><table class="grid" id="ev-controls">
+        <thead><tr><th>Control</th><th>Rules</th><th>Passed</th><th>Failed</th><th>Not assessed</th><th>Errors</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- Jobs -------------------------------------------------------------------------------- -->
+  <section id="tab-jobs" class="panel" hidden>
+    <h1>Jobs</h1>
+    <p class="lead">Every run started here, newest first. Each is a <code>superscrubber104</code> command; its folder keeps the command line, the output and the evidence.</p>
+    <div class="table-wrap"><table class="grid clickable" id="jobs-table">
+      <thead><tr><th>Started</th><th>Kind</th><th>Status</th><th>Exit</th><th>Command</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div id="jobs-job" class="job" hidden></div>
+  </section>
+</main>
+</body>
+</html>
