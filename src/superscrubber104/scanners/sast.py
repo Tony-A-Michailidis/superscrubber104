@@ -8,6 +8,14 @@ payload would hide. Source inside archives, at any depth (an image's layers incl
 extracted into the scanner's private working directory and scanned there; what cannot be
 extracted is not assessed, with the reason.
 
+Each scanner runs over a folder, not a list of files: every chosen file is linked (or copied)
+into a private folder under a numbered name that keeps its own name's characters, so the rules
+load once per run instead of once per 200 files (on 1,041 files, 40 seconds instead of 244). A run
+holds at most 20,000 files, so even a large delivery stays inside the per-run timeout. Semgrep's
+default ignore list (``tests/``, minified files and more) is replaced by an empty one and its file
+size limit is lifted, so nothing is skipped by default; a file a scanner still reports as skipped,
+or does not report as scanned, is recorded as not assessed, never counted clean.
+
 Semgrep is given only local rules, from the pinned rules directory, with metrics and the version
 check off; it never fetches rules from a registry. Bandit uses its built-in tests.
 """
@@ -16,6 +24,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 from typing import ClassVar
@@ -41,7 +50,8 @@ _SOURCE_KINDS = (
     "agent.mcp-client",
     "agent.script",
 )
-_BATCH = 200  # files per run, which keeps command lines well inside Windows' limit
+_RUN_FILES = 20_000  # files per scanner run: one folder, rules loaded once
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _is_source(kinds: Sequence[str]) -> bool:
@@ -152,8 +162,24 @@ def _key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def _batches(items: Sequence[Target]) -> list[Sequence[Target]]:
-    return [items[i : i + _BATCH] for i in range(0, len(items), _BATCH)]
+def _runs(items: Sequence[Target]) -> list[Sequence[Target]]:
+    return [items[i : i + _RUN_FILES] for i in range(0, len(items), _RUN_FILES)]
+
+
+def _lay_out(run: Sequence[Target], folder: Path) -> dict[str, Target]:
+    """Link (or copy) each file of a run into one folder under a numbered, harmless name that
+    keeps its own name's characters (and so its extension). Returns where each one went."""
+    folder.mkdir(parents=True)
+    placed: dict[str, Target] = {}
+    for index, target in enumerate(run):
+        name = f"{index}-{_SAFE_NAME.sub('_', target.ref.display)[-150:]}"
+        destination = folder / name
+        try:
+            os.link(target.location, destination)
+        except OSError:
+            shutil.copyfile(target.location, destination)
+        placed[_key(str(destination))] = target
+    return placed
 
 
 class _Sast:
@@ -165,11 +191,15 @@ class _Sast:
     binary_names: tuple[str, ...] = ()
     suffixes: tuple[str, ...] | None = None
 
-    def command(self, ready: Ready, files: Sequence[Target], output: Path) -> list[str]:
+    def command(self, ready: Ready, folder: Path, output: Path) -> list[str]:
         raise NotImplementedError
 
     def results(self, report: dict[str, object], ready: Ready) -> list[dict[str, object]]:
         raise NotImplementedError
+
+    def scanned(self, report: dict[str, object]) -> set[str] | None:
+        """The files the scanner says it scanned, when its report says (None: it does not)."""
+        return None
 
     def scan(
         self, ready: Ready, targets: Sequence[Target], analysis: Analysis, ctx: Context
@@ -183,19 +213,34 @@ class _Sast:
         if not chosen:
             return
         flagged: set[str] = set()
-        batches = _batches(chosen)
-        steps = ScannerSteps(ctx.progress, self.name, len(batches))
-        for number, batch in enumerate(batches, 1):
-            steps(number, f"batch {number} of {len(batches)}: {len(batch)} of {len(chosen)} files")
-            output = ready.workdir / f"{self.name}-{len(list(ready.workdir.glob('*.json')))}.json"
-            ready.run(self.command(ready, batch, output), ok=(0, 1))
+        runs = _runs(chosen)
+        steps = ScannerSteps(ctx.progress, self.name, len(runs))
+        # An empty ignore file where Semgrep looks for one: its defaults would skip files.
+        (ready.workdir / ".semgrepignore").write_text("", encoding="utf-8")
+        for number, run in enumerate(runs, 1):
+            steps(number, f"run {number} of {len(runs)}: {len(run)} of {len(chosen)} files")
+            folder = ready.workdir / f"{self.name}-tree-{number}"
+            by_key = _lay_out(run, folder)
+            (folder / ".semgrepignore").write_text("", encoding="utf-8")
+            output = ready.workdir / f"{self.name}-{number}.json"
+            ready.run(self.command(ready, folder, output), ok=(0, 1))
             try:
                 report = json.loads(output.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise ScanError(f"unreadable {self.name} report: {exc}") from exc
             if not isinstance(report, dict):
                 raise ScanError(f"{self.name} report is not a JSON object")
-            by_key = {_key(str(t.location)): t for t in batch}
+            scanned = self.scanned(report)
+            if scanned is not None:
+                for key, given in by_key.items():
+                    if key not in scanned:  # skipped, for whatever reason: a gap, not clean
+                        flagged.add(given.ref.path)
+                        ctx.recorder.not_assessed(
+                            self.rules,
+                            Subject.of_artifact(given.ref),
+                            tool=ready.tool,
+                            reason=f"{self.name} did not scan it (skipped)",
+                        )
             for result in self.results(report, ready):
                 target = by_key.get(_key(str(result["path"])))
                 if target is None:  # the scanner names a file it was not given: an error, recorded
@@ -211,7 +256,13 @@ class _Sast:
                 if result.get("error"):
                     # where the file sits on the operator's machine never reaches the evidence
                     error = str(result["error"])
-                    for form in {str(target.location), Path(target.location).as_posix()}:
+                    placed = next(k for k, t in by_key.items() if t is target)
+                    for form in {
+                        str(target.location),
+                        Path(target.location).as_posix(),
+                        placed,
+                        str(result["path"]),
+                    }:
                         error = error.replace(form, target.ref.display)
                     ctx.recorder.not_assessed(
                         self.rules,
@@ -242,6 +293,7 @@ class _Sast:
                     severity=severity,
                     discriminator=f"{self.name}:{result['rule']}:{result['line']}",
                 )
+            shutil.rmtree(folder, ignore_errors=True)
         ctx.recorder.passed("sast.finding", len({t.ref.path for t in chosen} - flagged))
 
 
@@ -295,7 +347,7 @@ class Semgrep(_Sast):
             return DataInfo(problem=f"no rule files (.yml, .yaml) in {rules}")
         return DataInfo(version=f"{len(files)} rule files", files=files)
 
-    def command(self, ready: Ready, files: Sequence[Target], output: Path) -> list[str]:
+    def command(self, ready: Ready, folder: Path, output: Path) -> list[str]:
         return [
             "scan",
             "--config",
@@ -306,9 +358,19 @@ class Semgrep(_Sast):
             "--metrics=off",
             "--disable-version-check",
             "--quiet",
+            "--no-git-ignore",
+            "--max-target-bytes",
+            "0",
             *ready.policy.args,
-            *(str(t.location) for t in files),
+            str(folder),
         ]
+
+    def scanned(self, report: dict[str, object]) -> set[str] | None:
+        paths = report.get("paths")
+        listed = paths.get("scanned") if isinstance(paths, dict) else None
+        if not isinstance(listed, list):
+            return None
+        return {_key(str(p)) for p in listed}
 
     def results(self, report: dict[str, object], ready: Ready) -> list[dict[str, object]]:
         out: list[dict[str, object]] = []
@@ -367,16 +429,14 @@ class Bandit(_Sast):
     def data(self, policy: PluginPolicy) -> DataInfo:
         return DataInfo()  # Bandit's tests are part of the program
 
-    def command(self, ready: Ready, files: Sequence[Target], output: Path) -> list[str]:
-        return [
-            "-f",
-            "json",
-            "-q",
-            "-o",
-            str(output),
-            *ready.policy.args,
-            *(str(t.location) for t in files),
-        ]
+    def command(self, ready: Ready, folder: Path, output: Path) -> list[str]:
+        return ["-r", "-f", "json", "-q", "-o", str(output), *ready.policy.args, str(folder)]
+
+    def scanned(self, report: dict[str, object]) -> set[str] | None:
+        metrics = report.get("metrics")
+        if not isinstance(metrics, dict):
+            return None
+        return {_key(str(name)) for name in metrics if name != "_totals"}
 
     def results(self, report: dict[str, object], ready: Ready) -> list[dict[str, object]]:
         out: list[dict[str, object]] = []

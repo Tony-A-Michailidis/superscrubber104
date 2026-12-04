@@ -102,6 +102,9 @@ Download the release archive for your platform from <https://github.com/aquasecu
 
 ### Get the vulnerability database (connected side)
 
+Download both of Trivy's databases: the vulnerability database and the Java database (`trivy image --download-java-db-only --cache-dir <cache>`), which Trivy needs for any image with Java in it. Pin every file in the cache (`db/trivy.db`, `db/metadata.json`, `java-db/trivy-java.db`, `java-db/metadata.json`). Without the Java database, a scan that needs it fails; Trivy 0.76 also creates an empty `java-db/trivy-java.db` while failing. superscrubber104 now gives each Trivy run its own copy of the pinned cache, checked against the pins as it is copied, so nothing Trivy writes reaches the pinned files.
+
+
 Trivy's air-gapped mode reads its database from a cache directory and never downloads it:
 
 ```sh

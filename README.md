@@ -62,7 +62,7 @@ WARN            kb.embedding-model.unrecorded  [e63d460f69e659dc]
 WARN            not assessed: malware.detected  [f6490e189d646738]
                 bundle: the check did not run: no malware scanner is configured (plugins.clamav)
 ...
-84 of 215 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 8 warn, 0 allowed
+84 of 216 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 8 warn, 0 allowed
 verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
 ```
 
@@ -117,7 +117,7 @@ BLOCK           model.pickle.unknown-import  [3f930721fb6da0fb]
                 hint: add trusted classes to the policy's 'pickle-globals' allowlist
                 approvals: 0 of 2 required
 ...
-32 of 215 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 37 warn, 0 allowed
+32 of 216 rules exercised, 228 checks passed; findings: 1 block, 2 need approval, 37 warn, 0 allowed
 verdict: BLOCKED - a policy blocker stands; it can be overridden by an approval quorum
 ```
 
@@ -190,7 +190,7 @@ WARN            not assessed: malware.detected  [f6490e189d646738]
 WARN            not assessed: replay.bundle.expired  [0d542c3bfff6f26f]
                 bundle: the check did not run: the policy does not set transfer.maxBundleAge
 ...
-32 of 215 rules exercised, 36 checks passed; findings: 0 block, 0 need approval, 4 warn, 0 allowed
+32 of 216 rules exercised, 36 checks passed; findings: 0 block, 0 need approval, 4 warn, 0 allowed
 verdict: PASSED
 $ superscrubber104 report import -f html -o import/report.html
 ```

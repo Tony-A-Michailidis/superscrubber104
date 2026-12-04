@@ -4,6 +4,12 @@ Results are SPDX identifiers where one exists, and ``LicenseRef-<name>`` for the
 common on models (Llama, Gemma, Qwen and others). Identification is by distinctive phrases in the
 text: enough to tell licences apart, not a legal comparison. Anything not recognised is reported
 as unidentified, never guessed.
+
+A text can hold several licences: a package's licence file often carries those of what it bundles
+(SciPy's carries BSD-3-Clause for itself and GPL-3.0 with the GCC runtime exception for the
+``libgfortran`` in its wheel). Every licence found is reported, joined with ``AND``, since every
+one of them applies to something delivered. The GNU licences are told apart by their own title
+lines: GPL-3.0's text names the Affero licence in its section 13, and that mention is not AGPL.
 """
 
 import re
@@ -28,11 +34,6 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("falcon", "tii"), "LicenseRef-falcon"),
     (("openrail",), "LicenseRef-openrail"),
     (("responsible ai license",), "LicenseRef-openrail"),
-    (("gnu affero general public license", "version 3"), "AGPL-3.0-only"),
-    (("gnu lesser general public license", "version 3"), "LGPL-3.0-only"),
-    (("gnu lesser general public license", "version 2.1"), "LGPL-2.1-only"),
-    (("gnu general public license", "version 3"), "GPL-3.0-only"),
-    (("gnu general public license", "version 2"), "GPL-2.0-only"),
     (("mozilla public license", "2.0"), "MPL-2.0"),
     (("apache license", "version 2.0"), "Apache-2.0"),
     (("permission is hereby granted, free of charge",), "MIT"),
@@ -47,6 +48,32 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("creative commons attribution 4.0",), "CC-BY-4.0"),
     (("cc0 1.0 universal",), "CC0-1.0"),
 )
+
+# The custom terms (LicenseRef-*): one at most applies to a text, the first (most specific)
+# match; the SPDX licences after them are all reported.
+_CUSTOM = tuple(s for s in _TEXT_SIGNATURES if s[1].startswith("LicenseRef-"))
+_SPDX = tuple(s for s in _TEXT_SIGNATURES if not s[1].startswith("LicenseRef-"))
+
+# The GNU licences by their own title lines (whitespace collapsed, lower case).
+_GNU_TITLES: tuple[tuple[str, str], ...] = (
+    ("gnu affero general public license version 3, 19 november 2007", "AGPL-3.0-only"),
+    ("gnu lesser general public license version 3, 29 june 2007", "LGPL-3.0-only"),
+    ("gnu lesser general public license version 2.1, february 1999", "LGPL-2.1-only"),
+    ("gnu library general public license version 2, june 1991", "LGPL-2.0-only"),
+    ("gnu general public license version 3, 29 june 2007", "GPL-3.0-only"),
+    ("gnu general public license version 2, june 1991", "GPL-2.0-only"),
+)
+# Without a title line (a notice, not the full text): the old phrase pairs, first match only.
+_GNU_NOTICES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("gnu affero general public license", "version 3"), "AGPL-3.0-only"),
+    (("gnu lesser general public license", "version 3"), "LGPL-3.0-only"),
+    (("gnu lesser general public license", "version 2.1"), "LGPL-2.1-only"),
+    (("gnu general public license", "version 3"), "GPL-3.0-only"),
+    (("gnu general public license", "version 2"), "GPL-2.0-only"),
+)
+_GCC_EXCEPTION = "gcc runtime library exception"
+# A match that a more specific one in the same text already covers.
+_COVERED = {"BSD-2-Clause": "BSD-3-Clause"}
 
 # Hugging Face model card / GGUF identifiers -> SPDX or LicenseRef
 _IDENTIFIERS = {
@@ -81,12 +108,32 @@ class Declared:
 
 
 def identify_text(text: str) -> str | None:
-    """Identify a licence from its text (the first 64 KiB are enough)."""
-    sample = " ".join(text[:65536].lower().split())
-    for phrases, identifier in _TEXT_SIGNATURES:
+    """Every licence in a text, as one SPDX expression (``A AND B`` when there are several),
+    or None when none is recognised. The first 256 KiB are read: bundled licences come after the
+    package's own."""
+    sample = " ".join(text[: 256 << 10].lower().split())
+    found: list[str] = []
+    for phrases, identifier in _CUSTOM:
         if all(phrase in sample for phrase in phrases):
-            return identifier
-    return None
+            found.append(identifier)
+            break
+    gnu = [identifier for title, identifier in _GNU_TITLES if title in sample]
+    if not gnu:
+        gnu = next(([i] for phrases, i in _GNU_NOTICES if all(p in sample for p in phrases)), [])
+    for identifier in gnu:
+        if identifier == "GPL-3.0-only" and _GCC_EXCEPTION in sample:
+            identifier = "GPL-3.0-or-later WITH GCC-exception-3.1"
+        found.append(identifier)
+    for phrases, identifier in _SPDX:
+        if all(phrase in sample for phrase in phrases):
+            found.append(identifier)
+    found = [i for i in found if _COVERED.get(i) not in found]
+    unique = list(dict.fromkeys(found))
+    if not unique:
+        return None
+    if len(unique) == 1:
+        return unique[0]
+    return " AND ".join(f"({i})" if " " in i else i for i in unique)
 
 
 def normalise_identifier(value: str, name: str | None = None) -> str | None:

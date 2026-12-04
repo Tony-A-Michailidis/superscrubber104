@@ -29,7 +29,7 @@ From AlmaLinux 10 under WSL, Python 3.12, superscrubber104 0.2.0:
 
 == 3. Inspect it in place ==
 [inspect exit 1]
-62 of 215 rules exercised, 4002 checks passed; findings: 10 block, 85 need approval, 204 warn, 0 allowed
+62 of 216 rules exercised, 4002 checks passed; findings: 10 block, 85 need approval, 204 warn, 0 allowed
      41 NEEDS APPROVAL mcp.server.capability
      23 NEEDS APPROVAL secret.detected
      14 NEEDS APPROVAL offline.registry.external
@@ -51,7 +51,7 @@ delivery  512 files, 0 not declared
 == 5. Pack, then verify as the receiving side ==
 [pack exit 1]
 [verify exit 1]
-84 of 215 rules exercised, 7986 checks passed; findings: 10 block, 85 need approval, 205 warn, 0 allowed
+84 of 216 rules exercised, 7986 checks passed; findings: 10 block, 85 need approval, 205 warn, 0 allowed
      41 NEEDS APPROVAL mcp.server.capability
      23 NEEDS APPROVAL secret.detected
      14 NEEDS APPROVAL offline.registry.external

@@ -35,38 +35,38 @@ From a run on AlmaLinux 10 (WSL), with Python 3.12. The high side runs inside `u
 == 2. Low side: build the delivery (superscrubber104 and the wheels it depends on) ==
 cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
 click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
-cryptography==51.0.0 --hash=sha256:f757462a434cacd8ce84f669b6ff375bf4dcf15588bbba66fa8fd0ddb8b6483d
+cryptography==51.0.1 --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
-superscrubber104==0.2.0 --hash=sha256:a0d9f9a2bc94a723f49cfa2b0bb35580953343e613183cf524f924152f6abc8e
-SHA256SUMS digest, to send out of band: 2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
+superscrubber104==0.2.0 --hash=sha256:5875390a78a28931ad9309b196663dacc816f3d2e2c11a711e0afd611b91875c
+SHA256SUMS digest, to send out of band: 163609dffdaf35a832712abd210ae3c445b7f53e61607d2cfe45f490ba86eaa1
 
 == 4. Low side: superscrubber104 packs itself ==
-37 of 215 rules exercised, 4825 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
+37 of 216 rules exercised, 4919 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
 verdict: PASSED
-manifest: sha256:956298ade8ba0ede77f8d4062a2b82cad4d0aa8208688cb66704b17f8bd9cd64
-bundle:   bundle (signed by ed25519:089b03decd6c8ed77f308196d4d0ffd3f44987afbd11f393fbfc9901080e032d)
+manifest: sha256:3cf105ed8a9cc6ec6a5c09c37cbec89e555af0e84e7e85491475d89ab3589006
+bundle:   bundle (signed by ed25519:cd574e53fbeb53d4cd83511c1042d3631c6bbf25003e41216ddead9142cefe4d)
 [pack exit 0]
 
 == 6. High side, with no network ==
 no network: pypi.org cannot be reached
 
 -- 6a. check the first crossing with standard tools --
-expected: 2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
-actual:   2455563a4b49008d6cb50a64ae0ad227fbf15b6e142146019dbcf4012aefbc3a
+expected: 163609dffdaf35a832712abd210ae3c445b7f53e61607d2cfe45f490ba86eaa1
+actual:   163609dffdaf35a832712abd210ae3c445b7f53e61607d2cfe45f490ba86eaa1
 every file matches SHA256SUMS
 
 -- 6b. install from the bundle, offline, every wheel checked against its hash --
 superscrubber104, version 0.2.0
 
 -- 6c. the installed superscrubber104 verifies the signed bundle it came in --
-53 of 215 rules exercised, 4859 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
+53 of 216 rules exercised, 4953 checks passed; findings: 0 block, 0 need approval, 45 warn, 0 allowed
 verdict: PASSED
 [verify exit 0]
 
 == 7. The same media, altered in transit: the first-crossing checks refuse it ==
-appended one byte to wheels/cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl
-wheels/cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl: FAILED
+appended one byte to wheels/cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl
+wheels/cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl: FAILED
 sha256sum: WARNING: 1 computed checksum did NOT match
 ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE. If you have updated the package versions, please update the hashes. Otherwise, examine the package contents carefully; someone may have tampered with them.
 pip refused the altered wheel; nothing was installed

@@ -79,6 +79,20 @@ PLUGINS = (
         remediation="Remove the file and find out how it got into the delivery.",
     ),
     _rule(
+        "malware.scan.partial",
+        "File was malware-scanned in parts, not whole",
+        M,
+        ("SI-3",),
+        "ClamAV reads no file over 2 GiB. Such a file that is not an archive (model weights) was "
+        "scanned in overlapping slices for ClamAV's content signatures, and its whole-file MD5, "
+        "SHA-1 and SHA-256 were checked against ClamAV's hash signatures and allow lists; the "
+        "signatures that need ClamAV to parse the whole file's own format could not be applied. "
+        "A detection either way is malware.detected; this records the method, for the policy "
+        "to weigh.",
+        remediation="Accept the method for this file, or deliver it in a form ClamAV can read "
+        "whole (split into parts under 2 GiB).",
+    ),
+    _rule(
         "vuln.component.known",
         "Component has a known vulnerability",
         H,

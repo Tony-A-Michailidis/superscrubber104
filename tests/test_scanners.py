@@ -20,7 +20,7 @@ from superscrubber104.scanners.base import Completed, ScanError, scrubbed_enviro
 from superscrubber104.summary import render
 from tests.helpers import NOW
 from tests.models_helpers import findings_of, inspect
-from tests.software_fixtures import docker_archive, wheel_bytes, wheel_name, write
+from tests.software_fixtures import docker_archive, tar_bytes, wheel_bytes, wheel_name, write
 
 Runner = Callable[[Sequence[str]], Completed]
 
@@ -549,10 +549,24 @@ def test_example_policy_configures_every_plugin() -> None:
 # --- static analysis ----------------------------------------------------------------------------
 
 
+def _walk(folder: str, suffixes: tuple[str, ...]) -> list[str]:
+    """The files a scanner given a folder would read: every file under it with a suffix."""
+    return [
+        str(f) for f in sorted(Path(folder).rglob("*")) if f.is_file() and f.name.endswith(suffixes)
+    ]
+
+
+SEMGREP_READ: list[str] = []  # every file the Semgrep stand-in read, by its name in the run
+
+
 def _semgrep(args: Sequence[str]) -> Completed:
     if args == ["--version", "--disable-version-check"]:
         return Completed(0, "1.86.0\n", "")
-    files = [a for a in args if a.endswith((".py", ".ts"))]
+    assert "--max-target-bytes" in args and "--no-git-ignore" in args  # nothing skipped by default
+    files = _walk(args[-1], (".py", ".ts"))
+    SEMGREP_READ.extend(files)
+    skipped = [f for f in files if "skipme" in f]  # what a real Semgrep might still skip
+    files = [f for f in files if f not in skipped]
     # Semgrep prefixes each rule id with the rules directory it was loaded from, dotted.
     config = Path(args[args.index("--config") + 1]).as_posix()
     prefix = config.lstrip("/").replace(":", "").replace("/", ".") + "."
@@ -587,14 +601,16 @@ def _semgrep(args: Sequence[str]) -> Completed:
         if f.endswith("slow.py")
     ]
     output = Path(args[args.index("--output") + 1])
-    output.write_text(json.dumps({"results": results, "errors": errors}), encoding="utf-8")
+    report = {"results": results, "errors": errors, "paths": {"scanned": files}}
+    output.write_text(json.dumps(report), encoding="utf-8")
     return Completed(0, "", "")
 
 
 def _bandit(args: Sequence[str]) -> Completed:
     if args == ["--version"]:
         return Completed(0, "bandit 1.7.9\n  python version = 3.12\n", "")
-    files = [a for a in args if a.endswith(".py")]
+    assert args[0] == "-r"  # a folder, recursively
+    files = _walk(args[-1], (".py",))
     results = [
         {
             "filename": f,
@@ -609,7 +625,10 @@ def _bandit(args: Sequence[str]) -> Completed:
         for f in files
     ]
     output = Path(args[args.index("-o") + 1])
-    output.write_text(json.dumps({"results": results, "errors": []}), encoding="utf-8")
+    metrics = {f: {"loc": 1} for f in files} | {"_totals": {"loc": len(files)}}
+    output.write_text(
+        json.dumps({"results": results, "errors": [], "metrics": metrics}), encoding="utf-8"
+    )
     return Completed(1 if results else 0, "", "")
 
 
@@ -675,8 +694,8 @@ def test_static_analysis_of_first_party_code(
     gaps = {f.subject.display for f in found if f.result is Result.NOT_ASSESSED}
     assert gaps == set()  # source inside the zip was extracted and scanned, not left a gap
     scanned = [a for c in tools.commands("semgrep") if c[0] == "scan" for a in c]
-    assert any("site-packages" in a for a in scanned)
-    assert any(a.endswith("app.ts") for a in scanned) and "--metrics=off" in scanned
+    assert any("site-packages" in f for f in SEMGREP_READ)  # third-party code is read too
+    assert any(f.endswith("app.ts") for f in SEMGREP_READ) and "--metrics=off" in scanned
     # asked without it, the real Semgrep waits about 100 s on its online version check
     assert ["--version", "--disable-version-check"] in tools.commands("semgrep")
     assert ["--version"] not in tools.commands("semgrep")
@@ -888,3 +907,147 @@ def test_clamav_reports_each_file_as_it_goes(
         "doneBytes": 40,
         "bytes": 40,
     }
+
+
+def _clamscan_limits(limited: tuple[str, ...]) -> Runner:
+    """clamscan that stops at a limit on names in ``limited`` and finds EVIL in content."""
+
+    def run(args: Sequence[str]) -> Completed:
+        if args == ["--version"]:
+            return Completed(0, "ClamAV 1.4.6/28201/Thu Dec  3 08:00:00 2026\n", "")
+        listing = next(a.split("=", 1)[1] for a in args if a.startswith("--file-list="))
+        lines, hit = [], False
+        for path in Path(listing).read_text(encoding="utf-8").splitlines():
+            if any(path.endswith(name) for name in limited):
+                lines.append(f"{path}: Heuristics.Limits.Exceeded.MaxScanSize FOUND")
+                hit = True
+            elif b"EVIL" in Path(path).read_bytes():
+                lines.append(f"{path}: Test.Evil FOUND")
+                hit = True
+            else:
+                lines.append(f"{path}: OK")
+        return Completed(1 if hit else 0, "\n".join(lines) + "\n", "")
+
+    return run
+
+
+def test_an_archive_clamav_cannot_finish_is_scanned_part_by_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container image past ClamAV's 4000 MiB scan limit: each layer and file is scanned on its
+    own, and a detection lands on the member that holds it."""
+    tools = FakeTools(monkeypatch)
+    tools.handlers["clamscan"] = _clamscan_limits(("image.tar",))
+    image = tar_bytes({"layer/app.bin": b"fine bytes", "layer/payload.bin": b"xx EVIL xx"})
+    root = write(tmp_path / "d", {"images/image.tar": image})
+    result = inspect(root, policy_yaml=_clamav_policy(tmp_path / "tools"), plugins=True)
+    found = findings_of(result).get("malware.detected", [])
+    [detection] = [f for f in found if f.result is Result.FAIL]
+    assert detection.subject.display == "images/image.tar!/layer/payload.bin"
+    assert not [f for f in found if f.result is Result.NOT_ASSESSED]  # nothing left unscanned
+
+
+def test_a_file_over_clamavs_ceiling_is_scanned_in_slices_and_by_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superscrubber104.scanners import clamav
+
+    monkeypatch.setattr(clamav, "MAX_SIZE", 100)
+    monkeypatch.setattr(clamav, "SLICE", 64)
+    monkeypatch.setattr(clamav, "OVERLAP", 16)
+    tools = FakeTools(monkeypatch)
+    tools.handlers["clamscan"] = _clamscan_limits(())
+    weights = b"w" * 120 + b"EVIL" + b"w" * 76  # 200 bytes; EVIL sits across a slice boundary
+    root = write(tmp_path / "d", {"model.safetensors": weights})
+    result = inspect(root, policy_yaml=_clamav_policy(tmp_path / "tools"), plugins=True)
+    found = findings_of(result)
+    [detection] = [f for f in found["malware.detected"] if f.result is Result.FAIL]
+    assert detection.attributes["method"] == "slices"
+    [partial] = found["malware.scan.partial"]
+    assert partial.detail["slices"] == 4 and partial.detail["detections"] == 1
+    # the test's signature files are not real containers: the hash check says what it missed
+    assert any("hash signatures in" in item for item in partial.detail["notChecked"]), (
+        partial.detail["notChecked"]
+    )
+
+
+def test_whole_file_hashes_are_looked_up_in_clamav_databases(tmp_path: Path) -> None:
+    import gzip
+    import io
+    import tarfile
+
+    from superscrubber104.scanners.clamav import hash_signatures
+
+    content = b"pretend model weights"
+    hashes = {
+        "md5": hashlib.md5(content, usedforsecurity=False).hexdigest(),
+        "sha1": hashlib.sha1(content, usedforsecurity=False).hexdigest(),
+        "sha256": hashlib.sha256(content).hexdigest(),
+    }
+    entries = f"{hashes['sha256']}:{len(content)}:Test.Weights.Bad\n{'0' * 64}:*:Other\n"
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w") as archive:
+        info = tarfile.TarInfo("daily.hsb")
+        info.size = len(entries)
+        archive.addfile(info, io.BytesIO(entries.encode()))
+    db = tmp_path / "db"
+    db.mkdir()
+    (db / "daily.cvd").write_bytes(b"ClamAV-VDB:".ljust(512) + gzip.compress(packed.getvalue()))
+    (db / "main.hdb").write_text(f"{hashes['md5']}:{len(content)}:Test.Md5.Bad\n")
+    assert hash_signatures(db, len(content), hashes) == (["Test.Md5.Bad", "Test.Weights.Bad"], [])
+    assert hash_signatures(db, len(content) + 1, hashes)[0] == []  # a size that does not match
+    (db / "local.fp").write_text(f"{hashes['md5']}:{len(content)}:Cleared\n")
+    assert hash_signatures(db, len(content), hashes)[0] == []  # the allow list clears it
+
+
+def test_a_file_semgrep_skips_is_a_gap_not_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = FakeTools(monkeypatch)
+    tools.handlers["semgrep"] = _semgrep
+    tools.handlers["bandit"] = _bandit
+    root = write(tmp_path / "d", {"app/main.py": "import os\n", "app/skipme.py": "x = 1\n"})
+    result = inspect(root, policy_yaml=_sast_policy(tmp_path / "tools"), plugins=True)
+    gaps = [
+        f
+        for f in findings_of(result).get("sast.finding", [])
+        if f.result is Result.NOT_ASSESSED and "skipped" in str(f.not_assessed_reason)
+    ]
+    assert [g.subject.display for g in gaps] == ["app/skipme.py"]
+    runs = tools.commands("semgrep")[-1]
+    assert Path(runs[-1]).name.startswith("semgrep-tree-")  # one folder, not a list of files
+
+
+def test_trivy_is_given_a_copy_of_its_pinned_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trivy writes to its cache as it runs; it gets a checked copy, never the pinned files."""
+    tools = FakeTools(monkeypatch)
+    tools.handlers["trivy"] = _trivy()
+    inspect(_delivery(tmp_path / "d"), policy_yaml=_trivy_policy(tmp_path / "tools"), plugins=True)
+    pinned = tmp_path / "tools" / "trivy-cache"
+    caches = {c[c.index("--cache-dir") + 1] for c in tools.commands("trivy") if "--cache-dir" in c}
+    assert caches and all(Path(c).name == "trivy-cache" and Path(c) != pinned for c in caches)
+    assert all(not Path(c).is_relative_to(pinned) for c in caches)
+
+
+def test_a_container_image_goes_straight_to_its_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scanning an image whole first only finds it past ClamAV's limit: its parts, once."""
+    tools = FakeTools(monkeypatch)
+    scan = _clamscan_limits(())
+    given: list[str] = []
+
+    def recording(args: Sequence[str]) -> Completed:
+        listing = next((a.split("=", 1)[1] for a in args if a.startswith("--file-list=")), None)
+        if listing:
+            given.extend(Path(listing).read_text(encoding="utf-8").splitlines())
+        return scan(args)
+
+    tools.handlers["clamscan"] = recording
+    root = write(tmp_path / "d", {"images/app.tar": docker_archive()})
+    result = inspect(root, policy_yaml=_clamav_policy(tmp_path / "tools"), plugins=True)
+    assert given and not any(path.endswith("app.tar") for path in given)
+    found = findings_of(result).get("malware.detected", [])
+    assert not [f for f in found if f.result is Result.NOT_ASSESSED]

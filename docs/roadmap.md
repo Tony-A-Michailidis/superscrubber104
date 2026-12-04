@@ -33,11 +33,11 @@ The aim is an interface as friendly and intuitive as possible: nobody should nee
 Everything below, in the order it will be taken up after the front end. Each item is a row in the tables that follow, or in the upkeep list.
 
 1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
-   * SciPy reported as AGPL-3.0 (it is BSD): licence identification picks a licence out of bundled licence texts; fix the matcher.
+   * ~~SciPy reported as AGPL-3.0~~: done 2026-12-04. Every licence in a text is reported (SciPy: BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1), and the GNU licences are told apart by their title lines.
    * The OSV copy (465,375 advisories, 14 ecosystems) takes minutes to load and most of 13 GB of memory: load only the ecosystems the delivery holds, or an on-disk index.
-   * Semgrep ran 458 batches of 200 files (2.5 hours), reloading its rules each time: one run over the extracted folder (with Semgrep's default ignores switched off, so nothing is skipped), and identical archives scanned once and reported everywhere they occur.
-   * Trivy wrote an unpinned `java-db/trivy-java.db` into its pinned cache when a scan needed its Java database, which then refused it (correctly): give each Trivy run a private copy of its cache, and fetch and pin the Java database on the connected side.
-   * ClamAV's limits (`--max-files`, the size limits) left six files not assessed: settle and document limits that scan model weights and large images, and record each limit in the evidence.
+   * ~~Semgrep's 458 batches~~: done 2026-12-04, one run per folder of up to 20,000 files (six times faster on a sample), default ignores and the 1 MB limit off, skipped files recorded as gaps. Still open: identical archives scanned once and reported everywhere they occur.
+   * ~~Trivy wrote into its pinned cache~~: done 2026-12-04, each run gets a checked private copy; the Java database is fetched and pinned ([scanners.md](scanners.md)).
+   * ~~ClamAV's limits~~: done 2026-12-04, every limit lifted that can be; archives scanned part by part; files over 2 GiB in slices and by hash (`malware.scan.partial`).
 2. **Cosign verification** for signed container images and Hauler hauls. The real delivery's image carries one cosign signature, recorded as not assessed.
 3. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
 4. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.

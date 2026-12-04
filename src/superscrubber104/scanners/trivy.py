@@ -19,6 +19,7 @@ them; their OS packages are recorded as not assessed.
 """
 
 import json
+import shutil
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from superscrubber104.core.model import (
 from superscrubber104.core.paths import check_member_name
 from superscrubber104.core.policy import PluginPolicy
 from superscrubber104.core.progress import ScannerSteps
+from superscrubber104.hashing import hash_stream
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target
 from superscrubber104.scanners.kev import KevFeed
 
@@ -186,11 +188,37 @@ class Trivy:
 
     # --- scanning -------------------------------------------------------------------------------
 
-    def _common(self, ready: Ready) -> list[str]:
+    def _private_cache(self, ready: Ready) -> Path:
+        """A copy of the pinned databases in this run's private working directory, made once.
+
+        Trivy writes to its cache directory as it runs (a scan that needed its Java database
+        created an empty one in the pinned cache, which the pre-flight then refused). Given a
+        copy, nothing Trivy writes can reach the pinned files. The copy is checked against the
+        pins as it is made.
+        """
+        cache = ready.workdir / "trivy-cache"
+        if cache.is_dir():
+            return cache
         assert ready.policy.database is not None  # noqa: S101 - checked by data()
+        for relative, expected in sorted(ready.policy.files.items()):
+            source = ready.policy.database / relative
+            destination = cache / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with source.open("rb") as stream, destination.open("wb") as sink:
+                copied = hash_stream(stream, sink=sink)
+            if copied.sha256 != expected:
+                raise ScanError(f"{relative} changed while it was copied for this run")
+        if not ready.policy.files:  # unpinned (recorded as such): copy what Trivy would read
+            for relative in self.data(ready.policy).files:
+                destination = cache / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ready.policy.database / relative, destination)
+        return cache
+
+    def _common(self, ready: Ready) -> list[str]:
         return [
             "--cache-dir",
-            str(ready.policy.database),
+            str(self._private_cache(ready)),
             "--skip-db-update",
             "--skip-java-db-update",
             "--offline-scan",

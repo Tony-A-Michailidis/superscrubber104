@@ -15,7 +15,7 @@ Working in /home/user/superscrubber104-demo
 == 1. Keys: the build pipeline's packing key ==
 
 $ superscrubber104 keygen -o keys --name pack --holder build-pipeline
-  key id: ed25519:02212d110ea0a341a440e1c9326de467f2ec670a481263a6f94f9c85692c47a4
+  key id: ed25519:a0a72c9e512a71d4e4a5943a69e67811e4bb7134de0769bfe6b46d78607becb2
   
   To trust this key, add it to the receiving side's policy (publicKey is relative to the policy file):
   ... (9 more lines)
@@ -37,7 +37,7 @@ $ superscrubber104 pack delivery --request request.yaml --key keys/pack.key --po
   WARN            not assessed: vuln.component.advisory  [37c83c5b1435a658]
                   bundle: the check did not run: no local OSV copy is configured (plugins.osv): delivered packages were not matched against OSV advisories, malicious-package reports included
   ... (7 more lines)
-  64 of 215 rules exercised, 260 checks passed; findings: 0 block, 0 need approval, 7 warn, 0 allowed
+  64 of 216 rules exercised, 260 checks passed; findings: 0 block, 0 need approval, 7 warn, 0 allowed
   verdict: PASSED
   [exit 0]
 
@@ -57,7 +57,7 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   WARN            not assessed: vuln.component.advisory  [37c83c5b1435a658]
                   bundle: the check did not run: no local OSV copy is configured (plugins.osv): delivered packages were not matched against OSV advisories, malicious-package reports included
   ... (9 more lines)
-  80 of 215 rules exercised, 319 checks passed; findings: 0 block, 0 need approval, 7 warn, 0 allowed
+  80 of 216 rules exercised, 319 checks passed; findings: 0 block, 0 need approval, 7 warn, 0 allowed
   verdict: PASSED
   [exit 0]
 
@@ -112,7 +112,7 @@ $ superscrubber104 verify bundle --policy high/policy.yaml --state high/state --
   WARN            not assessed: vuln.component.known  [0cd93b81a6d98aa3]
                   bundle: the check did not run: no vulnerability scanner is configured (plugins.trivy)
   ... (7 more lines)
-  84 of 215 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 8 warn, 0 allowed
+  84 of 216 rules exercised, 321 checks passed; findings: 5 block, 1 need approval, 8 warn, 0 allowed
   verdict: REFUSED - an integrity or authenticity check failed; this cannot be overridden
   [exit 3]
 
