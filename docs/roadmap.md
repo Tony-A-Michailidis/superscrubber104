@@ -4,12 +4,47 @@ Phase 1 is built: `pack`, `verify`, `report`, `approve`, `stage`, `patch`, `eval
 
 Until an item is built, the tool records the gap: a check that could not run is *not assessed*, never left out.
 
+## Now: a front end
+
+The current focus (from 2026-12-04). The tables below are on hold meanwhile; their order is in the next section.
+
+A user interface to watch runs, configure the tool and approve or reject findings, on these terms:
+
+* **The command line and the signed evidence stay the source of truth.** The interface reads assessments and writes approvals and policy files through the same core; it decides nothing itself.
+* **Offline and vendorable.** No CDN, no telemetry, every asset bundled: it crosses its own airlock like the rest.
+* **Optional.** A separate extra (`superscrubber104[ui]`); the core keeps its three dependencies, and a site that wants only the command line runs no web server.
+* **Approvals stay signed by people.** The interface never holds approvers' keys; each approver signs with their own (a hardware token where possible), in the existing approval format.
+* **It is attack surface on the high side.** Local-only by default, authenticated, every action in the ledger, with its own threat model in `docs/design/` before it is built.
+
+| Step | What | Risk |
+|---|---|---|
+| 1 | Evidence browser: one offline file over an assessment; filter by rule, attribute, context and "decided by", drill into findings, the control matrix. Reads only | low |
+| 2 | Policy workbench: edit with schema validation; re-assess existing evidence under the edited policy and show what changes | low |
+| 3 | Approval workstation: the queue of findings to decide, with context, justification and quorum; approvers sign locally | medium: needs the threat model first |
+| 4 | Live runs and history across bundles; multi-user only if needed | high: users, authentication, more to accredit |
+
+## On hold: the order
+
+Everything below, in the order it will be taken up after the front end. Each item is a row in the tables that follow, or in the upkeep list.
+
+1. **Cosign verification** for signed container images and Hauler hauls. The real delivery's image carries one cosign signature, recorded as not assessed.
+2. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
+3. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.
+4. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
+5. **Upkeep**: the real delivery's report regenerated; the scanners added to the pinned AI trial.
+6. **Zarf split packages and chunked hauls.**
+7. **VM guests inspected with libguestfs**, in a sandboxed plugin.
+8. **Signatures still only recorded**: OVA certificates and JetBrains Marketplace plugins.
+9. **GPU driver, CUDA and firmware advisories.**
+10. **Phase 2** (controls as code for coding agents), then **phase 3** (an MCP policy gateway).
+11. The rest of the tables, by group, most likely to matter for a real AI delivery first.
+
 ## Trust and verification
 
 | Item | Today | Where |
 |---|---|---|
 | Cosign verification for Hauler hauls and signed container images | signatures recorded as not assessed | [35](design/35-zarf-and-hauler.md) |
-| CMS/PKCS#7 signatures: NuGet packages, JARs, VS Code marketplace extensions | recorded, not verified | [29](design/29-more-ecosystems.md), [31](design/31-ide-extensions.md) |
+| Signatures still only recorded: OVA certificates over the manifest, JetBrains Marketplace plugins | recorded, not verified (jar, NuGet and VS Code Marketplace signatures, timestamps and countersignatures are verified) | [31](design/31-ide-extensions.md), [32](design/32-vm-images.md) |
 | Authenticode, codesign and ELF signatures on any executable, and Authenticode results feeding `trust.minimum` | recorded as present or absent; Authenticode verified for Windows updates only, as findings | [21](design/21-scanners-and-basics.md), [33](design/33-patching-and-feeds.md) |
 | Sigstore: RFC 3161 timestamps, certificate transparency entries, Rekor inclusion proofs against a checkpoint, Rekor v2 | the signed entry timestamp from a pinned Rekor key is verified | [24](design/24-signatures-and-eval.md) |
 | Offline certificate revocation (pinned CRL bundles) | not checked | [24](design/24-signatures-and-eval.md) |
@@ -36,7 +71,6 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | RPM databases in container images (OS packages of RHEL-family images, into the SBOM and the vulnerability scan) | recognised, not parsed | [20](design/20-software-and-agents.md) |
 | zstd-compressed container layers | recognised, not assessed | [20](design/20-software-and-agents.md) |
 | An optional mode that applies layer whiteouts, to inspect the image as it runs | every layer inspected separately, deleted files included (the conservative default) | [20](design/20-software-and-agents.md) |
-| A root filesystem inside a non-image archive scanned by Trivy | its OS packages are not assessed | [21](design/21-scanners-and-basics.md) |
 
 ## Coverage: models
 
@@ -115,6 +149,9 @@ Until an item is built, the tool records the gap: a check that could not run is 
 | Item | Today | Where |
 |---|---|---|
 | Grype and OSV-Scanner plugins | Trivy, and superscrubber104's own offline OSV match (`plugins.osv`) | [21](design/21-scanners-and-basics.md) |
+| OSV match for Alpine (apk version ordering) and for Red Hat, Fedora and SUSE packages (ecosystem names); CVSS v4 scores | recorded gaps; Trivy covers them inside images; a CVSS v4-only advisory takes its own rating, or high | [21](design/21-scanners-and-basics.md) |
+| Semgrep rule timeouts (12 in the real delivery, in image layers and wheels): per-file limits and a retry with a longer one | recorded as not assessed | [21](design/21-scanners-and-basics.md) |
+| SkillSpector files it does not finish (138 in the real delivery): its output and runtime limits set from the policy | recorded as not assessed, with its reason | [21](design/21-scanners-and-basics.md) |
 | qemu-img and osslsigncode run for real | tested against stand-ins only | [32](design/32-vm-images.md), [33](design/33-patching-and-feeds.md) |
 | ClamAV detections named by archive member | the archive that holds the detection is named | [21](design/21-scanners-and-basics.md) |
 | SkillSpector runs in parallel (27 folders took 13.5 minutes) | one folder at a time | [21](design/21-scanners-and-basics.md) |
@@ -172,6 +209,7 @@ Every item the audit left open is done; nothing is to be skipped, lowered or lef
 
 * Keep the "known limits" of the design documents in step with what is built, as each item here is done.
 * Add the scanners, SkillSpector included, to the pinned [ai-trial](../examples/ai-trial/README.md) run, as a standing benchmark.
+* Regenerate [the real delivery's report](../examples/demo/real-delivery-report.pdf): the PDF is from the first run of 2026-11-20 and calls the tool by its working name.
 
 ## Local setup and account housekeeping
 
