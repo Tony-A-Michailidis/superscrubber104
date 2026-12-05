@@ -487,6 +487,7 @@ async function loadDecisions(job) {
   const open = assessment.decisions.filter((d) => !d.final && (d.disposition === "block" || d.disposition === "require-approval"));
   const final = assessment.decisions.filter((d) => d.final && d.disposition === "block").length;
   const body = clear($("#decide-table tbody"));
+  const rows = document.createDocumentFragment();
   for (const decision of open) {
     const finding = findings.get(decision.finding);
     if (!finding) continue;
@@ -495,7 +496,7 @@ async function loadDecisions(job) {
     const assessed = finding.result === "not-assessed"
       ? el("div", { class: "d-require-approval", text: `Not assessed: ${finding.notAssessedReason || "the check could not run"}` })
       : null;
-    body.append(el("tr", {},
+    rows.append(el("tr", {},
       el("td", {}, el("input", { type: "checkbox", value: finding.id, "aria-label": `select ${finding.id}` })),
       el("td", { class: `d-${decision.disposition}`, text: `${decision.disposition}${decision.approvalsRequired ? ` (${decision.approvalsRequired} needed)` : ""}` }),
       el("td", {},
@@ -507,6 +508,9 @@ async function loadDecisions(job) {
       el("td", { class: "where", text: subjectText(finding.subject) }),
       el("td", {}, context)));
   }
+  body.append(rows);
+  $("#decide-all").checked = false;
+  countChosen();
   $("#decide-note").textContent =
     `${open.length} finding(s) a reviewer can decide` +
     (final ? `; ${final} refusal(s) that no approval can change (integrity or authenticity)` : "") +
@@ -514,6 +518,22 @@ async function loadDecisions(job) {
   $("#decide").hidden = open.length === 0 && final === 0;
   $("#approve-form").hidden = open.length === 0;
 }
+
+function decideBoxes() { return [...document.querySelectorAll("#decide-table tbody input[type=checkbox]")]; }
+function countChosen() {
+  const boxes = decideBoxes();
+  const chosen = boxes.filter((box) => box.checked).length;
+  $("#decide-count").textContent = chosen
+    ? `${chosen} of ${boxes.length} finding(s) selected.`
+    : "None selected. Tick the findings, or the box at the top of the list to select every one.";
+}
+$("#decide-all").addEventListener("change", (event) => {
+  for (const box of decideBoxes()) box.checked = event.target.checked;
+  countChosen();
+});
+$("#decide-table").addEventListener("change", (event) => {
+  if (event.target.id !== "decide-all") countChosen();
+});
 
 $("#approve-form").addEventListener("submit", (event) => {
   event.preventDefault();

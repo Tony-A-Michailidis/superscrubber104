@@ -20,7 +20,7 @@ from pathlib import Path
 
 from superscrubber104 import bundle as layout
 from superscrubber104.core import chainlog
-from superscrubber104.core.canonical import sha256_digest
+from superscrubber104.core.canonical import JSON, sha256_digest
 from superscrubber104.core.errors import ConfigError, Superscrubber104Error
 from superscrubber104.core.model import (
     Approval,
@@ -91,10 +91,12 @@ def approve(
         approvals.append(
             Approval(manifest_digest, finding_id, finding_digest(finding), justification.strip())
         )
+    entries: list[tuple[str, dict[str, JSON]]] = []
     for approval in approvals:
         data = to_data(approval)
         assert isinstance(data, dict)  # noqa: S101
-        chainlog.append(bundle / layout.CUSTODY, EVENT_APPROVED, data, now=now, signer=signer)
+        entries.append((EVENT_APPROVED, data))
+    chainlog.append_all(bundle / layout.CUSTODY, entries, now=now, signer=signer)
     return approvals
 
 

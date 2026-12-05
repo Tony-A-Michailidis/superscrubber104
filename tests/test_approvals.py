@@ -5,6 +5,7 @@ justification. Integrity and authenticity failures cannot be overridden by anyon
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 from superscrubber104 import bundle as layout
 from superscrubber104.approvals import EVENT_APPROVED, approve
 from superscrubber104.core import chainlog
+from superscrubber104.core.canonical import JSON
 from superscrubber104.core.errors import ConfigError
 from superscrubber104.core.model import Approval, ApprovalRecord, Assessment, Disposition, Verdict
 from superscrubber104.core.policy import Policy
@@ -326,3 +328,20 @@ def test_the_packer_cannot_approve_with_a_second_key(site: Site, bundle: Path) -
     assert rejected.holder == "packer"
     assert rejected.reason == "the packer cannot approve its own bundle"
     assert result.assessment.summary.verdict is Verdict.BLOCKED
+
+
+def test_append_all_writes_what_one_append_at_a_time_writes(tmp_path: Path) -> None:
+    # Approving thousands of findings reads the custody log once, with the same result.
+    key = generate_key()
+    entries: list[tuple[str, Mapping[str, JSON]]] = [
+        (EVENT_APPROVED, {"finding": f"{n:016x}", "n": n}) for n in range(5)
+    ]
+    one, many = tmp_path / "one.jsonl", tmp_path / "many.jsonl"
+    for path in (one, many):
+        chainlog.append(path, "packed", {"start": True}, now=NOW, signer=key)
+    for type, data in entries:
+        chainlog.append(one, type, data, now=NOW, signer=key)
+    written = chainlog.append_all(many, entries, now=NOW, signer=key)
+    assert many.read_bytes() == one.read_bytes()
+    assert [event.seq for event in written] == [2, 3, 4, 5, 6]
+    assert not chainlog.verify(chainlog.read(many), lambda _: key.verify_key).broken

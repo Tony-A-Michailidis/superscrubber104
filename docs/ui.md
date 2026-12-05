@@ -100,7 +100,7 @@ and click **Pack**. A bundle that is refused (an integrity failure, or a block t
 * **State folder**: this side's record of earlier imports; it catches a bundle replayed or out of order.
 * **Evidence folder** (optional): where the assessment is written; kept with the job otherwise.
 
-Click **Verify**. When it ends, **Findings to decide** lists what blocks or needs approval and a reviewer can decide: each with its title, its context, and **What this means** (why the rule exists and what to do). A check that could not run says so ("Not assessed: ..."): that is a gap, not a detection. Tick the findings, give **Your approver key**, write the **Justification** (it is signed), and click **Approve selected**. Then **Verify again**: the policy decides whether the approvals count. Integrity and authenticity refusals are listed but cannot be approved.
+Click **Verify**. When it ends, **Findings to decide** lists what blocks or needs approval and a reviewer can decide: each with its title, its context, and **What this means** (why the rule exists and what to do). A check that could not run says so ("Not assessed: ..."): that is a gap, not a detection. Tick the findings (the box at the top of the list selects every one), give **Your approver key**, write the **Justification** (it is signed), and click **Approve selected**. Then **Verify again**: the policy decides whether the approvals count. Integrity and authenticity refusals are listed but cannot be approved.
 
 ### Evidence (the assessor)
 

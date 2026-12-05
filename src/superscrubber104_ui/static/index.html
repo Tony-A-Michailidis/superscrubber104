@@ -138,11 +138,12 @@
       <h2>Findings to decide</h2>
       <p class="muted" id="decide-note"></p>
       <div class="table-wrap"><table class="grid" id="decide-table">
-        <thead><tr><th></th><th>Decision</th><th>Finding</th><th>Where</th><th>Context</th></tr></thead>
+        <thead><tr><th><input type="checkbox" id="decide-all" aria-label="select every finding listed"></th><th>Decision</th><th>Finding</th><th>Where</th><th>Context</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <form id="approve-form" class="form" autocomplete="off">
         <h3>Approve the selected findings</h3>
+        <p id="decide-count" aria-live="polite">None selected. Tick the findings, or the box at the top of the list to select every one.</p>
         <p class="muted">Signed with your key by <code>superscrubber104 approve</code>. Whether it counts is the verifying policy's decision: verify again to see.</p>
         <div class="row">
           <label>Your approver key <span class="hint"><button type="button" class="link" data-go="keys">No key yet? Generate one</button></span>

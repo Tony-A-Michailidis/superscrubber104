@@ -8,7 +8,7 @@ must not rely on the *absence* of a later event.
 
 import base64
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -88,21 +88,41 @@ def append(
     path: Path, type: str, data: Mapping[str, JSON], *, now: datetime, signer: Signer | None
 ) -> Event:
     """Append one event, chained to the current tail."""
-    events = read(path)
-    event = Event(
-        seq=len(events) + 1,
-        prev=events[-1].digest if events else None,
-        type=type,
-        at=now.replace(microsecond=0),
-        actor=signer.key_id if signer else None,
-        data=data,
-        sig=None,
-    )
-    if signer:
-        event = replace(event, sig=signer.sign(event.signed_message()))
+    return append_all(path, [(type, data)], now=now, signer=signer)[0]
+
+
+def append_all(
+    path: Path,
+    entries: Sequence[tuple[str, Mapping[str, JSON]]],
+    *,
+    now: datetime,
+    signer: Signer | None,
+) -> list[Event]:
+    """Append events in order, each chained to the one before: the log is read once.
+
+    The bytes written are those of one ``append`` per entry.
+    """
+    tail = read(path)
+    seq, prev = len(tail), tail[-1].digest if tail else None
+    events: list[Event] = []
+    for type, data in entries:
+        seq += 1
+        event = Event(
+            seq=seq,
+            prev=prev,
+            type=type,
+            at=now.replace(microsecond=0),
+            actor=signer.key_id if signer else None,
+            data=data,
+            sig=None,
+        )
+        if signer:
+            event = replace(event, sig=signer.sign(event.signed_message()))
+        events.append(event)
+        prev = event.digest
     with path.open("ab") as stream:
-        stream.write(event.line() + b"\n")
-    return event
+        stream.write(b"".join(event.line() + b"\n" for event in events))
+    return events
 
 
 @dataclass(frozen=True, slots=True)

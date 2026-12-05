@@ -272,3 +272,29 @@ def test_a_package_index_is_never_labelled_documentation(tmp_path: Path) -> None
         "huggingface.co": "package, model or code source",
         "docs.python.org": "documentation or standards site",
     }
+
+
+def test_delivered_index_answers_as_the_path_search_does() -> None:
+    # The index replaces one pass over every path per model id; its answers must not change.
+    from types import SimpleNamespace
+
+    from superscrubber104.checks.offline import _Delivered, _present_locally
+
+    paths = [
+        "app/models/org/name/config.json",
+        "app/cache/models--acme--bert/snapshots/abc/model.safetensors",
+        "x/single/file.txt",
+        "deep/a/b/c/d/weights.bin",
+        "top.txt",
+        "Mixed/Case/Org/Model/x",
+        "trailing/org/name",  # a file named like the id is not a directory of that name
+    ]
+    artifacts = [SimpleNamespace(ref=SimpleNamespace(display=p)) for p in paths]
+    ids = [
+        "org/name", "acme/bert", "single", "a/b/c", "b/c/d", "c/d/weights.bin", "top.txt",
+        "case/org", "org/model", "trailing/org", "org", "name", "missing/model", "x", "",
+        "file.txt", "models--acme--bert", "a//b", "/single", "single/",
+    ]  # fmt: skip
+    delivered = _Delivered(artifacts, [])  # type: ignore[arg-type]
+    for model in ids:
+        assert (model in delivered) == _present_locally(model, artifacts, []), model  # type: ignore[arg-type]

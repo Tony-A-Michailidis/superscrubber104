@@ -16,6 +16,7 @@ into a recommended configuration for the high side.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import Context
@@ -156,6 +157,39 @@ def _present_locally(model: str, artifacts: Sequence[Artifact], units: Sequence[
     return False
 
 
+class _Delivered:
+    """``_present_locally`` for many ids, with the same answers, without a pass per id.
+
+    ``f"/{id}/" in "/" + path`` holds exactly when the id's segments run, in order, through
+    the path's directories; runs of one and two directories (every hub id has one or two
+    segments) are indexed once. Anything longer falls back to the plain search.
+    """
+
+    def __init__(self, artifacts: Sequence[Artifact], units: Sequence[Unit]) -> None:
+        self._artifacts = artifacts
+        self._units = units
+        self._runs: set[tuple[str, ...]] = set()
+        for artifact in artifacts:
+            folders = f"/{artifact.ref.display.lower()}".split("/")[1:-1]
+            self._runs.update((folder,) for folder in folders)
+            self._runs.update(pairwise(folders))
+        self._known: dict[str, bool] = {}
+
+    def __contains__(self, model: str) -> bool:
+        if model not in self._known:
+            lowered = model.lower()
+            segments = tuple(lowered.split("/"))
+            if len(segments) > 2:
+                self._known[model] = _present_locally(model, self._artifacts, self._units)
+            else:
+                self._known[model] = (
+                    _present_locally(model, (), self._units)
+                    or segments in self._runs
+                    or ("models--" + lowered.replace("/", "--"),) in self._runs
+                )
+        return self._known[model]
+
+
 def _origin(artifact: Artifact) -> dict[str, str]:
     """Marks installed and vendored code, for the policy to weigh; it is checked all the same."""
     return {"origin": THIRD_PARTY_ORIGIN} if third_party(artifact.ref) else {}
@@ -188,11 +222,12 @@ def check_offline(artifacts: Sequence[Artifact], units: Sequence[Unit], ctx: Con
             discriminator=need.what,
         )
 
+    delivered = _Delivered(artifacts, units)
     for artifact in artifacts:
         refs = _offline(artifact).get("hubRefs")
         for ref in refs if isinstance(refs, list) else []:
             model = str(ref.get("id")) if isinstance(ref, dict) else ""
-            if not model or _present_locally(model, artifacts, units):
+            if not model or model in delivered:
                 continue
             prose = ref.get("looksLike")  # named only in a comment or docstring: policy weighs it
             local = (

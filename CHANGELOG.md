@@ -18,6 +18,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   - ClamAV stopped at its default limits on six files. Every limit that can be lifted is (file count, scan time, recursion); an archive ClamAV still cannot finish is scanned part by part, findings on the member; a file over ClamAV's 2 GiB ceiling that is not an archive is scanned in overlapping slices and its whole-file hashes looked up in ClamAV's own hash signatures and allow lists, recorded as `malware.scan.partial` (new rule) for the policy to weigh. The ceiling was believed to be 4000 MiB; it is 2 GiB - 1.
   - Semgrep and Bandit run over one folder per 20,000 files instead of 200-file batches (six times faster on a sample); Semgrep's default ignores and 1 MB file limit no longer skip files silently, and a file a tool does not report as scanned is recorded as not assessed.
   - Trivy gets a checked private copy of its pinned cache for each run: it had created an empty Java database file in the pinned cache, which the pre-flight then refused.
+- From the first full run of a real delivery (212,026 files and members, about 19,000 findings to decide):
+  - The whole-delivery offline readiness check compared each model id named in code with every path in the delivery, and took 8 to 10 minutes; the paths are now indexed once (under a second, the same answers).
+  - Approving many findings re-read the custody log for each one; the approvals are now appended in one pass, byte for byte as before. **Findings to decide** has a box that selects every finding listed, and counts the selection.
 - Python's parser warnings about delivered code (`SyntaxWarning: invalid escape sequence`) filled a run's output; they are silenced while delivered code is read.
 
 ### Security
