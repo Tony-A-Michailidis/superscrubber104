@@ -33,6 +33,7 @@ The aim is an interface as friendly and intuitive as possible: nobody should nee
 Everything below, in the order it will be taken up after the front end. Each item is a row in the tables that follow, or in the upkeep list.
 
 1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
+   * **Priority (owner, 2026-12-05): spread the slow single-core work over several cores.** The whole-delivery offline readiness check took 8 to 10 minutes on one core (about 150,000 files and archive members read for endpoints, downloads and hosts), and the analysis phase another 10. Profile first, then run independent per-file work in parallel processes, with the evidence identical to a single-core run (the same findings, in the same order).
    * ~~SciPy reported as AGPL-3.0~~: done 2026-12-04. Every licence in a text is reported (SciPy: BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1), and the GNU licences are told apart by their title lines.
    * The OSV copy (465,375 advisories, 14 ecosystems) takes minutes to load and most of 13 GB of memory: load only the ecosystems the delivery holds, or an on-disk index.
    * ~~Semgrep's 458 batches~~: done 2026-12-04, one run per folder of up to 20,000 files (six times faster on a sample), default ignores and the 1 MB limit off, skipped files recorded as gaps. Still open: identical archives scanned once and reported everywhere they occur.
