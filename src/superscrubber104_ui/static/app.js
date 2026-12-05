@@ -244,6 +244,7 @@ class JobView {
 
   async show(jobId) {
     this.stop();
+    if (this.job && this.job.id !== jobId) this.sections = {}; // another job: its own sections
     this.container.hidden = false;
     await this.poll(jobId);
   }
@@ -326,15 +327,27 @@ class JobView {
         rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Scanner", "State", "Time", "Progress"].map((h) => el("th", { text: h })))), el("tbody", {}, rows)) : null,
         off.length ? el("div", { class: "muted", text: `Not configured in the policy: ${off.join(", ")}` }) : null));
     }
+    // The panel is rebuilt every second: a section the person opened (or closed) stays that way,
+    // and the output keeps its scroll position.
+    const sections = (this.sections = this.sections || {});
+    const section = (key, opened, ...children) => {
+      const node = el("details", { open: (sections[key] ?? opened) ? true : null }, ...children);
+      node.addEventListener("toggle", () => { sections[key] = node.open; });
+      return node;
+    };
     if (job.converted && job.converted.length) {
-      parts.push(el("details", {}, el("summary", { text: `${job.converted.length} Windows path(s) translated for WSL` }),
+      parts.push(section("paths", false, el("summary", { text: `${job.converted.length} Windows path(s) translated for WSL` }),
         el("ul", { class: "mono small-text" }, job.converted.map((c) => el("li", { text: `${c.from}  ->  ${c.to}` })))));
     }
     if (p.failed) parts.push(el("div", { class: "d-block", text: `Failed: ${p.failed}` }));
-    parts.push(el("details", {}, el("summary", { text: "The command that ran" }), el("pre", { class: "cmd", text: job.command.join(" ") })));
-    parts.push(el("details", { open: !running && job.output && job.exit !== 0 && job.exit !== 1 ? true : null },
-      el("summary", { text: "Output" }), el("pre", { class: "out", text: job.output || "" })));
+    parts.push(section("command", false, el("summary", { text: "The command that ran" }), el("pre", { class: "cmd", text: job.command.join(" ") })));
+    const previous = this.container.querySelector("pre.out");
+    const scrolled = previous ? { top: previous.scrollTop, atEnd: previous.scrollTop + previous.clientHeight >= previous.scrollHeight - 4 } : null;
+    const output = el("pre", { class: "out", text: job.output || "" });
+    parts.push(section("output", !running && job.output && job.exit !== 0 && job.exit !== 1,
+      el("summary", { text: "Output" }), output));
     clear(this.container).append(...parts);
+    if (scrolled) output.scrollTop = scrolled.atEnd ? output.scrollHeight : scrolled.top;
   }
 
   async cancel(jobId) {
