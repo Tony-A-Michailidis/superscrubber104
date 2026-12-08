@@ -41,6 +41,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* a styled box with its own display is still hidden */
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 code, pre, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
 code { background: var(--code); padding: 1px 4px; border-radius: 3px; }
