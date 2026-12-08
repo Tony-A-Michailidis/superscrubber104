@@ -14,6 +14,9 @@
   --chip-bg: #efeee9;
   --bar: #1f5f8b;
   --code: #f0efea;
+  --low: #1f5f8b;
+  --high: #5b3fa0;
+  --cross: #806a1c;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -28,6 +31,9 @@
     --approve: #f0b24f;
     --warn: #d4d46a;
     --allow: #7fcf83;
+    --low: #6aa8d6;
+    --high: #b9a6f2;
+    --cross: #d9c47e;
     --refuse: #c69be0;
     --chip-bg: #2b2a27;
     --bar: #6aa8d6;
@@ -40,9 +46,27 @@ code, pre, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospa
 code { background: var(--code); padding: 1px 4px; border-radius: 3px; }
 .top { display: flex; align-items: center; gap: 24px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
 .brand { font-weight: 600; }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { border: 0; background: none; color: var(--muted); padding: 8px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
-.tab[aria-selected="true"] { background: var(--chip-bg); color: var(--text); font-weight: 600; }
+.tabs { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.side { display: grid; gap: 2px; padding-left: 8px; border-left: 3px solid var(--line); }
+.side-name { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.side-tabs { display: flex; gap: 2px; }
+.side.side-low { border-left-color: var(--low); }
+.side.side-high { border-left-color: var(--high); }
+.side.side-cross { border-left-color: var(--cross); }
+.side-low .side-name { color: var(--low); }
+.side-high .side-name { color: var(--high); }
+.side-cross .side-name { color: var(--cross); }
+.tab { border: 0; background: none; color: var(--muted); padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 6px; }
+.tab[aria-current="step"] { background: var(--chip-bg); color: var(--text); font-weight: 600; }
+.num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; font-weight: 700; background: var(--chip-bg); color: var(--text); }
+.side-low .num { background: var(--low); color: var(--panel); }
+.side-high .num { background: var(--high); color: var(--panel); }
+.side-cross .num { background: var(--cross); color: var(--panel); }
+.side-badge { display: inline-block; margin: 0 0 4px; padding: 1px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.side-badge.side-low { color: var(--low); }
+.side-badge.side-high { color: var(--high); }
+.side-badge.side-cross { color: var(--cross); }
+.guide-steps .side-badge { margin: 0 6px; font-size: 12px; }
 main { max-width: 1280px; margin: 0 auto; padding: 16px 20px 64px; }
 h1 { font-size: 22px; margin: 8px 0 4px; }
 h2 { font-size: 17px; margin: 28px 0 8px; }

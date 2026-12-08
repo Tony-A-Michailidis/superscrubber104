@@ -10,12 +10,38 @@
 <body>
 <header class="top">
   <div class="brand">superscrubber104 <span id="version" class="muted"></span></div>
-  <nav class="tabs" role="tablist">
-    <button class="tab" data-tab="keys" role="tab">Keys</button>
-    <button class="tab" data-tab="pack" role="tab">Pack</button>
-    <button class="tab" data-tab="verify" role="tab">Verify &amp; approve</button>
-    <button class="tab" data-tab="evidence" role="tab">Evidence</button>
-    <button class="tab" data-tab="jobs" role="tab">Jobs</button>
+  <nav class="tabs" aria-label="The steps, in order">
+    <div class="side side-both" role="group" aria-labelledby="side-both">
+      <span class="side-name" id="side-both">Both sides</span>
+      <div class="side-tabs">
+        <button class="tab" data-tab="keys"><span class="num">1</span>Keys</button>
+      </div>
+    </div>
+    <div class="side side-low" role="group" aria-labelledby="side-low">
+      <span class="side-name" id="side-low">Low side · connected</span>
+      <div class="side-tabs">
+        <button class="tab" data-tab="pack"><span class="num">2</span>Pack</button>
+      </div>
+    </div>
+    <div class="side side-cross" role="group" aria-labelledby="side-cross">
+      <span class="side-name" id="side-cross">Across the gap</span>
+      <div class="side-tabs">
+        <button class="tab" data-tab="transfer"><span class="num">3</span>Carry across</button>
+      </div>
+    </div>
+    <div class="side side-high" role="group" aria-labelledby="side-high">
+      <span class="side-name" id="side-high">High side · disconnected</span>
+      <div class="side-tabs">
+        <button class="tab" data-tab="verify"><span class="num">4</span>Verify &amp; approve</button>
+        <button class="tab" data-tab="evidence"><span class="num">5</span>Evidence</button>
+      </div>
+    </div>
+    <div class="side side-any" role="group" aria-labelledby="side-any">
+      <span class="side-name" id="side-any">Any time</span>
+      <div class="side-tabs">
+        <button class="tab" data-tab="jobs">Jobs</button>
+      </div>
+    </div>
   </nav>
   <button type="button" id="guide-open" class="link">Guide</button>
 </header>
@@ -31,17 +57,18 @@
     </div>
     <p class="lead">superscrubber104 checks everything in a delivery, signs it into a bundle on the connected (low) side, and checks it again on the disconnected (high) side before anyone uses it. Each step below is one screen.</p>
     <ol class="guide-steps">
-      <li><strong>Make your keys.</strong> The low side needs a <em>packing key</em> to sign bundles; each reviewer on the high side needs an <em>approver key</em>. <button type="button" class="link" data-go="keys">Keys</button></li>
-      <li><strong>Check a delivery.</strong> Point at the folders and click <em>Inspect only</em>: everything is checked, nothing is copied or signed. <button type="button" class="link" data-go="pack">Pack</button></li>
-      <li><strong>Pack it.</strong> Add your packing key and a bundle folder, and click <em>Pack</em>. The bundle is what crosses. <button type="button" class="link" data-go="pack">Pack</button></li>
-      <li><strong>On the high side, verify it.</strong> The high side checks the bundle again with its own policy, and reviewers approve what needs approving. <button type="button" class="link" data-go="verify">Verify &amp; approve</button></li>
-      <li><strong>Read the evidence.</strong> Every finding, why it was decided as it was, and which controls it supports. <button type="button" class="link" data-go="evidence">Evidence</button></li>
+      <li><strong>Keys</strong> <span class="side-badge side-both">both sides, once</span> The low side needs a <em>packing key</em> to sign bundles; each reviewer on the high side needs an <em>approver key</em>, and the high side a <em>receipt key</em>. Each side pins the other's public keys in its policy. <button type="button" class="link" data-go="keys">1 Keys</button></li>
+      <li><strong>Pack</strong> <span class="side-badge side-low">low side</span> Point at the delivery, add your packing key and a new bundle folder, and click <em>Pack</em>. (<em>Inspect only</em> checks everything without making a bundle.) <button type="button" class="link" data-go="pack">2 Pack</button></li>
+      <li><strong>Carry across</strong> <span class="side-badge side-cross">across the gap</span> Move the whole bundle folder to the high side by your site's approved route. superscrubber104 does not move it. <button type="button" class="link" data-go="transfer">3 Carry across</button></li>
+      <li><strong>Verify &amp; approve</strong> <span class="side-badge side-high">high side</span> The high side checks the bundle again with its own policy, reviewers approve what needs approving, and it is verified once more. <button type="button" class="link" data-go="verify">4 Verify &amp; approve</button></li>
+      <li><strong>Evidence</strong> <span class="side-badge side-high">high side</span> Every finding, why it was decided as it was, and which controls it supports. <button type="button" class="link" data-go="evidence">5 Evidence</button></li>
     </ol>
     <p class="muted">Paths: type them as Windows shows them (<code>C:\Deliveries\x</code>) or use <em>Browse</em>; on WSL they are translated for you. Every action runs the <code>superscrubber104</code> command; the Jobs tab shows exactly what ran.</p>
   </section>
 
   <!-- Keys --------------------------------------------------------------------------------- -->
   <section id="tab-keys" class="panel" hidden>
+    <p class="side-badge side-both">Step 1 · Both sides, once: each side makes its own keys</p>
     <h1>Generate a key</h1>
     <p class="lead">A key pair: a <strong>private key</strong> that signs, which never leaves this machine, and a <strong>public key</strong> that the other side pins in its policy to know the signature is yours.</p>
     <form id="keys-form" class="form" autocomplete="off">
@@ -71,6 +98,7 @@
 
   <!-- Low-side operator ------------------------------------------------------------------- -->
   <section id="tab-pack" class="panel" hidden>
+    <p class="side-badge side-low">Step 2 · Low side, the connected network</p>
     <h1>Pack a delivery</h1>
     <p class="lead">Check everything in the delivery and sign it into a bundle. To check without making a bundle, fill only the first fields and click <em>Inspect only</em>.</p>
     <form id="pack-form" class="form" autocomplete="off">
@@ -102,7 +130,28 @@
   </section>
 
   <!-- High-side reviewer ------------------------------------------------------------------ -->
+  <section id="tab-transfer" class="panel" hidden>
+    <p class="side-badge side-cross">Step 3 · Across the gap</p>
+    <h1>Carry the bundle across</h1>
+    <p class="lead">superscrubber104 does not move the bundle: your site's approved route does (removable media, a data diode, a cross-domain solution). Carry the whole bundle folder, every file in it, unchanged. The high side checks that nothing was added, removed or altered on the way.</p>
+    <dl class="kv">
+      <dt>Last bundle packed here</dt><dd class="mono" id="transfer-bundle">none yet: pack one first (step 2)</dd>
+      <dt>Its verdict</dt><dd id="transfer-verdict"></dd>
+    </dl>
+    <ul>
+      <li>A bundle split into volumes: carry every volume, and list them under <em>Volume media</em> on the high side.</li>
+      <li>A blocked verdict still crosses: blockers are for the high side's reviewers to override or refuse. A refused bundle was not signed and will be refused again.</li>
+    </ul>
+    <div id="transfer-local" hidden>
+      <h2>Trying both sides on one machine</h2>
+      <p class="muted">Copy the bundle into the high side's inbox:</p>
+      <pre class="cmd" id="transfer-command"></pre>
+    </div>
+    <div class="actions"><button type="button" class="primary" data-go="verify">Next: 4 Verify &amp; approve</button></div>
+  </section>
+
   <section id="tab-verify" class="panel" hidden>
+    <p class="side-badge side-high">Step 4 · High side, the disconnected network</p>
     <h1>Verify and approve a bundle</h1>
     <p class="lead">Check a bundle again with this side's own policy, keys and scanners, then decide what needs a reviewer.</p>
     <form id="verify-form" class="form" autocomplete="off">
@@ -162,6 +211,7 @@
 
   <!-- Assessor ---------------------------------------------------------------------------- -->
   <section id="tab-evidence" class="panel" hidden>
+    <p class="side-badge side-high">Step 5 · High side: the assessor (a pack's evidence opens here too)</p>
     <h1>Evidence</h1>
     <form id="evidence-form" class="form inline" autocomplete="off">
       <label>Assessment file or evidence folder <span class="hint">assessment.*.json, or the bundle or evidence folder that holds one</span>

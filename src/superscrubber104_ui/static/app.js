@@ -110,12 +110,36 @@ async function rule(id) {
 // --- tabs and the guide ---------------------------------------------------------------------
 function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) {
-    tab.setAttribute("aria-selected", tab.dataset.tab === name ? "true" : "false");
+    if (tab.dataset.tab === name) tab.setAttribute("aria-current", "step"); else tab.removeAttribute("aria-current");
   }
   for (const panel of document.querySelectorAll(".panel")) {
     panel.hidden = panel.id !== `tab-${name}`;
   }
   if (name === "jobs") refreshJobs();
+  if (name === "transfer") showTransfer();
+}
+
+// Step 3: the last bundle packed here, and (both sides on one machine) the copy into the inbox.
+async function showTransfer() {
+  if (!TOKEN) return;
+  let jobs;
+  try { jobs = await api("GET", "/api/jobs"); } catch (error) { return; }
+  const packed = jobs.find((job) => job.kind === "pack" && (job.exit === 0 || job.exit === 1) && job.fields && job.fields.out);
+  if (!packed) return;
+  $("#transfer-bundle").textContent = packed.fields.out;
+  let verdict = packed.exit === 0 ? "accepted" : "blocked or waiting for approval";
+  try {
+    const full = await api("GET", `/api/jobs/${encodeURIComponent(packed.id)}`);
+    if (full.progress && full.progress.done && full.progress.done.verdict) verdict = String(full.progress.done.verdict);
+  } catch (error) { /* the exit code says enough */ }
+  $("#transfer-verdict").textContent = `${verdict.toUpperCase()} (packed ${when(packed.ended || packed.started)})`;
+  // The inbox: where the last verify that ran read its bundle from.
+  const verified = jobs.find((job) => job.kind === "verify" && [0, 1, 3].includes(job.exit) && job.fields && job.fields.bundle);
+  const target = verified ? verified.fields.bundle : "";
+  const inbox = target ? target.slice(0, target.lastIndexOf("/")) : "";
+  const quote = (path) => `'${path.replace(/'/g, "'\\''")}'`;
+  $("#transfer-local").hidden = !inbox;
+  if (inbox) $("#transfer-command").textContent = `cp -a ${quote(packed.fields.out)} ${quote(inbox)}/`;
 }
 function showGuide(visible) {
   $("#guide").hidden = !visible;

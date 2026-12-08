@@ -61,7 +61,9 @@ Type paths the way Windows shows them, or click **Browse** beside any path field
 
 ## 4. The screens
 
-### Keys
+The menu runs in the order of a transfer and says which side each step belongs to: **1 Keys** (both sides, once), **2 Pack** (low side, connected), **3 Carry across** (the gap between them), **4 Verify & approve** and **5 Evidence** (high side, disconnected), and **Jobs** at any time. Each screen opens with the same coloured label.
+
+### 1. Keys (both sides)
 
 Make the keys first. Choose what the key is for:
 
@@ -78,7 +80,7 @@ Give it a name and who holds it, the folder for the key files (your `keys` folde
 
 A key file is never overwritten: generating one with a name already used fails.
 
-### Pack (the low-side operator)
+### 2. Pack (the low-side operator)
 
 * **What to deliver**: folders or files, one per line. Each becomes a top-level folder of its own name.
 * **Policy**: the rules and the scanners to use. Empty: the built-in defaults, with no scanners.
@@ -93,7 +95,11 @@ A key file is never overwritten: generating one with a name already used fails.
 
 and click **Pack**. A bundle that is refused (an integrity failure, or a block the policy says cannot be overridden) is written but not signed, and says so.
 
-### Verify & approve (the high-side reviewer)
+### 3. Carry across
+
+superscrubber104 does not move the bundle; the site's approved route does (removable media, a data diode, a cross-domain solution). The screen shows the last bundle packed here and its verdict. When both sides run on one machine (a trial), it gives the command that copies the bundle into the high side's inbox: the folder the last verify read its bundle from.
+
+### 4. Verify & approve (the high-side reviewer)
 
 * **Bundle folder**: the bundle as it arrived.
 * **This side's policy**: it pins the packing key it trusts. Without a pinned key, give **Packer's public key** instead; the run then blocks on `trust.signer.unpinned`, as the command line does.
@@ -102,7 +108,7 @@ and click **Pack**. A bundle that is refused (an integrity failure, or a block t
 
 Click **Verify**. When it ends, **Findings to decide** lists what blocks or needs approval and a reviewer can decide: each with its title, its context, and **What this means** (why the rule exists and what to do). A check that could not run says so ("Not assessed: ..."): that is a gap, not a detection. Tick the findings (the box at the top of the list selects every one), give **Your approver key**, write the **Justification** (it is signed), and click **Approve selected**. Then **Verify again**: the policy decides whether the approvals count. Integrity and authenticity refusals are listed but cannot be approved.
 
-### Evidence (the assessor)
+### 5. Evidence (the assessor)
 
 Give an assessment file (`assessment.verify.json`, `assessment.inspect.json`, a bundle's `assessment.pack.json`) or the folder that holds one, and click **Open**; or click **Open the evidence** on any finished job.
 
