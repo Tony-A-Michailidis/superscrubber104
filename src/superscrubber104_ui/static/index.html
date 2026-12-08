@@ -169,16 +169,13 @@
         <label>Packer's public key <span class="hint">only if the policy pins none (it then blocks: pin it)</span>
           <span class="with-browse"><input name="pubkey" data-browse="file"></span></label>
       </div>
-      <details>
-        <summary>More: receipt key, volumes</summary>
         <div class="row">
-          <label>Receipt signing key <span class="hint">optional</span>
+          <label>Receipt signing key <span class="hint">signs the import receipt; optional</span>
             <span class="with-browse"><input name="key" data-browse="file"></span></label>
           <label>Its passphrase<input name="passphrase" type="password"></label>
         </div>
-        <label>Volume media <span class="hint">one folder per line</span>
+        <label>Volume media <span class="hint">only for a bundle split into volumes: one folder per line</span>
           <span class="with-browse"><textarea name="volumes" rows="2" data-browse="folder"></textarea></span></label>
-      </details>
       <div class="actions"><button type="submit" class="primary">Verify</button></div>
     </form>
     <div id="verify-job" class="job" hidden></div>

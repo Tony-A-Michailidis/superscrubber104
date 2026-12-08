@@ -90,7 +90,6 @@ textarea { resize: vertical; }
 button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button:disabled { opacity: .5; cursor: default; }
-details summary { cursor: pointer; color: var(--muted); }
 .job { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; display: grid; gap: 12px; }
 .job-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .job-head .title { font-weight: 600; }
