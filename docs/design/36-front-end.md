@@ -6,7 +6,7 @@ It adds no decision and no evidence of its own. Every action is a run of the `su
 
 ## 36.1 Terms
 
-* **The command line and the signed evidence stay the source of truth.** The interface starts `superscrubber104 pack`, `verify`, `approve` and `model inspect` as child processes and reads what they write. It never builds an assessment, never decides a finding, never writes a policy or an approval itself.
+* **The command line and the signed evidence stay the source of truth.** The interface starts `superscrubber104 pack`, `verify`, `approve` and `model inspect` as child processes and reads what they write. It never builds an assessment, never decides a finding, never writes an approval itself. The one file it writes is a policy edited on the Policy screen, saved as a new file beside the original (never over a file it did not write itself); checking it and previewing it are runs of `superscrubber104 policy check` and `policy what-if`, and verify decides with it only when someone points verify at it.
 * **Offline and vendorable.** Python's standard library only (`http.server`), and plain HTML, CSS and JavaScript served from the package: no CDN, no web fonts, no framework, no build step, nothing fetched at run time.
 * **Its own package.** The interface is `superscrubber104_ui`, beside the core in the same wheel. The core still bans every network module (`socket`, `http.server`, `socketserver` and the rest, enforced by ruff); the one exemption is the interface's listener, `superscrubber104_ui/serve.py`. Nothing listens unless an operator runs `superscrubber104-ui`.
 * **Approvals stay signed by people.** The interface never reads a private key. It passes the path of the approver's key to `superscrubber104 approve`, which signs; a passphrase typed in the form goes to that one child process in an environment variable and is not stored or logged.
@@ -52,6 +52,7 @@ Python's parser warnings about delivered code (an invalid escape in a regex stri
 * **Pack (low-side operator):** the delivery folder, the transfer request, the packing key, the policy, the output folder, volume size and hard links; then the run, live, and its verdict, findings and output.
 * **Verify and approve (high-side reviewer):** a bundle, this side's policy, state folder and output folder; `verify` live; then the findings that block or need approval, each with its context; select findings, write the justification, give the approver's key, and `approve`; then verify again to see whether the quorum is met.
 * **Evidence (assessor):** open an assessment (`assessment.*.json`) and read it: the verdict and counts, the plugins and their data, every finding filterable by rule, result, disposition, severity, path and attribute, with its detail and the policy entry that decided it, and the control matrix. Read only.
+* **Policy (either side):** open a policy, edit it with help beside the setting at the cursor (`core/policy_help.py`, complete by test) and a list of every section marked *previewed* (defaults, rules, waivers) or *needs a new run*; save it beside the original under a new name; *Save and check* runs `policy check`; *Save and preview* runs `policy what-if` on an assessment (by default the last verify's) and shows the verdict and each disposition before and after, and which rules' findings would move, including a block that becomes final or needs more approvals. A preview is never evidence.
 
 ## 36.3 Threat model
 
@@ -69,6 +70,8 @@ What it protects: the signing keys and their passphrases, the evidence and its i
 | A passphrase leaks | it is passed to the one child process as an environment variable and never written to the job folder, the output or the log; the job record says only that one was given; a new key's passphrase is typed twice and the page warns before making a key without one |
 | A key is copied | the interface never opens a private key; the child process does, exactly as on the command line |
 | A forged approval | approvals are signed by `superscrubber104 approve` with the approver's key; the interface cannot sign, and the verifying side's policy decides whether an approval counts |
+| A policy is changed behind its owner's back through the Policy screen | the interface saves only under a `.yaml` or `.yml` name in an existing folder, never over a file it did not write (it keeps a list of those in its state directory), at most 512 KiB, written whole then renamed; a policy takes effect only when verify is pointed at it, and every change of policy changes its digest, which the ledger records |
+| Reading files through the Policy screen | it opens only a file of at most 512 KiB of UTF-8 text, the same person's own files; a policy holds no secrets (keys are pinned by hash and path, never included) |
 | Runaway jobs fill the disk or the process table | one job per command kind at a time; a job's captured output is capped; jobs can be cancelled |
 
 Not addressed yet, and recorded as limits: several users on one host with different rights (roles), TLS (localhost only), and a log of interface actions signed like the ledger.

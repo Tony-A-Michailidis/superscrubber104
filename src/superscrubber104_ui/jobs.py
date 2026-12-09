@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import IO, Any
 
 PASSPHRASE_VARIABLE = "SUPERSCRUBBER104_UI_PASSPHRASE"  # noqa: S105 - a variable name
-KINDS = ("pack", "verify", "inspect", "approve", "report", "keygen")
+KINDS = ("pack", "verify", "inspect", "approve", "report", "keygen", "policycheck", "whatif")
 _KEY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _ROLES = ("pack", "approve", "receipt")
 _WINDOWS_DRIVE = re.compile(r"^(?P<drive>[A-Za-z]):[\\/](?P<rest>.*)$", re.S)
@@ -259,7 +259,24 @@ def _keygen(fields: Mapping[str, Any], folder: Path) -> _Plan:
     return _Plan(args, [], progress=False)
 
 
+def _policycheck(fields: Mapping[str, Any], folder: Path) -> _Plan:
+    policy = _text(fields, "policy", required=True) or ""
+    return _Plan(["policy", "check"], [policy], progress=False)
+
+
+WHAT_IF = "what-if.json"  # the preview's result, in the job's folder
+
+
+def _whatif(fields: Mapping[str, Any], folder: Path) -> _Plan:
+    policy = _text(fields, "policy", required=True) or ""
+    source = _text(fields, "source", required=True) or ""
+    args = ["policy", "what-if", "--policy", policy, "-o", str(folder / WHAT_IF)]
+    return _Plan(args, [source], progress=False)
+
+
 _PLANS: dict[str, Callable[[Mapping[str, Any], Path], _Plan]] = {
+    "policycheck": _policycheck,
+    "whatif": _whatif,
     "pack": _pack,
     "verify": _verify,
     "inspect": _inspect,

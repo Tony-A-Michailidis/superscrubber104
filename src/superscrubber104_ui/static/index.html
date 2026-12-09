@@ -39,6 +39,7 @@
     <div class="side side-any" role="group" aria-labelledby="side-any">
       <span class="side-name" id="side-any">Any time</span>
       <div class="side-tabs">
+        <button class="tab" data-tab="policy">Policy</button>
         <button class="tab" data-tab="jobs">Jobs</button>
       </div>
     </div>
@@ -252,6 +253,49 @@
         <thead><tr><th>Control</th><th>Rules</th><th>Passed</th><th>Failed</th><th>Not assessed</th><th>Errors</th></tr></thead>
         <tbody></tbody>
       </table></div>
+    </div>
+  </section>
+
+  <!-- Policy workbench ------------------------------------------------------------------------ -->
+  <section id="tab-policy" class="panel" hidden>
+    <p class="side-badge side-both">Either side, any time: each side keeps its own policy</p>
+    <h1>Policy</h1>
+    <p class="lead">Edit a policy with help beside every setting, check it, and preview what it would change on evidence you already have, without scanning again. Your policy file is never overwritten: an edit is saved beside it under a new name.</p>
+    <form id="policy-open" class="form inline" autocomplete="off">
+      <label>Policy file <span class="hint">the YAML policy to start from</span>
+        <span class="with-browse"><input name="path" required data-browse="file"></span></label>
+      <div class="actions"><button type="submit" class="primary">Open</button></div>
+    </form>
+    <div id="policy-work" hidden>
+      <div class="policy-split">
+        <div class="policy-editor">
+          <label>The policy <span class="hint" id="policy-state"></span>
+            <textarea id="policy-text" class="mono" rows="30" spellcheck="false" wrap="off"></textarea></label>
+        </div>
+        <aside class="policy-help" aria-live="polite">
+          <h2>Help</h2>
+          <p class="muted small-text">For the setting at the cursor. Click or move in the policy.</p>
+          <div id="policy-here"></div>
+          <h3>Every section</h3>
+          <p class="muted small-text">Previewed: the change shows on evidence you already have. Needs a new run: it changes what is checked, trusted or reported.</p>
+          <dl id="policy-sections" class="help-list"></dl>
+        </aside>
+      </div>
+      <form id="policy-actions" class="form" autocomplete="off">
+        <div class="row">
+          <label>Save as <span class="hint">beside the original, so the files it pins still resolve; never a file this interface did not write</span>
+            <span class="with-browse"><input name="saveAs" required data-browse="file"></span></label>
+          <label>Evidence to preview on <span class="hint">an assessment, or the evidence or bundle folder holding one</span>
+            <span class="with-browse"><input name="source" data-browse="any"></span></label>
+        </div>
+        <div class="actions">
+          <button type="button" id="policy-save">Save</button>
+          <button type="button" id="policy-check">Save and check</button>
+          <button type="submit" class="primary">Save and preview what would change</button>
+        </div>
+      </form>
+      <div id="policy-job" class="job" hidden></div>
+      <div id="policy-result" hidden></div>
     </div>
   </section>
 

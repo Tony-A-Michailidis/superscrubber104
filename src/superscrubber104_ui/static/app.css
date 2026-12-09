@@ -186,3 +186,16 @@ dialog#picker::backdrop { background: rgba(0, 0, 0, .45); }
 .journey-steps .j-later { opacity: .7; }
 .journey-next { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-weight: 500; }
 @media (max-width: 860px) { .journey-steps { grid-template-columns: 1fr; } }
+
+/* Policy workbench: the editor and, beside it, help for the setting at the cursor. */
+.policy-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+.policy-editor textarea { width: 100%; min-height: 60vh; font-size: 13px; line-height: 1.45; tab-size: 2; white-space: pre; }
+.policy-help { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+.policy-help h2 { margin-top: 0; }
+.help-list { margin: 0; display: grid; gap: 4px; }
+.help-list dt { margin-top: 6px; }
+.help-list dt.here { outline: 2px solid var(--accent); border-radius: 4px; }
+.help-list dd { margin: 0 0 0 12px; color: var(--muted); font-size: 13px; }
+table.whatif { width: auto; min-width: 420px; }
+table.whatif tr.changed td { font-weight: 600; }
+@media (max-width: 860px) { .policy-split { grid-template-columns: minmax(0, 1fr); } .policy-help { position: static; max-height: none; } }

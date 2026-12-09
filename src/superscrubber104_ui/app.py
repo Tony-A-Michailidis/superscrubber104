@@ -17,9 +17,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from superscrubber104 import __version__
+from superscrubber104.core.policy_help import POLICY_HELP, PREVIEWED
 from superscrubber104.rule_reference import rules_data
 from superscrubber104_ui.evidence import Evidence, EvidenceError
-from superscrubber104_ui.jobs import JobError, Jobs, to_local
+from superscrubber104_ui.jobs import WHAT_IF, JobError, Jobs, to_local
+from superscrubber104_ui.policies import Policies, PolicyError
 
 BODY_LIMIT = 1 << 20
 BROWSE_LIMIT = 5000  # entries shown in one folder; the rest are counted
@@ -73,6 +75,7 @@ class App:
     def __init__(self, jobs: Jobs, token: str, port: int) -> None:
         self.jobs = jobs
         self.evidence = Evidence()
+        self.policies = Policies(jobs.state)
         self._token = token
         self._hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         self._origins = {f"http://{h}" for h in self._hosts}
@@ -136,6 +139,14 @@ class App:
                     "places": places,
                 },
             )
+        if parts == ["api", "policy", "help"]:
+            # "order": the settings in the order a policy is written (JSON keys are sorted).
+            help_data = {
+                "help": dict(POLICY_HELP),
+                "order": list(POLICY_HELP),
+                "previewed": sorted(PREVIEWED),
+            }
+            return _json(200, help_data)
         if parts == ["api", "rules"]:
             return _json(200, {r["id"]: r for r in rules_data() if isinstance(r, dict)})
         if parts == ["api", "jobs"]:
@@ -147,6 +158,11 @@ class App:
                 return _error(404, "no such job")
             if len(parts) == 3:
                 return _json(200, self.jobs.view(job))
+            if parts[3:] == ["what-if"] and job.kind == "whatif":
+                result = job.folder / WHAT_IF
+                if not result.is_file():
+                    return _error(404, "the preview has no result: see the job's output")
+                return Response(200, result.read_bytes())
             if parts[3:] == ["assessment"] and job.assessment:
                 return self._evidence(Path(job.assessment), {}, "open")
             if parts[3:] == ["report"] and job.report and Path(job.report).is_file():
@@ -184,6 +200,22 @@ class App:
             if where is not None and (not isinstance(where, str) or "\0" in where):
                 return _error(400, "give a folder path")
             return _browse(to_local(where.strip(), self.jobs.wsl) if where else str(Path.home()))
+        if parts[:2] == ["api", "policy"] and len(parts) == 3 and parts[2] in ("read", "save"):
+            where = body.get("path")
+            if not isinstance(where, str) or not where.strip() or "\0" in where:
+                return _error(400, "give the path of a policy file")
+            target = Path(to_local(where.strip(), self.jobs.wsl))
+            try:
+                if parts[2] == "read":
+                    return _json(200, self.policies.read(target))
+                text = body.get("text")
+                if not isinstance(text, str):
+                    return _error(400, "send the policy text")
+                return _json(200, self.policies.save(target, text))
+            except PolicyError as exc:
+                return _error(400, str(exc))
+            except OSError as exc:
+                return _error(400, f"{target}: {exc.strerror or exc}")
         if parts[:2] == ["api", "assessment"] and len(parts) <= 3:
             where = body.get("path")
             if not isinstance(where, str) or not where.strip() or "\0" in where:

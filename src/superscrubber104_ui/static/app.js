@@ -123,6 +123,7 @@ function showTab(name) {
   }
   if (name === "jobs") refreshJobs();
   if (name === "transfer") showTransfer();
+  if (name === "policy") suggestPolicy();
   refreshJourney();
 }
 
@@ -313,7 +314,7 @@ const SCANNER_WORK = {
   "qemu-img": "qemu-img is checking disk images",
   osslsigncode: "osslsigncode is checking Windows signatures",
 };
-const KIND_NAMES = { pack: "Pack", verify: "Verify", inspect: "Inspect", approve: "Approve", report: "Report", keygen: "Generate a key" };
+const KIND_NAMES = { pack: "Pack", verify: "Verify", inspect: "Inspect", approve: "Approve", report: "Report", keygen: "Generate a key", policycheck: "Check a policy", whatif: "Preview a policy" };
 
 function wallElapsed(job) { return (job.ended || Date.now() / 1000) - job.started; }
 
@@ -324,7 +325,12 @@ function nowText(job, p) {
     if (p.failed) return `Stopped: ${p.failed}`;
     return job.exit === 0 ? "Finished." : `Finished with exit ${job.exit}: see the output below.`;
   }
-  if (!p.phase) return job.kind === "keygen" ? "Generating the key..." : "Starting...";
+  if (!p.phase) {
+    if (job.kind === "keygen") return "Generating the key...";
+    if (job.kind === "policycheck") return "Loading the policy as verify would: schema, pinned files, keys...";
+    if (job.kind === "whatif") return "Deciding every finding again under the edited policy (a large assessment takes a minute or two)...";
+    return "Starting...";
+  }
   const file = p.file || {};
   if (p.phase === "read") {
     if (p.inFile) return `Reading and hashing ${p.inFile.path}: ${bytes(p.inFile.done)} of ${bytes(p.inFile.size)}`;
@@ -480,6 +486,216 @@ async function startJob(kind, fields, view) {
     notice(error.message);
     return null;
   }
+}
+
+// --- policy workbench -----------------------------------------------------------------------
+// Open a policy, edit it with help for the setting at the cursor, save an edited copy beside it,
+// check it and preview its decisions on evidence already gathered. The server never overwrites a
+// policy it did not write; checking and previewing are runs of the command line.
+const policy = { help: null, previewed: [], saved: "", path: "" };
+
+async function policyHelp() {
+  if (!policy.help) {
+    try {
+      const data = await api("GET", "/api/policy/help");
+      // In the order a policy is written; the JSON object itself arrives sorted.
+      policy.help = Object.fromEntries((data.order || Object.keys(data.help)).map((k) => [k, data.help[k]]));
+      policy.previewed = data.previewed;
+    } catch (error) { policy.help = {}; }
+  }
+  return policy.help;
+}
+
+// The setting at a position in YAML text, as the help names it: "rules[].where", "plugins.*.path".
+// Block style only (the style of every example); a flow mapping gives the key of its line.
+function yamlPathAt(text, position) {
+  const end = text.indexOf("\n", position);
+  const lines = text.slice(0, end < 0 ? text.length : end).split("\n");
+  const stack = [];  // { indent, segment, list, open }: the keys and list markers above the line
+  const top = () => stack[stack.length - 1];
+  for (const raw of lines) {
+    const line = raw.replace(/\t/g, "  ");
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const m = /^(\s*)(-(?:\s+|$))?(?:("[^"]*"|'[^']*'|[^\s:#'"-][^:#]*?)\s*:(\s|$))?/.exec(line);
+    const indent = m[1].length;
+    const key = m[3] ? m[3].replace(/^["']|["']$/g, "") : null;
+    const open = key !== null && !line.slice(m[0].length).trim().replace(/#.*$/, "");  // "key:" alone
+    if (m[2]) {
+      // A list item belongs to the key above it, which may sit at the same indent ("rules:\n- x").
+      while (stack.length && top().indent > indent) stack.pop();
+      while (stack.length && top().indent === indent && !top().list && !top().open) stack.pop();
+      if (!(stack.length && top().list && top().indent === indent)) stack.push({ indent, segment: "[]", list: true });
+      if (key) stack.push({ indent: indent + m[2].length, segment: key, open });
+    } else if (key) {
+      while (stack.length && top().indent >= indent) stack.pop();
+      stack.push({ indent, segment: key, open });
+    }
+  }
+  return stack.map((s) => s.segment).join(".").replace(/\.\[\]/g, "[]");
+}
+
+// The help for a path: the exact setting, a "*" for a name of the site's own, or the nearest
+// setting above it (for the site's own data, e.g. an allowlist's entries).
+function helpFor(path, help) {
+  const keys = Object.keys(help);
+  const matches = (key, candidate) => {
+    const a = key.split("."), b = candidate.split(".");
+    // "*" is a name of the site's own; "entries" covers "entries[]", an item of that list.
+    return a.length === b.length && a.every((part, i) => part === b[i] || (part === "*" && !b[i].endsWith("[]")) || b[i] === `${part}[]`);
+  };
+  let candidate = path;
+  while (candidate) {
+    const key = keys.find((k) => matches(k, candidate));
+    if (key) return { key, text: help[key], exact: candidate === path };
+    candidate = candidate.includes(".") ? candidate.slice(0, candidate.lastIndexOf(".")) : "";
+  }
+  return null;
+}
+
+async function showPolicyHelp() {
+  const help = await policyHelp();
+  const area = $("#policy-text");
+  const path = yamlPathAt(area.value, area.selectionStart);
+  const top = path.split(/[.[]/)[0];
+  const found = path ? helpFor(path, help) : null;
+  const here = clear($("#policy-here"));
+  if (!found) {
+    here.append(el("p", { class: "muted", text: path ? `${path}: no help for this (the site's own data, or not a setting this version reads).` : "Put the cursor on a setting." }));
+  } else {
+    here.append(el("p", {}, el("code", { text: path })), el("p", { text: found.text }));
+    if (!found.exact) here.append(el("p", { class: "muted small-text", text: `(${found.key})` }));
+    // The other settings of the same section, so what can go there is in sight.
+    const section = Object.keys(help).filter((k) => k !== top && k.split(/[.[]/)[0] === top && k.split(".").length === 2);
+    if (section.length) {
+      here.append(el("h3", { text: `In ${top}` }), el("dl", { class: "help-list" },
+        ...section.flatMap((k) => [el("dt", {}, el("code", { text: k })), el("dd", { text: help[k] })])));
+    }
+  }
+  for (const row of document.querySelectorAll("#policy-sections dt")) row.classList.toggle("here", row.dataset.section === top);
+}
+
+async function renderPolicySections() {
+  const help = await policyHelp();
+  const tops = Object.keys(help).filter((k) => !k.includes(".") && !k.includes("[]"));
+  clear($("#policy-sections")).append(...tops.flatMap((key) => [
+    el("dt", { "data-section": key }, el("code", { text: key }), " ",
+      el("span", { class: `chip ${policy.previewed.includes(key) ? "v-passed" : ""}`, text: policy.previewed.includes(key) ? "previewed" : "needs a new run" })),
+    el("dd", { text: help[key] })]));
+}
+
+// An empty policy field starts from the policy of the last verify (else pack) run here.
+async function suggestPolicy() {
+  const field = $("#policy-open").elements.path;
+  if (!TOKEN || field.value.trim()) return;
+  try {
+    const jobs = await api("GET", "/api/jobs");
+    const used = jobs.find((job) => ["verify", "pack", "whatif"].includes(job.kind) && job.fields && job.fields.policy);
+    if (used && !field.value.trim()) field.value = used.fields.policy;
+  } catch (error) { /* left for the user */ }
+}
+
+function policyDirty() { return $("#policy-text").value !== policy.saved; }
+function policyState() {
+  $("#policy-state").textContent = policyDirty()
+    ? "edited, not saved"
+    : policy.path ? `as saved in ${policy.path}` : "";
+}
+
+$("#policy-open").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  notice("");
+  const where = event.target.elements.path.value.trim();
+  let data;
+  try { data = await api("POST", "/api/policy/read", { path: where }); }
+  catch (error) { notice(error.message); return; }
+  // A text area holds line feeds only: compare with what it holds, not the file's own endings.
+  const text = data.text.replace(/\r\n?/g, "\n");
+  $("#policy-text").value = text;
+  policy.saved = text;
+  policy.path = data.path;
+  $("#policy-actions").elements.saveAs.value = data.saveAs;
+  if (!$("#policy-actions").elements.source.value) {
+    try {
+      const jobs = await api("GET", "/api/jobs");
+      const verified = jobs.find((job) => job.kind === "verify" && job.assessment && [0, 1, 3].includes(job.exit));
+      if (verified) $("#policy-actions").elements.source.value = verified.assessment;
+    } catch (error) { /* left for the user */ }
+  }
+  $("#policy-work").hidden = false;
+  $("#policy-result").hidden = true;
+  policyState();
+  await renderPolicySections();
+  showPolicyHelp();
+});
+for (const name of ["click", "keyup", "focus"]) $("#policy-text").addEventListener(name, () => { showPolicyHelp(); policyState(); });
+$("#policy-text").addEventListener("input", policyState);
+
+// Save the text if it changed (or was never saved under the Save-as name), then give the path.
+async function savePolicy() {
+  const target = $("#policy-actions").elements.saveAs.value.trim();
+  if (!target) { notice("Give a file to save the policy as."); return null; }
+  if (!policyDirty() && target === policy.path) return target;
+  try {
+    const saved = await api("POST", "/api/policy/save", { path: target, text: $("#policy-text").value });
+    policy.saved = $("#policy-text").value;
+    policy.path = saved.path;
+    policyState();
+    return saved.path;
+  } catch (error) { notice(error.message); return null; }
+}
+
+const policyView = new JobView($("#policy-job"), async (job) => {
+  if (job.kind !== "whatif" || job.exit !== 0) return;
+  try { renderWhatIf(await api("GET", `/api/jobs/${encodeURIComponent(job.id)}/what-if`)); }
+  catch (error) { notice(error.message); }
+});
+$("#policy-save").addEventListener("click", async () => { notice(""); if (await savePolicy()) notice(`Saved as ${policy.path}.`); });
+$("#policy-check").addEventListener("click", async () => {
+  notice("");
+  const saved = await savePolicy();
+  if (saved) { $("#policy-result").hidden = true; startJob("policycheck", { policy: saved }, policyView); }
+});
+$("#policy-actions").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  notice("");
+  const source = event.target.elements.source.value.trim();
+  if (!source) { notice("Give the evidence to preview on: an assessment, or the folder that holds one."); markMissing(event.target, ["source"]); return; }
+  const saved = await savePolicy();
+  if (saved) { $("#policy-result").hidden = true; startJob("whatif", { policy: saved, source }, policyView); }
+});
+
+function renderWhatIf(data) {
+  const box = clear($("#policy-result"));
+  const order = ["block", "require-approval", "warn", "allow"];
+  const row = (label, before, after) => el("tr", { class: before !== after ? "changed" : "" },
+    el("td", { text: label }), el("td", { text: before }), el("td", { text: after }),
+    el("td", { text: before === after ? "" : typeof before === "number" ? `${after - before > 0 ? "+" : ""}${(after - before).toLocaleString()}` : "changes" }));
+  box.append(
+    el("h2", { text: "What would change" }),
+    el("p", { class: "muted", text: `${data.source} (${data.stage}), decided under ${data.policy} as of ${data.today}. A preview, not evidence: nothing was checked again or written.` }),
+    el("div", { class: "table-wrap" }, el("table", { class: "grid whatif" },
+      el("thead", {}, el("tr", {}, ["", "Before", "After", "Change"].map((h) => el("th", { text: h })))),
+      el("tbody", {},
+        row("Verdict", data.before.verdict.toUpperCase(), data.after.verdict.toUpperCase()),
+        order.map((d) => row(d, data.before.dispositions[d] || 0, data.after.dispositions[d] || 0))))),
+    el("p", { text: data.changed ? `${data.changed.toLocaleString()} finding(s) would be decided differently:` : "No finding would be decided differently." }));
+  if (data.changes.length) {
+    box.append(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+      el("thead", {}, el("tr", {}, ["Findings", "Rule", "From", "To", "For example"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, data.changes.map((c) => el("tr", {},
+        el("td", { text: c.count.toLocaleString() }), el("td", {}, el("code", { text: c.rule })),
+        el("td", { class: `d-${c.from.split(" ")[0]}`, text: c.from }), el("td", { class: `d-${c.to.split(" ")[0]}`, text: c.to }),
+        el("td", { class: "where", text: c.example })))))));
+    if (data.moreChanges) box.append(el("p", { class: "muted", text: `... and ${data.moreChanges} more rule(s); the command line lists every one.` }));
+  }
+  const notes = [
+    `Approvals: the ${data.approvalsCounted.toLocaleString()} the assessment counted are weighed against the new decisions.`,
+    data.contentHashes ? null : "No analysis beside the assessment: waivers pinned to content do not apply here.",
+    data.notPreviewed.length ? `This policy also sets ${data.notPreviewed.join(", ")}: changes there show only in a new verify.` : null,
+  ].filter(Boolean);
+  box.append(el("ul", { class: "muted" }, notes.map((n) => el("li", { text: n }))));
+  box.hidden = false;
 }
 
 // --- keys -----------------------------------------------------------------------------------

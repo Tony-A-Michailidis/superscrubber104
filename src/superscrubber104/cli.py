@@ -549,8 +549,14 @@ def policy_check(policy: Path) -> None:
 @click.argument("source", type=click.Path(exists=True, path_type=Path))
 @click.option("--policy", required=True, type=_FILE, help="The edited policy.")
 @click.option("--json", "as_json", is_flag=True, help="Print the preview as JSON.")
+@click.option(
+    "-o",
+    "--out",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Also write it as JSON here.",
+)
 @_reports_errors
-def policy_what_if(source: Path, policy: Path, as_json: bool) -> None:
+def policy_what_if(source: Path, policy: Path, as_json: bool, out: Path | None) -> None:
     """Preview how POLICY would decide the findings of an assessment already made.
 
     SOURCE is an assessment file, or a bundle or evidence folder holding one. The same findings
@@ -559,6 +565,9 @@ def policy_what_if(source: Path, policy: Path, as_json: bool) -> None:
     previewed; other settings change what is checked, which only a new run shows.
     """
     result = what_if(source, load_policy(policy), today=utc_now().date())
+    if out is not None:
+        text = json.dumps(result.to_json(), indent=2, sort_keys=True)
+        out.write_text(text + "\n", encoding="utf-8", newline="\n")
     if as_json:
         click.echo(json.dumps(result.to_json(), indent=2, sort_keys=True))
     else:

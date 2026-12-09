@@ -426,3 +426,75 @@ def test_a_large_assessment_is_answered_in_parts(tmp_path: Path) -> None:
     assert len(decide["open"]) == 2500 and decide["final"] == 1
     assert _post(app, "/api/assessment/findings", {"path": str(path), "offset": "x"}).status == 400
     assert _post(app, "/api/assessment/nothing", {"path": str(path)}).status == 404
+
+
+# --- the policy workbench -----------------------------------------------------------------------
+
+
+def test_policy_help_is_served(tmp_path: Path) -> None:
+    app, _ = _app(tmp_path)
+    data = json.loads(_get(app, "/api/policy/help").body)
+    assert data["previewed"] == ["defaults", "rules", "waivers"]
+    assert "rules[].where" in data["help"] and "plugins.*.binarySha256" in data["help"]
+
+
+def test_a_policy_is_read_and_saved_beside_it_never_over_it(tmp_path: Path) -> None:
+    app, _ = _app(tmp_path)
+    folder = tmp_path / "site"
+    folder.mkdir()
+    original = folder / "policy.yaml"
+    original.write_bytes(b"kind: Policy\n")
+    opened = json.loads(_post(app, "/api/policy/read", {"path": str(original)}).body)
+    assert opened["text"] == "kind: Policy\n"
+    edited = folder / "policy-edited.yaml"
+    assert Path(opened["saveAs"]) == edited
+    # The original, or any file this interface did not write, is never saved over.
+    refused = _post(app, "/api/policy/save", {"path": str(original), "text": "x: 1\n"})
+    assert refused.status == 400 and "did not write" in json.loads(refused.body)["error"]
+    assert original.read_text(encoding="utf-8") == "kind: Policy\n"
+    saved = _post(app, "/api/policy/save", {"path": str(edited), "text": "kind: Policy\n# 1\n"})
+    assert saved.status == 200 and edited.read_text(encoding="utf-8").endswith("# 1\n")
+    # A file it wrote may be saved again, and opening it offers to save over it.
+    again = _post(app, "/api/policy/save", {"path": str(edited), "text": "kind: Policy\n# 2\n"})
+    assert again.status == 200 and edited.read_text(encoding="utf-8").endswith("# 2\n")
+    assert json.loads(_post(app, "/api/policy/read", {"path": str(edited)}).body)["saveAs"] == str(
+        edited
+    )
+    # The next copy of the original takes the next free name.
+    (folder / "policy-edited-2.yaml").write_text("theirs\n", encoding="utf-8")
+    other = folder / "other.yaml"
+    other.write_bytes(b"kind: Policy\n")
+    assert (
+        Path(json.loads(_post(app, "/api/policy/read", {"path": str(other)}).body)["saveAs"]).name
+        == "other-edited.yaml"
+    )
+    for bad in (
+        {"path": str(folder / "p.txt"), "text": "x"},
+        {"path": str(folder / "no/p.yaml"), "text": "x"},
+        {"path": str(folder / "q.yaml")},
+    ):
+        assert _post(app, "/api/policy/save", bad).status == 400
+
+
+def test_policy_jobs_run_the_policy_commands(tmp_path: Path) -> None:
+    app, popen = _app(tmp_path)
+    checked = _post(
+        app, "/api/jobs", {"kind": "policycheck", "fields": {"policy": "/p/edited.yaml"}}
+    )
+    assert checked.status == 201
+    assert popen.calls[-1]["argv"][1:] == ["policy", "check", "--", "/p/edited.yaml"]
+    started = _post(
+        app, "/api/jobs", {"kind": "whatif", "fields": {"policy": "/p/e.yaml", "source": "/ev"}}
+    )
+    assert started.status == 201
+    job = json.loads(started.body)
+    argv = popen.calls[-1]["argv"]
+    assert argv[1:5] == ["policy", "what-if", "--policy", "/p/e.yaml"] and argv[-2:] == [
+        "--",
+        "/ev",
+    ]
+    assert _get(app, f"/api/jobs/{job['id']}/what-if").status == 404  # no result yet
+    (Path(argv[argv.index("-o") + 1])).write_text('{"changed": 0}', encoding="utf-8")
+    assert json.loads(_get(app, f"/api/jobs/{job['id']}/what-if").body) == {"changed": 0}
+    for process in popen.processes:
+        process.released.set()

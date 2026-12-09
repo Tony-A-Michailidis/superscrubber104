@@ -119,6 +119,15 @@ Give an assessment file (`assessment.verify.json`, `assessment.inspect.json`, a 
 * **Coverage by control** counts checks per control; whether a control is satisfied is the assessor's judgement.
 * **Download the HTML report** renders the full report (`superscrubber104 report`).
 
+### Policy (either side, any time)
+
+Open a policy and edit it in the page. Help for the setting at the cursor shows beside it, with every section marked *previewed* or *needs a new run*. Your file is never overwritten: the edit is saved beside it as `NAME-edited.yaml`, and saving again updates that copy.
+
+* **Save and check** loads it as verify would (`superscrubber104 policy check`).
+* **Save and preview what would change** decides the findings of an assessment you already have again under the edited policy (`superscrubber104 policy what-if`): the verdict and counts before and after, and which rules' findings would move. On a large real assessment it takes a minute or two, against an hour for a new verify. Changes to defaults, rules and waivers show this way; anything else (scanners, keys, limits, licences, allowlists) needs a new verify.
+
+To use the edited policy, give it as *This side's policy* in step 4.
+
 ### Jobs
 
 Every run started here, newest first, with its status and exit code. Click one to see its progress, output and evidence again. Each job's folder is under the state directory: `job.json` (the command, never a passphrase), `output.txt`, `events.jsonl` (progress) and `evidence/`.

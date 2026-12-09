@@ -176,10 +176,16 @@ def what_if(source: Path, policy: Policy, *, today: date) -> WhatIf:
             final=final,
         )
         decisions.append(decision)
-        old = decided.get(finding.id, {}).get("disposition")
-        if old != decision.disposition.value:
+        old = decided.get(finding.id, {})
+        before_label = _label(
+            str(old.get("disposition")), bool(old.get("final")), old.get("approvalsRequired")
+        )
+        after_label = _label(
+            decision.disposition.value, decision.final, decision.approvals_required
+        )
+        if before_label != after_label:
             changed += 1
-            key = (finding.rule, str(old), decision.disposition.value)
+            key = (finding.rule, before_label, after_label)
             entry = grouped.setdefault(key, [0, finding.subject.display])
             entry[0] += 1
     del data
@@ -213,6 +219,17 @@ def what_if(source: Path, policy: Policy, *, today: date) -> WhatIf:
         content_hashes=bool(hashes),
         sections=sections,
     )
+
+
+def _label(disposition: str, final: bool, approvals: object) -> str:
+    """A decision as the preview compares it: its disposition, and what it would take to clear
+    it (nothing, if final; else so many approvals)."""
+    if final:
+        return f"{disposition} (final)"
+    gated = disposition in (Disposition.BLOCK.value, Disposition.REQUIRE_APPROVAL.value)
+    if gated and isinstance(approvals, int) and approvals:
+        return f"{disposition} ({approvals} approval{'s' if approvals != 1 else ''})"
+    return disposition
 
 
 def _findings(data: Mapping[str, Any], path: Path) -> Iterator[Finding]:

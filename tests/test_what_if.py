@@ -79,8 +79,8 @@ def test_a_relaxed_policy_shows_what_it_lets_through(
     result = what_if(out, site.policy(RELAXED), today=TODAY)
     assert result.before.verdict is Verdict.BLOCKED and result.after.verdict is Verdict.PASSED
     moved = {(c.rule, c.before, c.after) for c in result.changes}
-    assert (TRAVERSAL, "block", "warn") in moved
-    assert (UNDECLARED, "require-approval", "allow") in moved
+    assert (TRAVERSAL, "block (2 approvals)", "warn") in moved
+    assert (UNDECLARED, "require-approval (1 approval)", "allow") in moved
     assert result.changed == sum(c.count for c in result.changes)
     assert "trust" in result.sections and "identity" in result.sections  # not previewed
 
@@ -103,8 +103,20 @@ def test_approvals_counted_are_weighed_against_the_new_quorum(
     assert same.approvals_counted == 3
     stricter = "rules:\n  - rule: archive.member.path-traversal\n    disposition: block\n    approvals: 3\n"
     result = what_if(out, site.policy(stricter), today=TODAY)
-    assert result.changed == 0  # the same dispositions, but two approvals no longer suffice
+    # Still a block, but it now takes three approvals: the two given no longer suffice.
+    moved = {(c.rule, c.before, c.after) for c in result.changes}
+    assert moved == {(TRAVERSAL, "block (2 approvals)", "block (3 approvals)")}
     assert result.after.verdict is Verdict.BLOCKED
+
+
+def test_a_block_made_final_is_a_change(site: Site, bundle: Path, tmp_path: Path) -> None:
+    out = evidence(site, bundle, tmp_path / "out")
+    final = "rules:\n  - rule: archive.member.path-traversal\n    disposition: block\n    overridable: false\n"
+    result = what_if(out, site.policy(final), today=TODAY)
+    assert {(c.before, c.after) for c in result.changes} == {
+        ("block (2 approvals)", "block (final)")
+    }
+    assert result.after.verdict is Verdict.REFUSED
 
 
 def test_a_final_finding_stays_final(site: Site, bundle: Path, tmp_path: Path) -> None:
@@ -135,6 +147,10 @@ def test_the_commands(site: Site, bundle: Path, tmp_path: Path) -> None:
     )
     assert (data["before"]["verdict"], data["after"]["verdict"]) == ("blocked", "passed")
     assert data["previewed"] == ["defaults", "rules", "waivers"]
+    written = tmp_path / "what-if.json"
+    args = ["policy", "what-if", str(out), "--policy", str(relaxed), "-o", str(written)]
+    assert runner.invoke(main, args).exit_code == 0
+    assert json.loads(written.read_text(encoding="utf-8")) == data
     bad = tmp_path / "bad.yaml"
     bad.write_text("apiVersion: superscrubber104/v1alpha1\nkind: Policy\nmetadata: {name: x}\n")
     assert runner.invoke(main, ["policy", "check", str(bad)]).exit_code == 2
