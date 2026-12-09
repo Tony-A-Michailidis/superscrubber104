@@ -358,7 +358,7 @@ class JobView {
         el("ul", { class: "mono small-text" }, job.converted.map((c) => el("li", { text: `${c.from}  ->  ${c.to}` })))));
     }
     if (p.failed) parts.push(el("div", { class: "d-block", text: `Failed: ${p.failed}` }));
-    parts.push(section("The command that ran", el("pre", { class: "cmd", text: job.command.join(" ") })));
+    parts.push(section("The command that ran", el("pre", { class: "cmd", text: commandText(job.command) })));
     const previous = this.container.querySelector("pre.out");
     const scrolled = previous ? { top: previous.scrollTop, atEnd: previous.scrollTop + previous.clientHeight >= previous.scrollHeight - 4 } : null;
     const output = el("pre", { class: "out", text: job.output || "" });
@@ -746,7 +746,28 @@ async function refreshJobs() {
   clear($("#jobs-table tbody")).append(...jobs.map((job) => el("tr", { onclick: () => jobsView.show(job.id) },
     el("td", { text: when(job.started) }), el("td", { text: KIND_NAMES[job.kind] || job.kind }),
     el("td", { class: `s-${job.status}`, text: job.status }), el("td", { text: job.exit ?? "" }),
-    el("td", { class: "where", text: job.command.join(" ") }))));
+    el("td", { class: "where", text: commandText(job.command) }))));
+}
+
+// A command as one line, with a long run of one repeated option (an approval's
+// "-f <finding>" for each of thousands of findings) shown as its first few and a count.
+// The full command stays in the job record.
+function commandText(command, keep = 3) {
+  const out = [];
+  for (let i = 0; i < command.length;) {
+    const flag = command[i];
+    let j = i;
+    while (flag.startsWith("-") && command[j] === flag && j + 1 < command.length) j += 2;
+    const pairs = (j - i) / 2;
+    if (pairs > keep + 1) {
+      out.push(...command.slice(i, i + keep * 2), `... and ${(pairs - keep).toLocaleString()} more ${flag} (${pairs.toLocaleString()} in all)`);
+      i = j;
+    } else {
+      out.push(flag);
+      i += 1;
+    }
+  }
+  return out.join(" ");
 }
 
 // --- start ----------------------------------------------------------------------------------
