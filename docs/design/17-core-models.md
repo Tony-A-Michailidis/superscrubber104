@@ -327,6 +327,12 @@ Every approval the verifier looked at is kept in the assessment as an `ApprovalR
 - Licence expressions are evaluated: `A OR B` takes the more permissive side, `A AND B` the more restrictive, `WITH <exception>` does not change the base licence. Anything unparseable is `unknown`.
 - Controls may be enhancements of a listed control (`SI-7(1)`).
 
+**Checking and previewing a policy** (as built, 2026-12-09)
+
+- `superscrubber104 policy check POLICY` loads a policy as verify would (schema, pinned files, keys) and prints what it holds: exit 0 if it loads, 2 if not.
+- `superscrubber104 policy what-if SOURCE --policy POLICY [--json]` decides an existing assessment's findings again under POLICY, as of today, and shows each disposition's count and the verdict before and after, and which rules' findings would move. The approvals the assessment counted are weighed against the new decisions' quorums; content-pinned waivers use the analysis beside the assessment. Only `defaults`, `rules` and `waivers` can be previewed this way: every other section changes what is checked, trusted or reported, and the result names those the policy sets. Nothing is checked again or written; a preview is never evidence. On a real verify of 411,585 findings it took 83 s and 2.3 GiB, against 73 minutes for the run.
+- Every setting the parser reads has plain-language help in `core/policy_help.py`, shown beside the policy in the interface; a test fails when a setting is added without it.
+
 **Not yet in the schema** (added with the module that needs them; `extensions:` carries them meanwhile): `targets:` and `compatibility:` for runtime profiles (1b), `profiles:` overlays for emergency transfers (1c), `mcp:` server and tool rules shared with phases 2 and 3 (task 6), `eval:` tolerances (1d), and an optional detached signature over the policy itself.
 
 ## 17.8 Keys and signatures

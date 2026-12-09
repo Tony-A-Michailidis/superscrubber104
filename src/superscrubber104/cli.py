@@ -73,6 +73,8 @@ from superscrubber104.summary import render
 from superscrubber104.verify import Verified
 from superscrubber104.verify import verify as run_verify
 from superscrubber104.volumes import check_volume
+from superscrubber104.what_if import render as render_what_if
+from superscrubber104.what_if import what_if
 
 P = ParamSpec("P")
 _FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
@@ -513,6 +515,54 @@ def plugins_check(policy: Path) -> None:
     click.echo()
     click.echo(render(assessment))
     sys.exit(exit_code(assessment))
+
+
+@main.group("policy")
+def policy_group() -> None:
+    """Check a policy, and preview what an edited one would change."""
+
+
+@policy_group.command("check")
+@click.argument("policy", type=_FILE)
+@_reports_errors
+def policy_check(policy: Path) -> None:
+    """Load POLICY as verify would: schema, pinned files, keys. Exit 0 if it loads, 2 if not."""
+    loaded = load_policy(policy)
+    click.echo(f"policy:  {loaded.name} {loaded.version}")
+    click.echo(f"digest:  {loaded.digest}")
+    for label, count in (
+        ("rules", len(loaded.rules)),
+        ("waivers", len(loaded.waivers)),
+        ("signers", len(loaded.signers)),
+        ("upstream keys", len(loaded.upstream)),
+        ("plugins", len(loaded.plugins)),
+        ("allowlists", len(loaded.allowlists)),
+    ):
+        click.echo(f"{label + ':':<15}{count}")
+    today = utc_now().date()
+    for waiver in loaded.expired_waivers(today):
+        click.echo(f"note: waiver {waiver.id} expired on {waiver.expires.isoformat()}")
+    click.echo("The policy loads.")
+
+
+@policy_group.command("what-if")
+@click.argument("source", type=click.Path(exists=True, path_type=Path))
+@click.option("--policy", required=True, type=_FILE, help="The edited policy.")
+@click.option("--json", "as_json", is_flag=True, help="Print the preview as JSON.")
+@_reports_errors
+def policy_what_if(source: Path, policy: Path, as_json: bool) -> None:
+    """Preview how POLICY would decide the findings of an assessment already made.
+
+    SOURCE is an assessment file, or a bundle or evidence folder holding one. The same findings
+    and the approvals the assessment counted are decided again under POLICY, as of today. Nothing
+    is checked again or written: a preview, not evidence. Only defaults, rules and waivers can be
+    previewed; other settings change what is checked, which only a new run shows.
+    """
+    result = what_if(source, load_policy(policy), today=utc_now().date())
+    if as_json:
+        click.echo(json.dumps(result.to_json(), indent=2, sort_keys=True))
+    else:
+        click.echo(render_what_if(result), nl=False)
 
 
 @main.command("offline-check")
