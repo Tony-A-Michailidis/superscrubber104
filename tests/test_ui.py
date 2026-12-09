@@ -10,12 +10,14 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from click.testing import CliRunner
 
 from superscrubber104.cli import main
+from superscrubber104.scanners import announce_scanners, default_scanners
 from superscrubber104_ui.app import App, Request
 from superscrubber104_ui.jobs import PASSPHRASE_VARIABLE, JobError, Jobs, read_events, summarise
 from superscrubber104_ui.serve import NotLoopback, check_host
@@ -89,6 +91,10 @@ def test_a_run_reports_its_progress(tmp_path: Path) -> None:
     assert events[0]["event"] == "start" and events[-1] == {**events[-1], "event": "done"}
     phases = [e["name"] for e in events if e["event"] == "phase"]
     assert phases == ["read", "analyse", "units", "scanners", "checks", "assess"]
+    # Every scanner is listed before the first phase, so the screen shows them all from the start.
+    first_phase = next(i for i, e in enumerate(events) if e["event"] == "phase")
+    announced = [e["name"] for e in events[:first_phase] if e["event"] == "scanner"]
+    assert announced == [s.name for s in default_scanners()]
     analysed = [e for e in events if e["event"] == "file" and e["phase"] == "analyse"]
     assert [e["index"] for e in analysed] == [1, 2] and {e["total"] for e in analysed} == {2}
     assert all(not Path(e["path"]).is_absolute() for e in analysed)  # delivery paths only
@@ -115,6 +121,25 @@ def test_progress_never_changes_the_evidence(tmp_path: Path) -> None:
     )
     strip = re.compile(r'"(startedAt|finishedAt)": "[^"]*"')
     assert strip.sub("", plain.output) == strip.sub("", watched.output)
+
+
+def test_scanners_the_policy_configures_wait_from_the_start(tmp_path: Path) -> None:
+    events: list[dict[str, object]] = []
+
+    class Seen:
+        def emit(self, event: str, **data: object) -> None:
+            events.append({"event": event, **data})
+
+    # Only the policy's plugins and the progress are read.
+    ctx = SimpleNamespace(
+        policy=SimpleNamespace(plugins={"semgrep": {}, "bandit": {}}), progress=Seen()
+    )
+    announce_scanners(ctx)  # type: ignore[arg-type]
+    states = {e["name"]: e["state"] for e in events}
+    assert set(states) == {s.name for s in default_scanners()}
+    assert {n for n, s in states.items() if s == "waiting"} == {"semgrep", "bandit"}
+    waiting = summarise([{**e, "elapsed": 0.0} for e in events])["scanners"]
+    assert all("took" not in s and "began" not in s for s in waiting)  # no time until it starts
 
 
 def test_summary_follows_scanners_and_steps() -> None:

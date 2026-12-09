@@ -34,7 +34,7 @@ browser ──HTTP (127.0.0.1 only, session token)──► superscrubber104_ui
 | `file` | `phase`, `index`, `total`, `path`, `size`, `doneBytes` (the phase's bytes before this file) | before each top-level file is read or analysed |
 | `bytes` | `phase`, `path`, `done`, `size`, `doneBytes` | every 64 MiB of a large file, so it never looks frozen |
 | `step` | `phase`, `index`, `total`, `label` | a named step of the units, checks or decide phase ("Checking offline readiness across the delivery") |
-| `scanner` | `name`, `state` (`preflight`, `running`, `done`, `failed`, `not-configured`), `reason` | each scanner, in run order |
+| `scanner` | `name`, `state` (`waiting`, `not-configured`, `preflight`, `running`, `done`, `failed`), `reason` | every scanner at the start of the run (`waiting` if the policy configures it, else `not-configured`), then each in run order as it changes state |
 | `step` | `scanner`, `index`, `total`, `label`, and `doneBytes` and `bytes` where known | how far a scanner has got, at most once a second and always the last: ClamAV by the files `clamscan` reports (its output is followed line by line), Trivy by its runs, OSV by package, Semgrep and Bandit by batch, SkillSpector by folder |
 | `done` | `verdict`, `exit` | the run ends |
 

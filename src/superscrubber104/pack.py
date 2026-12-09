@@ -45,7 +45,7 @@ from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Signer, sign_envelope
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import CHUNK_SIZE, FileDigest, hash_stream
-from superscrubber104.scanners import run_scanners, targets
+from superscrubber104.scanners import announce_scanners, run_scanners, targets
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeWriter
@@ -170,6 +170,7 @@ def pack(
     with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
         analyzer = Analyzer(ctx, handlers or default_handlers(), Path(scratch))
 
+        announce_scanners(ctx)
         total_files, total_bytes = measure(planned) if watching(progress) else (None, None)
         progress.emit("phase", name="read", total=total_files, bytes=total_bytes)
         read_bytes = 0

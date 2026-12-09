@@ -51,7 +51,7 @@ from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_enve
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import hash_stream
 from superscrubber104.ledger import Ledger
-from superscrubber104.scanners import run_scanners, targets
+from superscrubber104.scanners import announce_scanners, run_scanners, targets
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeIndex
@@ -262,6 +262,7 @@ class _Verifier:
         matched = 0
         progress = self.ctx.progress
         stored = [e for e in self.manifest.entries if e.entry_type is EntryType.FILE]
+        announce_scanners(self.ctx)
         progress.emit("phase", name="read", total=len(stored), bytes=sum(e.size for e in stored))
         read = read_bytes = 0
 

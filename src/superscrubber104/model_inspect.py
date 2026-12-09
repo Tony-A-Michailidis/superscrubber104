@@ -27,7 +27,7 @@ from superscrubber104.core.progress import (
 )
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import hash_stream
-from superscrubber104.scanners import run_scanners, targets
+from superscrubber104.scanners import announce_scanners, run_scanners, targets
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.walker import FileView, measure, plan_inputs, scan
@@ -57,6 +57,8 @@ def inspect_paths(
     files: dict[str, FileView] = {}
     with tempfile.TemporaryDirectory(prefix="superscrubber104-") as scratch:
         analyzer = Analyzer(ctx, handlers or default_handlers(), Path(scratch))
+        if run_plugins:
+            announce_scanners(ctx)
         total_files, total_bytes = measure(planned) if watching(progress) else (None, None)
         progress.emit("phase", name="read", total=total_files, bytes=total_bytes)
         read_bytes = 0

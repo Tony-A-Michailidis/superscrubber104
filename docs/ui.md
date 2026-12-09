@@ -133,7 +133,7 @@ While a job runs, its panel says in plain words what it is doing now, every seco
 | Scanners | each scanner with its state, its time (its pre-flight included) and its own bar where its work can be counted: ClamAV by the files it reports, Trivy by its runs, OSV by package, Semgrep and Bandit by batch, SkillSpector by folder |
 | Checks, Decide | each step by name, then the verdict |
 
-A scanner shown as "preflight" is being checked before it runs: its binary and data are hashed against the policy's pins, its version and the age of its data are read. Loading a large OSV copy can take minutes there.
+Every scanner the policy configures is listed from the start of a run, as "waiting" until the delivery has been analysed. One that reports no steps of its own shows a moving bar while it works. A scanner shown as "preflight" is being checked before it runs: its binary and data are hashed against the policy's pins, its version and the age of its data are read. Loading a large OSV copy can take minutes there.
 
 **Cancel** stops the run. One job of each kind runs at a time. Exit codes are those of the command line: 0 accepted, 1 a blocker or an approval outstanding, 2 a usage or configuration error (see the output), 3 refused.
 

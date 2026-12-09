@@ -90,6 +90,12 @@ function subjectText(subject) {
   if (subject.locator) text += "#" + subject.locator;
   return text;
 }
+// A bar for work that cannot be counted: a band moving across. The panel is rebuilt every second,
+// so the animation is offset by the clock to carry on smoothly instead of starting again.
+function busyBar() {
+  return el("div", { class: "bar busy" }, el("div", { style: { animationDelay: `-${Date.now() % 2000}ms` } }));
+}
+
 function bar(share) {
   const value = Math.max(0, Math.min(1, share || 0));
   return el("div", { class: "bar" }, el("div", { style: { width: `${(value * 100).toFixed(1)}%` } }));
@@ -328,20 +334,30 @@ class JobView {
     }
     if (p.scanners && p.scanners.length) {
       const rows = p.scanners.filter((s) => s.state !== "not-configured").map((s) => {
+        // A scanner still waiting when the run has ended never got its turn (the run stopped first).
+        const state = s.state === "waiting" && !running ? "did not run" : s.state;
         const live = s.state === "running" || s.state === "preflight";
         const time = live ? duration(wall - (s.began ?? s.started ?? 0)) : s.took !== undefined ? duration(s.took) : "";
         const step = s.step;
+        const work = SCANNER_WORK[s.name] || `${s.name} is running`;
         let progressCell = el("td", { class: "muted", text: s.reason || "" });
         if (step && step.total && (s.state === "running" || s.state === "done")) {
           const share = s.state === "done" ? 1 : step.bytes ? step.doneBytes / step.bytes : step.index / step.total;
           const words = step.bytes ? `${step.index} of ${step.total} files, ${bytes(step.doneBytes)} of ${bytes(step.bytes)}` : `${step.index} of ${step.total}`;
-          progressCell = el("td", { class: "progress-cell" }, bar(share), el("div", { class: "muted small-text", text: s.state === "done" ? "complete" : words }));
+          const label = s.state === "running" && step.label ? `: ${step.label}` : "";
+          progressCell = el("td", { class: "progress-cell" }, bar(share), el("div", { class: "muted small-text", text: s.state === "done" ? "complete" : `${words}${label}` }));
         } else if (s.state === "running") {
-          progressCell = el("td", { class: "muted", text: "working; this scanner reports no steps" });
+          progressCell = el("td", { class: "progress-cell" }, busyBar(), el("div", { class: "muted small-text", text: `${work} (it reports no steps of its own)` }));
+        } else if (s.state === "done") {
+          progressCell = el("td", { class: "muted", text: "complete" });
+        } else if (s.state === "waiting") {
+          progressCell = el("td", { class: "muted", text: running ? "runs after the delivery is analysed" : "" });
+        } else if (s.state === "preflight") {
+          progressCell = el("td", { class: "muted", text: "checking its pinned hashes, version and the age of its data" });
         }
         return el("tr", {},
           el("td", { text: s.name }),
-          el("td", { class: `s-${s.state}`, text: s.state }),
+          el("td", { class: `s-${state.replace(/ /g, "-")}`, text: state }),
           el("td", { text: time }),
           progressCell);
       });

@@ -103,6 +103,15 @@ def default_scanners() -> tuple[Scanner, ...]:
     )
 
 
+def announce_scanners(ctx: Context, scanners: Sequence[Scanner] | None = None) -> None:
+    """Tell whoever watches the run, at its start, which scanners will run once the delivery is
+    analysed ("waiting") and which the policy leaves out ("not-configured"). Progress only."""
+    configured = ctx.policy.plugins
+    for scanner in tuple(scanners) if scanners is not None else default_scanners():
+        state = "waiting" if scanner.name in configured else "not-configured"
+        ctx.progress.emit("scanner", name=scanner.name, state=state)
+
+
 def run_scanners(
     ctx: Context,
     targets: Sequence[Target],

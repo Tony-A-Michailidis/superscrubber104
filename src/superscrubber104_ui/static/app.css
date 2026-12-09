@@ -112,7 +112,9 @@ button:disabled { opacity: .5; cursor: default; }
 .s-running, .s-preflight { color: var(--accent); font-weight: 600; }
 .s-done, .s-finished { color: var(--allow); }
 .s-failed, .s-cancelled { color: var(--block); }
-.s-not-configured { color: var(--muted); }
+.s-not-configured, .s-waiting, .s-did-not-run { color: var(--muted); }
+.bar.busy > div { width: 30%; transition: none; animation: busy 2s linear infinite; }
+@keyframes busy { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
 pre.out { max-height: 320px; overflow: auto; background: var(--code); padding: 8px; border-radius: 6px; margin: 0; white-space: pre-wrap; word-break: break-word; }
 .table-wrap { overflow-x: auto; }
 table.grid { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
@@ -149,7 +151,7 @@ button.small, .chip-button { padding: 2px 8px; font-size: 13px; }
 .now { font-weight: 600; padding: 8px 10px; border-radius: 6px; background: var(--chip-bg); word-break: break-word; }
 .now.running::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; vertical-align: middle; }
 @keyframes pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .now.running::before { animation: none; } .bar > div { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .now.running::before { animation: none; } .bar > div { transition: none; } .bar.busy > div { animation: none; width: 100%; opacity: .5; } }
 .progress-cell { min-width: 220px; }
 .guide { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 14px 18px; margin-bottom: 18px; }
 .guide-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
