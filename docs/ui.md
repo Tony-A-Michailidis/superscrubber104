@@ -63,6 +63,8 @@ Type paths the way Windows shows them, or click **Browse** beside any path field
 
 The menu runs in the order of a transfer and says which side each step belongs to: **1 Keys** (both sides, once), **2 Pack** (low side, connected), **3 Carry across** (the gap between them), **4 Verify & approve** and **5 Evidence** (high side, disconnected), and **Jobs** at any time. Each screen opens with the same coloured label.
 
+Above every screen, **Your transfer** shows where the latest transfer stands (keys, the last pack and its verdict, whether it has been verified, approvals given since) and one button for the next thing to do. It is worked out from the jobs run here, so a machine that only verifies starts at step 4.
+
 ### 1. Keys (both sides)
 
 Make the keys first. Choose what the key is for:

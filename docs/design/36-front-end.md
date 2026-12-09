@@ -44,7 +44,7 @@ Python's parser warnings about delivered code (an invalid escape in a regex stri
 
 **Paths.** Under WSL, a Windows path in a form (`C:\...`, `\\wsl.localhost\<distro>\...`) is translated to its WSL path before the command is built, and each translation is kept with the job and shown with it. **Browse** lists one folder at a time (`POST /api/browse`): names, kinds and sizes, nothing opened or read, at most 5,000 entries shown (the rest counted).
 
-**Help.** `GET /api/rules` gives every rule's title, rationale and remediation, shown as "What this means" and "What to do" beside each finding. A first-run guide names the five steps, with a link to each screen. The menu is numbered in the same order and grouped by side (both sides, low, across the gap, high), so the screen and the network it belongs on are never confused; step 3, *Carry across*, is guidance only, because moving the bundle is the site's transfer, not the tool's.
+**Help.** `GET /api/rules` gives every rule's title, rationale and remediation, shown as "What this means" and "What to do" beside each finding. A first-run guide names the five steps, with a link to each screen, and a strip above every screen guides a transfer through them: the state of each step and the next thing to do, worked out in the page from the job list (the last pack, the verify of a bundle of the same name since, approvals since that verify), never stored and never evidence. The menu is numbered in the same order and grouped by side (both sides, low, across the gap, high), so the screen and the network it belongs on are never confused; step 3, *Carry across*, is guidance only, because moving the bundle is the site's transfer, not the tool's.
 
 **Screens.**
 

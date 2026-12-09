@@ -123,6 +123,84 @@ function showTab(name) {
   }
   if (name === "jobs") refreshJobs();
   if (name === "transfer") showTransfer();
+  refreshJourney();
+}
+
+// --- the guided transfer ----------------------------------------------------------------------
+// Where the latest transfer stands, worked out from the jobs run here, and the one thing to do
+// next. Nothing is stored: it is read again on every screen and whenever a job ends. One machine
+// may hold one side only: a high side that never packed starts at step 4.
+const baseName = (path) => String(path || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+const ran = (job) => job.status !== "running" && [0, 1].includes(job.exit);
+
+function journey(jobs) {
+  // jobs: newest first.
+  const keys = jobs.find((job) => job.kind === "keygen" && job.exit === 0);
+  const pack = jobs.find((job) => job.kind === "pack");
+  const name = pack && pack.fields ? baseName(pack.fields.out) : "";
+  const after = (job) => !pack || job.started >= pack.started;
+  const verify = jobs.find((job) => job.kind === "verify" && after(job) && (!name || baseName(job.fields && job.fields.bundle) === name));
+  const approvals = verify ? jobs.filter((job) => job.kind === "approve" && job.exit === 0 && job.started > verify.started) : [];
+  const steps = [];
+  const step = (num, title, state, text) => steps.push({ num, title, state, text });
+
+  if (!pack && verify) {
+    step(1, "Keys", "done", "made on each side");
+    step(2, "Pack", "done", "on the low side");
+    step(3, "Carry across", "done", `${baseName(verify.fields.bundle)} arrived`);
+  } else {
+    step(1, "Keys", keys || pack ? "done" : "todo", keys || pack ? "ready" : "none made here yet");
+    if (!pack) step(2, "Pack", "todo", "not yet");
+    else if (pack.status === "running") step(2, "Pack", "running", `${name}: running`);
+    else if (pack.exit === 0) step(2, "Pack", "done", `${name}: passed`);
+    else if (pack.exit === 1) step(2, "Pack", "done", `${name}: blocked, for the high side to decide`);
+    else step(2, "Pack", "problem", `${name}: ${pack.status === "cancelled" ? "cancelled" : pack.exit === 3 ? "refused" : `stopped (exit ${pack.exit})`}`);
+    const packed = pack && ran(pack);
+    step(3, "Carry across", verify ? "done" : packed ? "todo" : "later", verify ? "arrived" : packed ? "to do" : "after packing");
+  }
+  if (!verify) step(4, "Verify & approve", "later", "after it arrives");
+  else if (verify.status === "running") step(4, "Verify & approve", "running", "verifying");
+  else if (verify.exit === 0) step(4, "Verify & approve", "done", "passed");
+  else if (verify.exit === 1) step(4, "Verify & approve", "todo", `blocked; ${approvals.length} approval(s) since`);
+  else if (verify.exit === 3) step(4, "Verify & approve", "problem", "refused");
+  else step(4, "Verify & approve", "problem", verify.status === "cancelled" ? "cancelled" : `stopped (exit ${verify.exit})`);
+  const evidence = verify && verify.status !== "running" && verify.assessment;
+  step(5, "Evidence", evidence ? "ready" : "later", evidence ? "ready to read" : "after verifying");
+
+  // The next thing to do: the first step not done.
+  let next = null;
+  const [k, p, c, v] = steps;
+  if (p.state === "running" || v.state === "running") next = { text: "A run is in progress: follow it on its screen.", go: v.state === "running" ? "verify" : "pack", label: "Show the run" };
+  else if (k.state === "todo") next = { text: "Start by making the keys: a packing key for the low side; approver and receipt keys for the high side.", go: "keys", label: "1 Keys" };
+  else if (p.state === "todo") next = { text: "Pack the delivery into a signed bundle.", go: "pack", label: "2 Pack" };
+  else if (p.state === "problem") next = { text: "The last pack did not produce a bundle: read its output on the Pack screen, fix the cause and pack again.", go: "pack", label: "2 Pack" };
+  else if (c.state === "todo") next = { text: `Carry ${name} to the high side, every file unchanged.`, go: "transfer", label: "3 Carry across" };
+  else if (v.state === "later") next = { text: "On the high side, verify the bundle as it arrived.", go: "verify", label: "4 Verify" };
+  else if (v.state === "todo" && approvals.length) next = { text: `${approvals.length} approval(s) given since the last verify: verify again to see whether they meet the quorum.`, go: "verify", label: "4 Verify again" };
+  else if (v.state === "todo") next = { text: "Blocked: each reviewer approves the findings to decide with their own key, then verify again.", go: "verify", label: "4 Approve" };
+  else if (v.state === "problem" && verify.exit === 3) next = { text: "Refused: something about the bundle's integrity, signature or addressing failed, which no approval can override. Read why in the evidence.", go: "evidence", label: "5 Evidence" };
+  else if (v.state === "problem") next = { text: "The last verify did not finish: read its output and verify again.", go: "verify", label: "4 Verify" };
+  else next = { text: "The transfer passed. Read the evidence, or download the report for the assessor.", go: "evidence", label: "5 Evidence" };
+  return { steps, next, verify };
+}
+
+async function refreshJourney() {
+  if (!TOKEN) return;
+  let jobs;
+  try { jobs = await api("GET", "/api/jobs"); } catch (error) { return; }
+  const { steps, next, verify } = journey(jobs);
+  clear($("#journey-steps")).append(...steps.map((s) => el("li", { class: `j-${s.state}` },
+    el("span", { class: "num", text: s.state === "done" ? "✓" : String(s.num) }),
+    el("span", {}, el("strong", { text: s.title }), el("span", { class: "muted small-text", text: ` ${s.text}` })))));
+  $("#journey-text").textContent = next.text;
+  const go = $("#journey-go");
+  go.hidden = false;
+  go.textContent = next.label;
+  go.onclick = () => {
+    if (next.go === "evidence" && verify && verify.assessment) openEvidence(verify.id);
+    else showTab(next.go);
+  };
+  $("#journey").hidden = false;
 }
 
 // Step 3: the last bundle packed here, and (both sides on one machine) the copy into the inbox.
@@ -290,8 +368,11 @@ class JobView {
     this.render(this.job);
     if (this.job.status === "running") {
       this.timer = setTimeout(() => this.poll(jobId), 1000);
-    } else if (this.onDone) {
-      this.onDone(this.job);
+      this.wasRunning = true;
+    } else {
+      if (this.wasRunning) refreshJourney();  // a run just ended: the next step may have changed
+      this.wasRunning = false;
+      if (this.onDone) this.onDone(this.job);
     }
   }
 
