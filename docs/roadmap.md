@@ -22,7 +22,7 @@ The aim is an interface as friendly and intuitive as possible: nobody should nee
 
 | Next | What | Risk |
 |---|---|---|
-| 0 | Friendliness, first: **built 2026-12-04** (a Keys screen that generates keys with their role and policy lines; Windows paths translated under WSL; a folder and file picker; a line that always says what the run is doing, with totals and bars for every phase, large files and each scanner whose work can be counted; plain-language help beside findings; a first-run guide; parser warnings kept out of the output). Still to come: a guided first transfer end to end, and help beside every policy setting | low |
+| 0 | Friendliness, first: **built 2026-12-04** (a Keys screen that generates keys with their role and policy lines; Windows paths translated under WSL; a folder and file picker; a line that always says what the run is doing, with totals and bars for every phase, large files and each scanner whose work can be counted; plain-language help beside findings; a first-run guide; parser warnings kept out of the output). Still to come: a guided first transfer end to end, and help beside every policy setting; **every scanner the policy configures listed from the start of a run** (waiting, pre-flight, running, done), each with its time and what it is working on, so that one without a bar (SkillSpector) or with a coarse one (Bandit: two runs of about ten minutes each) is still seen to be working (owner, 2026-12-09) | low |
 | 1 | Policy workbench: edit the policy with schema validation; re-assess existing evidence under the edited policy and show what changes | low |
 | 2 | Roles and separation of duties (packer, approver, assessor), with several users on one host, and a signed log of interface actions | medium: needs its own design |
 | 3 | Screens for `stage`, `patch`, `eval` and the request commands | low |
@@ -33,6 +33,15 @@ The aim is an interface as friendly and intuitive as possible: nobody should nee
 Everything below, in the order it will be taken up after the front end. Each item is a row in the tables that follow, or in the upkeep list.
 
 1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
+   * **First (owner, 2026-12-09): close the coverage gaps the real run left; speed is secondary.** The pack of 2026-12-09 recorded 303 checks as not assessed, each with its reason. To close in code:
+     * Semgrep's per-rule timeout (5 s) gave up on about 105 file-and-rule pairs; it also makes results vary between runs (21 real findings appeared on 2026-12-09 that a timeout hid on 2026-12-05). Lift it, so every rule runs on every file to the end.
+     * Joblib model files: the pickle stream after the first array is not analysed (88). Read past the array data.
+     * OSV could not place 25 versions (no exact version; local labels such as `2.13.0+cpu`).
+     * 20 Java jars with no Maven identity: identify them from their other metadata, or by hash.
+     * The offline checks read only the first 8 MiB of 3 large files: read them whole.
+     * Content inside archives that is asked to be delivered unpacked (checksum lists, mirror metadata, Helm charts, agent skills and MCP servers for SkillSpector): check it from a temporary extraction. SkillSpector ran for 0.1 s on the real delivery because every skill and MCP server in it is inside an image or archive.
+     * An image's RPM database in the SQLite format could not be read (1).
+     * Cosign signatures (6): item 2 below. Two signature timestamps need a certificate pinned (policy).
    * **Priority (owner, 2026-12-05): spread the slow single-core work over several cores.** The whole-delivery offline readiness check took 8 to 10 minutes on one core (about 150,000 files and archive members read for endpoints, downloads and hosts), and the analysis phase another 10. Profile first, then run independent per-file work in parallel processes, with the evidence identical to a single-core run (the same findings, in the same order). Bandit belongs here too: it has no option to use more than one core, so one process read every Python file in turn (9 minutes on the trial). Split its files into one share per core, run the shares side by side, and merge the results in a fixed order; files with identical content are scanned once and the result recorded for every copy (every file still appears in the evidence, scanned or not assessed).
    * ~~SciPy reported as AGPL-3.0~~: done 2026-12-04. Every licence in a text is reported (SciPy: BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1), and the GNU licences are told apart by their title lines.
    * The OSV copy (465,375 advisories, 14 ecosystems) takes minutes to load and most of 13 GB of memory: load only the ecosystems the delivery holds, or an on-disk index.
