@@ -119,6 +119,12 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .grid th, .grid td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .grid th { font-size: 13px; color: var(--muted); font-weight: 600; background: var(--bg); position: sticky; top: 0; }
 .grid td.where { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all; max-width: 460px; }
+/* Findings to decide: Finding, Where and Context share the width equally. */
+#decide-table { table-layout: fixed; }
+#decide-table th:nth-child(1) { width: 36px; }
+#decide-table th:nth-child(2) { width: 130px; }
+#decide-table td { overflow-wrap: anywhere; }
+#decide-table td.where { max-width: none; }
 .clickable tbody tr { cursor: pointer; }
 .clickable tbody tr:hover, .clickable tbody tr.selected { background: var(--chip-bg); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
