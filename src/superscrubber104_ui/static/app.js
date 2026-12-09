@@ -944,7 +944,7 @@ function renderEvidence(data) {
     el("tr", {}, el("td", { text: control }), el("td", { text: r.rules }), el("td", { text: r.passed }),
       el("td", { class: r.failed ? "d-block" : "", text: r.failed }), el("td", { text: r.notAssessed }), el("td", { text: r.errors }))));
 
-  $("#ev-report-state").textContent = "";
+  $("#ev-report-state").textContent = REPORT_NOTE;
   $("#evidence").hidden = false;
   evidence.shown = 200;
   renderFindings();
@@ -1021,17 +1021,19 @@ async function showFinding(id) {
   renderFindings();
 }
 
+// What the page says beside the report button when nothing is rendering (from the page itself).
+const REPORT_NOTE = $("#ev-report-state").textContent;
 $("#ev-report").addEventListener("click", async () => {
   if (!evidence.path) return;
   const source = evidence.path.replace(/[\\/][^\\/]*$/, "");
-  $("#ev-report-state").textContent = "rendering...";
+  $("#ev-report-state").textContent = "Rendering the report: a few minutes for a large assessment; it downloads when done.";
   try {
     const job = await api("POST", "/api/jobs", { kind: "report", fields: { source } });
     const wait = async () => {
       const state = await api("GET", `/api/jobs/${encodeURIComponent(job.id)}`);
       if (state.status === "running") { setTimeout(wait, 1000); return; }
       if (state.exit === 0) {
-        $("#ev-report-state").textContent = "";
+        $("#ev-report-state").textContent = REPORT_NOTE;
         downloadReport(job.id);
       } else {
         $("#ev-report-state").textContent = `the report command failed (exit ${state.exit}); see the Jobs tab`;

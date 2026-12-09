@@ -87,7 +87,9 @@ input.missing, textarea.missing { border-color: var(--block); box-shadow: 0 0 0 
 ::placeholder { color: var(--muted); opacity: .7; font-style: italic; }
 textarea { resize: vertical; }
 .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+/* Ordinary buttons are outlined in the accent colour so they stand out on either theme. */
+button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-weight: 500; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--chip-bg); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button:disabled { opacity: .5; cursor: default; }
 .job { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; display: grid; gap: 12px; }
