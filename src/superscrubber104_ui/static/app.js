@@ -497,12 +497,14 @@ $("#verify-again").addEventListener("click", () => {
 async function loadDecisions(job) {
   if (!job.assessmentReady) return;
   let data;
-  try { data = await api("GET", `/api/jobs/${encodeURIComponent(job.id)}/assessment`); }
+  $("#decide-note").textContent = "Reading the findings to decide (a large assessment takes a minute)...";
+  $("#decide").hidden = false;
+  try { data = await api("POST", "/api/assessment/decide", { path: job.assessment }); }
   catch (error) { notice(error.message); return; }
-  const assessment = data.assessment;
-  const findings = new Map(assessment.findings.map((f) => [f.id, f]));
-  const open = assessment.decisions.filter((d) => !d.final && (d.disposition === "block" || d.disposition === "require-approval"));
-  const final = assessment.decisions.filter((d) => d.final && d.disposition === "block").length;
+  const findings = new Map(data.open.map((row) => [row.finding.id, row.finding]));
+  const open = data.open.map((row) => row.decision);
+  const final = data.final;
+  const assessment = { summary: data.summary };
   const body = clear($("#decide-table tbody"));
   const rows = document.createDocumentFragment();
   for (const decision of open) {
@@ -565,10 +567,11 @@ $("#approve-form").addEventListener("submit", (event) => {
 });
 
 // --- evidence -------------------------------------------------------------------------------
-const evidence = { assessment: null, path: null, rows: [], shown: 200, selected: null };
+const evidence = { head: null, path: null, total: 0, shown: 200, selected: null, asked: 0 };
 
 async function openEvidence(jobId) {
   showTab("evidence");
+  $("#f-count").textContent = "Reading the evidence (a large assessment takes a minute)...";
   try {
     const data = await api("GET", `/api/jobs/${encodeURIComponent(jobId)}/assessment`);
     $("#evidence-form").elements.path.value = data.path;
@@ -587,12 +590,11 @@ function card(number, label, cls) {
 }
 
 function renderEvidence(data) {
-  const a = data.assessment;
-  evidence.assessment = a;
+  const a = data.head;
+  evidence.head = a;
   evidence.path = data.path;
+  evidence.total = data.total;
   evidence.selected = null;
-  const decisions = new Map(a.decisions.map((d) => [d.finding, d]));
-  evidence.rows = a.findings.map((f) => ({ finding: f, decision: decisions.get(f.id) || {} }));
   const s = a.summary;
   clear($("#ev-head")).append(
     card(s.verdict.toUpperCase(), `verdict (${a.stage})`, `v-${s.verdict}`),
@@ -612,7 +614,7 @@ function renderEvidence(data) {
     el("td", { text: p.pinned === false ? "no" : p.present ? "yes" : "" }), el("td", { class: "muted", text: p.reason || "" })))
     : [el("tr", {}, el("td", { colspan: "7", class: "muted", text: "No plugin was configured." }))]));
 
-  const rules = [...new Set(a.findings.map((f) => f.rule))].sort();
+  const rules = data.rules;
   const ruleSelect = clear($("#f-rule"));
   ruleSelect.append(el("option", { value: "", text: "every rule" }), ...rules.map((r) => el("option", { value: r, text: r })));
 
@@ -635,53 +637,51 @@ function renderEvidence(data) {
   renderFindings();
 }
 
-const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-const DISPOSITION_ORDER = { block: 0, "require-approval": 1, warn: 2, allow: 3 };
-
-function filteredRows() {
-  const text = $("#f-text").value.trim().toLowerCase();
-  const disposition = $("#f-disposition").value, result = $("#f-result").value;
-  const severity = $("#f-severity").value, ruleId = $("#f-rule").value;
-  return evidence.rows.filter(({ finding, decision }) => {
-    if (disposition && decision.disposition !== disposition) return false;
-    if (result && finding.result !== result) return false;
-    if (severity && finding.severity !== severity) return false;
-    if (ruleId && finding.rule !== ruleId) return false;
-    if (text) {
-      const hay = [finding.rule, finding.title, subjectText(finding.subject), JSON.stringify(finding.attributes || {}), finding.notAssessedReason || ""].join(" ").toLowerCase();
-      if (!hay.includes(text)) return false;
-    }
-    return true;
-  }).sort((x, y) =>
-    (DISPOSITION_ORDER[x.decision.disposition] ?? 9) - (DISPOSITION_ORDER[y.decision.disposition] ?? 9) ||
-    (SEVERITY_ORDER[x.finding.severity] ?? 9) - (SEVERITY_ORDER[y.finding.severity] ?? 9) ||
-    x.finding.rule.localeCompare(y.finding.rule));
-}
-
-function renderFindings() {
-  const rows = filteredRows();
-  $("#f-count").textContent = `${rows.length} of ${evidence.rows.length} findings (passes are counted under coverage)`;
+// The server filters and orders the findings (block first, then by severity and rule); the
+// page shows the first ones and asks for more. A slower answer never replaces a newer one.
+async function renderFindings() {
+  const asked = ++evidence.asked;
+  const query = {
+    path: evidence.path, offset: 0, limit: evidence.shown,
+    text: $("#f-text").value.trim(), disposition: $("#f-disposition").value, result: $("#f-result").value,
+    severity: $("#f-severity").value, rule: $("#f-rule").value,
+  };
+  let page;
+  try { page = await api("POST", "/api/assessment/findings", query); }
+  catch (error) { notice(error.message); return; }
+  if (asked !== evidence.asked) return;
+  const showing = page.matched > page.rows.length ? `; showing the first ${page.rows.length}` +
+    (evidence.shown >= 2000 ? ": filter or search to reach the others" : "") : "";
+  $("#f-count").textContent = `${page.matched} of ${page.total} findings${showing} (passes are counted under coverage)`;
   const body = clear($("#ev-findings tbody"));
-  for (const { finding, decision } of rows.slice(0, evidence.shown)) {
+  const rows = document.createDocumentFragment();
+  for (const { finding, decision } of page.rows) {
     const label = finding.result === "fail" ? decision.disposition : `${decision.disposition || ""} (${finding.result})`;
-    body.append(el("tr", { class: evidence.selected === finding.id ? "selected" : "", onclick: () => showFinding(finding.id) },
+    rows.append(el("tr", { class: evidence.selected === finding.id ? "selected" : "", onclick: () => showFinding(finding.id) },
       el("td", { class: `d-${decision.disposition}`, text: label }),
       el("td", { text: finding.severity }),
       el("td", { text: finding.rule }),
       el("td", { class: "where", text: subjectText(finding.subject) }),
       el("td", { text: finding.title || "" })));
   }
-  $("#ev-more").hidden = rows.length <= evidence.shown;
+  body.append(rows);
+  $("#ev-more").hidden = page.matched <= page.rows.length || evidence.shown >= 2000;
 }
+let typing = null;
 for (const id of ["#f-text", "#f-disposition", "#f-result", "#f-severity", "#f-rule"]) {
-  $(id).addEventListener("input", () => { evidence.shown = 200; renderFindings(); });
+  $(id).addEventListener("input", () => {
+    evidence.shown = 200;
+    clearTimeout(typing);
+    typing = setTimeout(renderFindings, id === "#f-text" ? 400 : 0);
+  });
 }
-$("#ev-more").addEventListener("click", () => { evidence.shown += 500; renderFindings(); });
+$("#ev-more").addEventListener("click", () => { evidence.shown = Math.min(evidence.shown + 500, 2000); renderFindings(); });
 
 async function showFinding(id) {
   evidence.selected = id;
-  const entry = evidence.rows.find((r) => r.finding.id === id);
-  if (!entry) return;
+  let entry;
+  try { entry = await api("POST", "/api/assessment/finding", { path: evidence.path, id }); }
+  catch (error) { notice(error.message); return; }
   const { finding, decision } = entry;
   const about = await rule(finding.rule);
   const kv = (pairs) => el("dl", { class: "kv" }, pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));

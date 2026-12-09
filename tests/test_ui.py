@@ -292,7 +292,9 @@ def test_an_assessment_is_read_as_data(tmp_path: Path) -> None:
     CliRunner().invoke(main, ["model", "inspect", str(delivery), "--out", str(out)])
     by_file = _post(app, "/api/assessment", {"path": str(out / "assessment.inspect.json")})
     assert by_file.status == 200
-    assert json.loads(by_file.body)["assessment"]["kind"] == "Assessment"
+    opened = json.loads(by_file.body)
+    assert opened["head"]["kind"] == "Assessment" and "findings" not in opened["head"]
+    assert opened["total"] >= 1 and opened["rules"]
     assert _post(app, "/api/assessment", {"path": str(out)}).status == 200  # its folder
     analysis = _post(app, "/api/assessment", {"path": str(out / "analysis.inspect.json")})
     assert analysis.status == 400  # JSON, but not an assessment
@@ -314,4 +316,88 @@ def test_a_real_job_runs_the_command_and_its_evidence_opens(tmp_path: Path) -> N
     assert view["progress"]["done"] == {"verdict": "passed", "exit": 0}
     assert view["assessmentReady"]
     opened = _get(app, f"/api/jobs/{job.id}/assessment")
-    assert json.loads(opened.body)["assessment"]["summary"]["verdict"] == "passed"
+    assert json.loads(opened.body)["head"]["summary"]["verdict"] == "passed"
+
+
+def test_a_large_assessment_is_answered_in_parts(tmp_path: Path) -> None:
+    """The page never holds the whole assessment: it asks for pages, one finding, or what to decide."""
+    app, _ = _app(tmp_path)
+
+    def finding(n: int, rule: str, severity: str, result: str = "fail") -> dict[str, object]:
+        return {
+            "id": f"{n:016x}",
+            "rule": rule,
+            "severity": severity,
+            "result": result,
+            "title": f"title {n}",
+            "subject": {"kind": "artifact", "artifact": {"path": f"f{n}.py"}},
+        }
+
+    findings = [finding(n, "sast.finding", "medium") for n in range(2500)]
+    findings += [
+        finding(9000, "integrity.hash.mismatch", "critical"),
+        finding(9001, "x.low", "low"),
+    ]
+    decisions = [
+        {"finding": f"{n:016x}", "disposition": "require-approval", "final": False}
+        for n in range(2500)
+    ]
+    decisions += [
+        {"finding": f"{9000:016x}", "disposition": "block", "final": True},
+        {"finding": f"{9001:016x}", "disposition": "warn", "final": False},
+    ]
+    path = tmp_path / "assessment.verify.json"
+    path.write_text(
+        json.dumps(
+            {
+                "kind": "Assessment",
+                "summary": {"verdict": "refused"},
+                "findings": findings,
+                "decisions": decisions,
+            }
+        )
+    )
+    opened = json.loads(_post(app, "/api/assessment", {"path": str(path)}).body)
+    assert opened["total"] == 2502 and opened["rules"] == [
+        "integrity.hash.mismatch",
+        "sast.finding",
+        "x.low",
+    ]
+
+    first = json.loads(
+        _post(app, "/api/assessment/findings", {"path": str(path), "limit": 10}).body
+    )
+    assert first["matched"] == 2502 and len(first["rows"]) == 10
+    assert first["rows"][0]["finding"]["rule"] == "integrity.hash.mismatch"  # block first
+    big = json.loads(
+        _post(app, "/api/assessment/findings", {"path": str(path), "limit": 99999}).body
+    )
+    assert len(big["rows"]) == 2000  # one answer is capped; the rest stay reachable
+    later = json.loads(
+        _post(
+            app, "/api/assessment/findings", {"path": str(path), "offset": 2490, "limit": 50}
+        ).body
+    )
+    assert len(later["rows"]) == 12
+    searched = json.loads(
+        _post(app, "/api/assessment/findings", {"path": str(path), "text": "F2499.PY"}).body
+    )
+    assert [r["finding"]["id"] for r in searched["rows"]] == [f"{2499:016x}"]
+    warned = json.loads(
+        _post(app, "/api/assessment/findings", {"path": str(path), "disposition": "warn"}).body
+    )
+    assert warned["matched"] == 1
+
+    one = json.loads(
+        _post(app, "/api/assessment/finding", {"path": str(path), "id": f"{7:016x}"}).body
+    )
+    assert (
+        one["finding"]["title"] == "title 7"
+        and one["decision"]["disposition"] == "require-approval"
+    )
+    assert _post(app, "/api/assessment/finding", {"path": str(path), "id": "nope"}).status == 404
+
+    decide = json.loads(_post(app, "/api/assessment/decide", {"path": str(path)}).body)
+    assert len(decide["open"]) == 2500 and decide["final"] == 1
+    assert _post(app, "/api/assessment/findings", {"path": str(path), "offset": "x"}).status == 400
+    assert _post(app, "/api/assessment/nothing", {"path": str(path)}).status == 404

@@ -18,11 +18,11 @@ from urllib.parse import urlsplit
 
 from superscrubber104 import __version__
 from superscrubber104.rule_reference import rules_data
+from superscrubber104_ui.evidence import Evidence, EvidenceError
 from superscrubber104_ui.jobs import JobError, Jobs, to_local
 
 BODY_LIMIT = 1 << 20
 BROWSE_LIMIT = 5000  # entries shown in one folder; the rest are counted
-ASSESSMENT_LIMIT = 256 << 20
 TOKEN_HEADER = "x-session-token"  # noqa: S105 - a header name, not a secret
 
 _STATIC = {
@@ -72,6 +72,7 @@ def _error(status: int, message: str) -> Response:
 class App:
     def __init__(self, jobs: Jobs, token: str, port: int) -> None:
         self.jobs = jobs
+        self.evidence = Evidence()
         self._token = token
         self._hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         self._origins = {f"http://{h}" for h in self._hosts}
@@ -147,7 +148,7 @@ class App:
             if len(parts) == 3:
                 return _json(200, self.jobs.view(job))
             if parts[3:] == ["assessment"] and job.assessment:
-                return _assessment(Path(job.assessment))
+                return self._evidence(Path(job.assessment), {}, "open")
             if parts[3:] == ["report"] and job.report and Path(job.report).is_file():
                 # Downloaded, never shown here: the report is a page of its own.
                 return Response(
@@ -183,12 +184,32 @@ class App:
             if where is not None and (not isinstance(where, str) or "\0" in where):
                 return _error(400, "give a folder path")
             return _browse(to_local(where.strip(), self.jobs.wsl) if where else str(Path.home()))
-        if parts == ["api", "assessment"]:
+        if parts[:2] == ["api", "assessment"] and len(parts) <= 3:
             where = body.get("path")
             if not isinstance(where, str) or not where.strip() or "\0" in where:
                 return _error(400, "give the path of an assessment file")
-            return _assessment(Path(where.strip()))
+            what = parts[2] if len(parts) == 3 else "open"
+            source = Path(to_local(where.strip(), self.jobs.wsl))
+            return self._evidence(source, body, what)
         return _error(404, "not found")
+
+    def _evidence(self, path: Path, body: dict[str, Any], what: str) -> Response:
+        """An assessment, read once on this side and answered in parts (evidence.py)."""
+        if what not in ("open", "findings", "finding", "decide"):
+            return _error(404, "not found")
+        try:
+            loaded = self.evidence.load(path)
+            if what == "findings":
+                return _json(200, loaded.page(body))
+            if what == "finding":
+                return _json(200, loaded.one(str(body.get("id", ""))))
+            if what == "decide":
+                return _json(200, loaded.to_decide())
+            return _json(200, loaded.opened())
+        except EvidenceError as exc:
+            return _error(exc.status, str(exc))
+        except (TypeError, ValueError):
+            return _error(400, "offset and limit are whole numbers")
 
 
 def _browse(where: str) -> Response:
@@ -222,23 +243,3 @@ def _browse(where: str) -> Response:
             "selected": selected,
         },
     )
-
-
-def _assessment(path: Path) -> Response:
-    """An assessment file, read as data: a JSON object of kind Assessment, nothing else."""
-    if path.is_dir():
-        found = sorted(path.glob("assessment*.json"))
-        if len(found) != 1:
-            return _error(400, "the folder holds no single assessment*.json; give the file")
-        path = found[0]
-    if path.suffix.lower() != ".json" or not path.is_file():
-        return _error(404, "no assessment file there")
-    if path.stat().st_size > ASSESSMENT_LIMIT:
-        return _error(413, "the assessment is larger than the interface will load")
-    try:
-        data = json.loads(path.read_bytes())
-    except (ValueError, OSError) as exc:
-        return _error(400, f"not readable as JSON: {exc}")
-    if not isinstance(data, dict) or data.get("kind") != "Assessment":
-        return _error(400, "that file is not an assessment")
-    return _json(200, {"path": str(path), "assessment": data})

@@ -77,5 +77,5 @@ Not addressed yet, and recorded as limits: several users on one host with differ
 
 * One user, localhost only, no roles.
 * Progress inside a scanner is what the scanner lets the plugin see: a Trivy run, a Semgrep or Bandit batch, or a SkillSpector folder is one step however long it takes; a scanner's pre-flight (loading a large OSV copy) shows only its clock.
-* The evidence screen loads the whole assessment into the page; a delivery with hundreds of thousands of findings is slow to filter.
+* An assessment is read on the server and kept (the one most recently opened); the page asks for what it shows: the cards and tables, one page of findings under its filters (at most 2,000 in one answer; filter or search to reach the others), one finding, or the findings a reviewer can decide. A real delivery's 416 MB assessment (411,585 findings) is read in about 9 seconds and held in about 2 GiB; the findings to decide (19,000) come to the page as 23 MiB.
 * `stage`, `patch`, `eval` and the request commands have no screen yet; the command line does them.
