@@ -128,7 +128,7 @@ class App:
             wsl = self.jobs.wsl
             places = [str(Path.home())]
             if wsl:
-                places += sorted(str(p) for p in Path("/mnt").glob("?") if p.is_dir())
+                places += sorted(str(p) for p in Path("/mnt").glob("?") if _usable_dir(p))
             return _json(
                 200,
                 {
@@ -244,14 +244,26 @@ class App:
             return _error(400, "offset and limit are whole numbers")
 
 
+def _usable_dir(path: Path) -> bool:
+    """A folder that can be looked at. A drive that is mounted but gone (a removed disk under
+    WSL's /mnt) raises "No such device" even to ``is_dir``; it is simply not usable."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def _browse(where: str) -> Response:
     """The names, kinds and sizes in one folder, for the path picker: nothing is opened or read.
     A file's path shows its folder, with the file selected."""
     path = Path(where).expanduser()
     selected = None
-    if path.is_file():
-        selected, path = path.name, path.parent
-    if not path.is_dir():
+    try:
+        if path.is_file():
+            selected, path = path.name, path.parent
+    except OSError:
+        pass
+    if not _usable_dir(path):
         return _error(404, f"no folder at {where}")
     entries: list[dict[str, Any]] = []
     try:

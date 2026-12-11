@@ -142,6 +142,7 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--panel); b
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .card .n { font-size: 22px; font-weight: 600; }
 .card .l { color: var(--muted); font-size: 13px; }
+.card .mono { overflow-wrap: anywhere; } /* a long path wraps inside its card */
 button.link { border: 0; background: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; text-decoration: underline; }
 button.small, .chip-button { padding: 2px 8px; font-size: 13px; }
 .chip-button { border-radius: 999px; background: var(--chip-bg); }

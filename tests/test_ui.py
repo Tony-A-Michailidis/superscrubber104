@@ -177,6 +177,26 @@ def test_the_api_needs_the_session_token(tmp_path: Path) -> None:
     assert _get(app, "/api/info").status == 200
 
 
+def test_a_drive_that_is_gone_does_not_break_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Under WSL a removed disk stays mounted at /mnt/x, and even is_dir() raises "No such device".
+    app, _ = _app(tmp_path)
+    app.jobs.wsl = True
+    real = Path.is_dir
+
+    def is_dir(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if self.as_posix().startswith("/mnt/") or self.name == "gone":
+            raise OSError(19, "No such device", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    info = _get(app, "/api/info")
+    assert info.status == 200
+    assert json.loads(info.body)["places"] == [str(Path.home())]
+    assert _post(app, "/api/browse", {"path": str(tmp_path / "gone")}).status == 404
+
+
 def test_changes_must_be_json_from_our_own_origin(tmp_path: Path) -> None:
     app, popen = _app(tmp_path)
     form = {"kind": "inspect", "fields": {"inputs": "/d"}}

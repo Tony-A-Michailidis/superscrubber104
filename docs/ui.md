@@ -63,7 +63,11 @@ Type paths the way Windows shows them, or click **Browse** beside any path field
 
 The menu runs in the order of a transfer and says which side each step belongs to: **1 Keys** (both sides, once), **2 Pack** (low side, connected), **3 Carry across** (the gap between them), **4 Verify & approve** and **5 Evidence** (high side, disconnected), and **Jobs** at any time. Each screen opens with the same coloured label.
 
+The pictures on this page are one transfer of the demo delivery (`examples/demo`) through the interface, both sides on one machine, with no scanners configured.
+
 Above every screen, **Your transfer** shows where the latest transfer stands (keys, the last pack and its verdict, whether it has been verified, approvals given since) and one button for the next thing to do. It is worked out from the jobs run here, so a machine that only verifies starts at step 4.
+
+![Your transfer above the Carry across screen: keys ready, the bundle packed and blocked for the high side to decide, carry it across next](images/ui-carry.png)
 
 ### 1. Keys (both sides)
 
@@ -82,9 +86,11 @@ Give it a name and who holds it, the folder for the key files (your `keys` folde
 
 A key file is never overwritten: generating one with a name already used fails.
 
+![The Keys screen making an approver key for a security reviewer](images/ui-keys.png)
+
 ### 2. Pack (the low-side operator)
 
-* **What to deliver**: folders or files, one per line. Each becomes a top-level folder of its own name.
+* **What to deliver**: folders or files, one per line. One folder becomes the bundle's root; several are each placed under a top-level folder of their own name.
 * **Policy**: the rules and the scanners to use. Empty: the built-in defaults, with no scanners.
 * **Transfer request** (optional): a `request.yaml`; `superscrubber104 request init` writes one.
 
@@ -96,6 +102,8 @@ A key file is never overwritten: generating one with a name already used fails.
 * **Volume size** (optional): to split the bundle for removable media, for example `25GB`.
 
 and click **Pack**. A bundle that is refused (an integrity failure, or a block the policy says cannot be overridden) is written but not signed, and says so.
+
+![The Pack screen with the finished run: blocked, the command that ran and its output](images/ui-pack.png)
 
 ### 3. Carry across
 
@@ -110,6 +118,12 @@ superscrubber104 does not move the bundle; the site's approved route does (remov
 
 Click **Verify**. When it ends, **Findings to decide** lists what blocks or needs approval and a reviewer can decide: each with its title, its context, and **What this means** (why the rule exists and what to do). A check that could not run says so ("Not assessed: ..."): that is a gap, not a detection. Tick the findings (the box at the top of the list selects every one), give **Your approver key**, write the **Justification** (it is signed), and click **Approve selected**. Then **Verify again**: the policy decides whether the approvals count. Integrity and authenticity refusals are listed but cannot be approved.
 
+![Verify blocked: the run, its output, and the one finding to decide](images/ui-verify-blocked.png)
+
+![Approving the finding with a reviewer's key and a signed justification](images/ui-approve.png)
+
+![Verify again after two approvals: passed](images/ui-verify-passed.png)
+
 ### 5. Evidence (the assessor)
 
 Give an assessment file (`assessment.verify.json`, `assessment.inspect.json`, a bundle's `assessment.pack.json`) or the folder that holds one, and click **Open**; or click **Open the evidence** on any finished job.
@@ -118,6 +132,10 @@ Give an assessment file (`assessment.verify.json`, `assessment.inspect.json`, a 
 * **Findings**: filter by decision, result, severity and rule, or search text. Click a row for **What this means** and **What to do**, its attributes, its controls and the policy entry that decided it.
 * **Coverage by control** counts checks per control; whether a control is satisfied is the assessor's judgement.
 * **Download the HTML report** renders the full report (`superscrubber104 report`).
+
+![The Evidence screen: verdict cards, plugins and the findings](images/ui-evidence.png)
+
+![One finding opened: what it means, what to do, its decision, approvals needed and controls](images/ui-finding.png)
 
 ### Policy (either side, any time)
 
@@ -128,9 +146,15 @@ Open a policy and edit it in the page. Help for the setting at the cursor shows 
 
 To use the edited policy, give it as *This side's policy* in step 4.
 
+![The Policy screen: the policy at the cursor's setting, with help beside it and every section marked previewed or needs a new run](images/ui-policy.png)
+
+![What would change: requiring three approvals instead of two would turn the passed verdict into blocked](images/ui-what-if.png)
+
 ### Jobs
 
 Every run started here, newest first, with its status and exit code. Click one to see its progress, output and evidence again. Each job's folder is under the state directory: `job.json` (the command, never a passphrase), `output.txt`, `events.jsonl` (progress) and `evidence/`.
+
+![The Jobs screen: every run with its status, exit code and the command that ran](images/ui-jobs.png)
 
 ## 5. Watching a long run
 

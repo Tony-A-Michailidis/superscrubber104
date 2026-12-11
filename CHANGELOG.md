@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Pictures of every interface screen, from one transfer of the demo delivery, in the README and `docs/ui.md`.
+
+### Fixed
+
+- The interface: a drive that is still mounted under WSL but gone (a removed disk) made the page's first call fail, so the version and the path picker's places were missing; such a drive is now skipped.
+- The interface: a finding's detail showed a stray "null" for a check that ran.
+- The interface: the Pack hint said every input becomes a top-level folder; one folder becomes the bundle's root, as `pack --help` says.
+- The interface: a long path in the evidence's file card ran out of its box.
+
 ## [0.3.0] - 2026-12-11
 
 The interface release. `superscrubber104-ui` runs the whole low-to-high cycle from a browser on the same machine: keys, pack, carry across, verify, approve and the evidence, with every long run shown as it happens and a guide to the next step. It was tried end to end on a real delivery of 212,026 files and members, whose 416 MB assessment and 19,000 findings to decide it now handles. A policy can be edited with help beside every setting and its effect previewed on evidence already gathered (`policy what-if`), without a new run. Nothing in the checks, findings or bundle format changed from 0.2.0 except the fixes below.

@@ -218,6 +218,17 @@ superscrubber104 interface, for this machine only. Open:
 
 Its menu follows a transfer in order, each step marked with the side it belongs to: 1 Keys, 2 Pack (low side), 3 Carry across, 4 Verify & approve and 5 Evidence (high side), and a strip above every screen says where the latest transfer stands and what to do next. A long run, such as an hour-long scan, is shown as it happens: the phase, the file in hand, every scanner from the start and how long each has taken. The Policy screen edits a policy with help beside every setting, and previews what the edit would change on evidence already gathered (`superscrubber104 policy what-if`) without scanning again. Every action is a run of the `superscrubber104` command with the same arguments you would type, and the interface shows that command's own output and evidence; it decides nothing itself and never opens a private key. It listens on the loopback address only, and every call needs the session token in the address it prints. Under WSL, open that address in the Windows browser. [docs/ui.md](docs/ui.md) says how to start it and fill in each screen; the design and its threat model are in [doc 36](docs/design/36-front-end.md).
 
+A transfer through the interface, both sides on one machine. The delivery is the demo's (a small chat model that ships its own code, its application, an MCP server and documents). No scanners are configured here, so the checks that need one are reported as not assessed:
+
+| | |
+|---|---|
+| ![The Pack screen: the delivery, policy, request, key and bundle folder, and the finished run: blocked, for the high side to decide](docs/images/ui-pack.png) | ![Findings to decide on the high side: the model requires trust_remote_code; a reviewer selects it, gives their key and a signed justification](docs/images/ui-approve.png) |
+| **Pack** on the low side: blocked, for the high side to decide. | **Verify & approve**: one blocker; two reviewers approve it, each with their own key. |
+| ![The evidence after the second verify: passed, with the blocker approved, and the findings the checks recorded](docs/images/ui-evidence.png) | ![The policy workbench previewing an edit on the existing evidence: with three approvals needed, the verdict would change from passed to blocked](docs/images/ui-what-if.png) |
+| **Evidence**: passed after the two approvals. | **Policy**: an edit previewed on the evidence, without scanning again. |
+
+Every screen is in [docs/ui.md](docs/ui.md).
+
 `pack`, `verify` and `model inspect` take `--progress FILE` to write the same progress events for any other tool to follow, one JSON object per line.
 
 ## What it checks

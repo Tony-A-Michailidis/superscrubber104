@@ -999,7 +999,7 @@ async function showFinding(id) {
   const about = await rule(finding.rule);
   const kv = (pairs) => el("dl", { class: "kv" }, pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
   const panel = clear($("#ev-detail"));
-  panel.append(
+  panel.append(...[ // DOM append prints a null as the text "null": the absent parts are dropped
     el("h3", { text: finding.title || finding.rule }),
     finding.result === "not-assessed" ? el("p", { class: "d-require-approval", text: `Not assessed: the check could not run here. ${finding.notAssessedReason || ""}` }) : null,
     about ? el("div", { class: "explain" },
@@ -1015,7 +1015,7 @@ async function showFinding(id) {
     ]),
     Object.keys(finding.attributes || {}).length ? el("div", {}, el("h4", { text: "Attributes" }), kv(Object.entries(finding.attributes).map(([k, v]) => [k, String(v)]))) : null,
     finding.detail && Object.keys(finding.detail).length ? el("div", {}, el("h4", { text: "Detail" }), el("pre", { text: JSON.stringify(finding.detail, null, 2) })) : null,
-  );
+  ].filter(Boolean));
   panel.hidden = false;
   $(".split").classList.add("open");
   renderFindings();
