@@ -57,7 +57,7 @@ def _call(app: App, method: str, path: str, body: object | None = None) -> Any:
 @pytest.mark.parametrize(
     ("given", "local"),
     [
-        ("C:\\OP\\delivery folder\\x", "/mnt/c/OP/delivery folder/x"),
+        ("C:\\Deliveries\\delivery folder\\x", "/mnt/c/Deliveries/delivery folder/x"),
         ("d:/media/bundle", "/mnt/d/media/bundle"),
         ("\\\\wsl.localhost\\AlmaLinux-10\\home\\you\\keys", "/home/you/keys"),
         ("\\\\wsl$\\Ubuntu\\srv", "/srv"),
@@ -73,10 +73,11 @@ def test_windows_paths_are_translated_under_wsl(given: str, local: str) -> None:
 def test_a_job_shows_each_translation(tmp_path: Path) -> None:
     jobs, popen = _jobs(tmp_path, wsl=True)
     job = jobs.start(
-        "inspect", {"inputs": "C:\\OP\\delivery\nC:\\OP\\models", "policy": "C:\\pol.yaml"}
+        "inspect",
+        {"inputs": "C:\\Deliveries\\delivery\nC:\\Deliveries\\models", "policy": "C:\\pol.yaml"},
     )
     argv = popen.calls[0]["argv"]
-    assert argv[-2:] == ["/mnt/c/OP/delivery", "/mnt/c/OP/models"]
+    assert argv[-2:] == ["/mnt/c/Deliveries/delivery", "/mnt/c/Deliveries/models"]
     assert argv[argv.index("--policy") + 1] == "/mnt/c/pol.yaml"
     assert {"from": "C:\\pol.yaml", "to": "/mnt/c/pol.yaml"} in job.converted
     jobs.start(
