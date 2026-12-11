@@ -233,13 +233,6 @@ Every item the audit left open is done; nothing is to be skipped, lowered or lef
 * Add the scanners, SkillSpector included, to the pinned [ai-trial](../examples/ai-trial/README.md) run, as a standing benchmark.
 * Regenerate [the real delivery's report](../examples/demo/real-delivery-report.pdf): the PDF is from the first run of 2026-11-20 and calls the tool by its working name.
 
-## Local setup and account housekeeping
-
-While the repository is private these are tracked here too. Before it goes public, review this section: the `CLAUDE.md` mentions below stay in git history unless the history is rewritten.
-
-* Delete the old GitHub Actions runs for the commits that once contained `CLAUDE.md` (`e86bc4e`, `de86a27`); a full purge of those commits needs GitHub Support or a fresh repository.
-* Revoke each GitHub token once its pushes are done.
-
 ## Decided against, and why
 
 These are known and recorded, and stay out because a guardrail rules them out ([CONTRIBUTING.md](../CONTRIBUTING.md#guardrails)). Each is reconsidered only if the guardrail can be kept.
