@@ -1,4 +1,4 @@
 """superscrubber104: prepare, inspect, sign and verify project deliveries for transfer across an
 air gap."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

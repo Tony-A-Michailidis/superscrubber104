@@ -216,7 +216,7 @@ superscrubber104 interface, for this machine only. Open:
   http://127.0.0.1:8765/#token=...
 ```
 
-It has a screen for the low-side operator who packs, one for the high-side reviewer who verifies and approves, and one for the assessor who reads the evidence. A long run, such as a 50-minute scan, is shown as it happens: the phase, the file in hand, each scanner and how long it has taken. Every action is a run of the `superscrubber104` command with the same arguments you would type, and the interface shows that command's own output and evidence; it decides nothing itself and never opens a private key. It listens on the loopback address only, and every call needs the session token in the address it prints. Under WSL, open that address in the Windows browser. [docs/ui.md](docs/ui.md) says how to start it and fill in each screen; the design and its threat model are in [doc 36](docs/design/36-front-end.md).
+Its menu follows a transfer in order, each step marked with the side it belongs to: 1 Keys, 2 Pack (low side), 3 Carry across, 4 Verify & approve and 5 Evidence (high side), and a strip above every screen says where the latest transfer stands and what to do next. A long run, such as an hour-long scan, is shown as it happens: the phase, the file in hand, every scanner from the start and how long each has taken. The Policy screen edits a policy with help beside every setting, and previews what the edit would change on evidence already gathered (`superscrubber104 policy what-if`) without scanning again. Every action is a run of the `superscrubber104` command with the same arguments you would type, and the interface shows that command's own output and evidence; it decides nothing itself and never opens a private key. It listens on the loopback address only, and every call needs the session token in the address it prints. Under WSL, open that address in the Windows browser. [docs/ui.md](docs/ui.md) says how to start it and fill in each screen; the design and its threat model are in [doc 36](docs/design/36-front-end.md).
 
 `pack`, `verify` and `model inspect` take `--progress FILE` to write the same progress events for any other tool to follow, one JSON object per line.
 
@@ -284,7 +284,7 @@ Hauler hauls are opened too: their image layout is checked and their images, cha
 
 ## Status and limits
 
-superscrubber104 is pre-alpha: every command works end to end and is tested, but it has not yet been used for a real transfer. What it does not do is written down, area by area, at the end of each design document:
+superscrubber104 is pre-alpha: every command works end to end and is tested, and the whole cycle (pack, verify, two approvals, verify again) has been run through the interface on a real delivery of 212,026 files and members, with both sides on one machine. It has not yet carried a delivery across a real gap. What it does not do is written down, area by area, at the end of each design document:
 
 * [bundles and verification](docs/design/18-bundle-and-verification.md) (18.8), [volumes and deltas](docs/design/26-volumes-and-deltas.md) (26.4), [reports](docs/design/25-reports-and-controls.md) (25.6);
 * [model packages](docs/design/19-model-packages.md) (19.5), [signatures and evaluation](docs/design/24-signatures-and-eval.md) (24.3), [data and knowledge](docs/design/22-data-and-knowledge.md) (22.5), [offline readiness](docs/design/23-offline-and-runtime.md) (23.6);
@@ -302,7 +302,7 @@ superscrubber104 is pre-alpha: every command works end to end and is tested, but
 | 1d | `eval` | Behavioural verification of models on both sides of the gap; model signatures | built |
 | 2 | controls-as-code | Control-mapped gap reports for coding-agent setups | planned |
 | 3 | MCP policy gateway | Runtime enforcement between agents and MCP servers | planned |
-| UI | `superscrubber104-ui` | A local web interface: pack, verify and approve, read the evidence, watch long runs | built (one user, localhost; roles and the policy workbench to come) |
+| UI | `superscrubber104-ui` | A local web interface: pack, verify and approve, read the evidence, watch long runs | built, with the policy workbench (one user, localhost; roles to come) |
 
 What is not built yet, item by item, is in [docs/roadmap.md](docs/roadmap.md). The design documents are in [docs/design/](docs/design/README.md).
 

@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+The interface release. `superscrubber104-ui` runs the whole low-to-high cycle from a browser on the same machine: keys, pack, carry across, verify, approve and the evidence, with every long run shown as it happens and a guide to the next step. It was tried end to end on a real delivery of 212,026 files and members, whose 416 MB assessment and 19,000 findings to decide it now handles. A policy can be edited with help beside every setting and its effect previewed on evidence already gathered (`policy what-if`), without a new run. Nothing in the checks, findings or bundle format changed from 0.2.0 except the fixes below.
+
 ### Added
 
 - A local web interface, `superscrubber104-ui` ([doc 36](docs/design/36-front-end.md)): a screen for the operator who packs, one for the reviewer who verifies and approves, one for the assessor who reads the evidence, and the jobs run from them. Long runs are shown as they happen (phase, file, each scanner and its time, SkillSpector's folders). Every action is a run of the command line with the same arguments; the interface decides nothing, never opens a private key (a passphrase goes to the one child process that needs it), listens on the loopback address only, and needs a session token on every call. Python's standard library only, and no script or style the page does not serve itself.
@@ -27,6 +31,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - From the first full run of a real delivery (212,026 files and members, about 19,000 findings to decide):
   - The whole-delivery offline readiness check compared each model id named in code with every path in the delivery, and took 8 to 10 minutes; the paths are now indexed once (under a second, the same answers).
   - Approving many findings re-read the custody log for each one; the approvals are now appended in one pass, byte for byte as before. **Findings to decide** has a box that selects every finding listed, and counts the selection.
+- The interface, from the same run: the job panel no longer shows an empty box or folds anything away; findings to decide have equal columns; an approval of thousands of findings shows its command as the first few and a count; ordinary buttons are outlined so they show on the dark theme.
 - Python's parser warnings about delivered code (`SyntaxWarning: invalid escape sequence`) filled a run's output; they are silenced while delivered code is read.
 
 ### Security
@@ -120,6 +125,7 @@ The first release. superscrubber104 is pre-alpha: every command works end to end
 - Measured at scale ([examples/scale/](examples/scale/README.md)): a 16 GiB file needs the same memory as a 1 GiB one (146 MiB); memory grows by about 5 KiB per file or archive member.
 - Releases carry SHA256SUMS and are reproducible in content: rebuilding the tag gives the same files, which anyone can check ([RELEASING.md](RELEASING.md)).
 
-[Unreleased]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Tony-A-Michailidis/superscrubber104/releases/tag/v0.1.0
