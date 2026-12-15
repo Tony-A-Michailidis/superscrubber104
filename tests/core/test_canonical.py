@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from superscrubber104.core.canonical import canonical_bytes, digest, jsonable
+from superscrubber104.core.canonical import JSON, canonical_bytes, digest, jsonable
 from superscrubber104.core.errors import SerializationError
 
 
@@ -38,3 +40,13 @@ def test_jsonable_makes_metadata_canonical() -> None:
     safe = jsonable(raw)
     assert safe == {"temperature": "0.7", "ids": [1, 2], "blob": "01ff", "3": ["x"], "name": "é"}
     canonical_bytes(safe)
+
+
+def test_a_lone_surrogate_is_written_as_the_escape_it_was_read_from() -> None:
+    # Hostile JSON can escape half a surrogate pair; the string has no UTF-8 form. Encoding
+    # never fails, and the bytes read back to the same value and encode to the same bytes.
+    value: JSON = {"name": "a" + chr(0xD800) + "b", "k" + chr(0xDFFF): [chr(0xDBFF)]}
+    data = canonical_bytes(value)
+    assert b'"a\\ud800b"' in data
+    assert json.loads(data) == value
+    assert canonical_bytes(json.loads(data)) == data

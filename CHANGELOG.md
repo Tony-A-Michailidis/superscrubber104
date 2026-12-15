@@ -27,6 +27,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A multi-volume delta verified against a multi-volume base joined both bundles' split files in one scratch folder under names that could collide: the base's file could replace the delta's after it was hashed, so verify passed and inspected other bytes. Each bundle now joins into a folder of its own.
 - The bundle id in the signed statement named the evidence folder: `/../../x` wrote it outside the state folder, and on Windows `con:1` crashed verify after the ledger had recorded the import. A bundle id is now up to 64 letters, digits, `_` or `-`, or the statement is malformed; and the ledger entry is written last, after the evidence.
 - The ledger accepted entries signed by any pinned key, a pack key included, so the receipt role protected nothing; and `verify --state` without `--key` (when the policy pins a receipt key), or with an unpinned key, wrote an entry that made every later import fail as "ledger broken". Only a pinned receipt key may sign the ledger now, and verify and stage refuse up front (exit 2) to write an entry that would not pass.
+- A lone surrogate (JSON may escape half of a surrogate pair) in a delivered `package.json`, lock file, model config or notebook, or in a line added to the custody log, stopped pack or verify with an internal error and no evidence. Canonical JSON now writes such a character as the escape it was read from (the same bytes every time), and the console and every report escape what they cannot encode.
 
 ## [0.3.0] - 2026-12-11
 

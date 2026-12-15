@@ -2,6 +2,7 @@
 
 import contextlib
 import functools
+import io
 import json
 import os
 import sys
@@ -163,6 +164,17 @@ def _key(path: Path | None, variable: str | None) -> SigningKey | None:
 @click.version_option(__version__, prog_name="superscrubber104")
 def main() -> None:
     """Prepare, inspect, sign and verify deliveries for transfer across an air gap."""
+    # Text from the delivery is shown as it was found, so it may hold what the console cannot
+    # encode (a lone surrogate, or anything outside a Windows code page): escape it, never fail.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Write a report as UTF-8 with LF line ends. Text from the delivery that UTF-8 cannot hold
+    (a lone surrogate read from hostile JSON) is written as an escape, never an error."""
+    path.write_bytes(text.encode("utf-8", "backslashreplace"))
 
 
 @main.command()
@@ -465,7 +477,7 @@ def rules_command(output_format: str, out: Path | None) -> None:
     else:
         text = rules_markdown()
     if out is not None:
-        out.write_text(text, encoding="utf-8", newline="\n")
+        _write_text(out, text)
     else:
         click.echo(text, nl=False)
 
@@ -567,7 +579,7 @@ def policy_what_if(source: Path, policy: Path, as_json: bool, out: Path | None) 
     result = what_if(source, load_policy(policy), today=utc_now().date())
     if out is not None:
         text = json.dumps(result.to_json(), indent=2, sort_keys=True)
-        out.write_text(text + "\n", encoding="utf-8", newline="\n")
+        _write_text(out, text + "\n")
     if as_json:
         click.echo(json.dumps(result.to_json(), indent=2, sort_keys=True))
     else:
@@ -657,7 +669,7 @@ def request_init(
         stream=stream,
         owner=owner,
     )
-    out.write_text(text, encoding="utf-8")
+    _write_text(out, text)
     click.echo(f"wrote:    {out}")
     click.echo("Edit the purpose, owner and contents, then check it: superscrubber104 request show")
 
@@ -729,7 +741,7 @@ def report(source: Path, fmt: str, out: Path | None, policy: Path | None) -> Non
     if out is None:
         click.echo(text, nl=False)
     else:
-        out.write_text(text, encoding="utf-8")
+        _write_text(out, text)
         click.echo(f"wrote:    {out}")
 
 
@@ -953,7 +965,7 @@ def patch_plan(
     )
     out.write_bytes(encode(result))
     if markdown_out is not None:
-        markdown_out.write_text(patch_plan_markdown(result), encoding="utf-8")
+        _write_text(markdown_out, patch_plan_markdown(result))
     click.echo(
         f"{len(result.gaps)} advisories, {sum(g.kev for g in result.gaps)} on KEV, "
         f"{len(result.fetch)} packages to fetch -> {out}"

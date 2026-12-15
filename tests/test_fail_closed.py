@@ -328,3 +328,32 @@ def test_json_in_any_folder_named_manifests_is_not_an_ollama_gap(tmp_path: Path)
         for f in result.assessment.findings
         if f.result is Result.NOT_ASSESSED and f.rule.startswith("model.")
     ]
+
+
+def test_a_lone_surrogate_in_delivered_json_never_stops_a_run(tmp_path: Path) -> None:
+    # JSON may escape half of a surrogate pair: Python reads it, UTF-8 cannot write it. Each of
+    # these crashed pack before; now the whole cycle runs and the text is kept, escaped.
+    bad = "\\ud800"
+    delivery = write(
+        tmp_path / "d",
+        {
+            "app/package.json": f'{{"name": "p{bad}", "version": "1.0.0", "license": "MIT{bad}",'
+            f' "dependencies": {{"l{bad}": "1.0.0"}}}}',
+            "model/config.json": f'{{"model_type": "bert{bad}", "architectures": ["X{bad}"]}}',
+            "nb/a.ipynb": f'{{"cells": [{{"cell_type": "code", "source": ["import os{bad}"],'
+            ' "outputs": [], "metadata": {}}], "metadata": {}, "nbformat": 4,'
+            ' "nbformat_minor": 5}',
+        },
+    )
+    runner, keys, bundle, out = CliRunner(), tmp_path / "keys", tmp_path / "b", tmp_path / "e"
+    assert runner.invoke(main, ["keygen", "-o", str(keys), "--name", "pack"]).exit_code == 0
+    key, pub = str(keys / "pack.key"), str(keys / "pack.pub")
+    packed = runner.invoke(main, ["pack", str(delivery), "--key", key, "-o", str(bundle)])
+    assert packed.exit_code in (0, 1), packed.output
+    verified = runner.invoke(main, ["verify", str(bundle), "--pubkey", pub, "--out", str(out)])
+    assert verified.exit_code in (0, 1), verified.output
+    for form in ("md", "html", "json", "cyclonedx", "oscal"):
+        report = tmp_path / f"report.{form}"
+        done = runner.invoke(main, ["report", str(out), "-f", form, "-o", str(report)])
+        assert done.exit_code == 0, done.output
+    assert "\\ud800" in (tmp_path / "report.md").read_text(encoding="utf-8")

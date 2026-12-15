@@ -2,6 +2,11 @@
 
 UTF-8, keys sorted by code point, no insignificant whitespace, no floats. This is the subset of
 RFC 8785 (JCS) that our documents need; for documents without floats the output is identical.
+
+A lone surrogate (a string read from hostile JSON that escapes half of a surrogate pair) has no
+UTF-8 form. It is written as the same JSON escape it was read from, which reads back as the same
+string, so the bytes, and any digest or signature over them, are the same every time. Nothing
+untrusted can make encoding fail.
 """
 
 import hashlib
@@ -44,7 +49,7 @@ def canonical_bytes(data: JSON) -> bytes:
     _check(data, "$")
     return json.dumps(
         data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    ).encode("utf-8")
+    ).encode("utf-8", "backslashreplace")
 
 
 def sha256_digest(raw: bytes) -> str:
