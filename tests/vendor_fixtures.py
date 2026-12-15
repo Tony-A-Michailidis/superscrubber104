@@ -34,6 +34,10 @@ def _mpi(value: int) -> bytes:
     return struct.pack(">H", value.bit_length()) + value.to_bytes((value.bit_length() + 7) // 8)
 
 
+def _prefix(body: bytes) -> bytes:
+    return b"\x99" + struct.pack(">H", len(body)) + body
+
+
 def armor(kind: str, data: bytes) -> bytes:
     text = base64.b64encode(data).decode()
     lines = [text[i : i + 64] for i in range(0, len(text), 64)]
@@ -69,21 +73,93 @@ class PGPKey:
         body = self.body
         return hashlib.sha1(b"\x99" + struct.pack(">H", len(body)) + body).digest()  # noqa: S324
 
-    def public(self, *, armored: bool = True) -> bytes:
+    def public(
+        self,
+        *,
+        armored: bool = True,
+        self_signed: bool = True,
+        flags: int | None = 0x03,
+        lifetime: int | None = None,
+        revoked: int | None = None,
+        revoked_at: int = CREATED + 30,
+        subkeys: bytes = b"",
+    ) -> bytes:
+        """The key as a vendor publishes it: the primary key, a user id with its self-signature
+        (``flags``: certify and sign; ``lifetime``: seconds the key is valid for), an optional
+        revocation (its reason code, made at ``revoked_at``), then any ``subkeys`` packets from
+        :meth:`subkey`. Data signatures are made at ``CREATED + 60``."""
         data = packet(6, self.body)
+        own = _prefix(self.body)
+        if revoked is not None:
+            data += self.key_signature(0x20, [own], reason=revoked, created=revoked_at)
+        user_id = b"Example Vendor <vendor@example.org>"
+        data += packet(13, user_id)
+        if self_signed:
+            item = b"\xb4" + struct.pack(">I", len(user_id)) + user_id
+            data += self.key_signature(0x13, [own, item], flags=flags, lifetime=lifetime)
+        data += subkeys
         return armor("PUBLIC KEY BLOCK", data) if armored else data
+
+    def subkey(
+        self,
+        sub: "PGPKey",
+        *,
+        bound: bool = True,
+        back_signed: bool = True,
+        flags: int | None = 0x02,
+        lifetime: int | None = None,
+        revoked: int | None = None,
+    ) -> bytes:
+        """``sub`` as a subkey of this key: its packet, the binding this key makes (with ``sub``'s
+        back-signature in it), and an optional revocation of it."""
+        chunks = [_prefix(self.body), _prefix(sub.body)]
+        data = packet(14, sub.body)
+        if bound:
+            back = sub.key_signature(0x19, chunks)[6:] if back_signed else b""
+            data += self.key_signature(0x18, chunks, flags=flags, lifetime=lifetime, embedded=back)
+        if revoked is not None:
+            data += self.key_signature(0x28, chunks, reason=revoked, created=CREATED + 30)
+        return data
+
+    def key_signature(
+        self,
+        sig_type: int,
+        chunks: list[bytes],
+        *,
+        flags: int | None = None,
+        lifetime: int | None = None,
+        reason: int | None = None,
+        embedded: bytes = b"",
+        created: int = CREATED + 1,
+    ) -> bytes:
+        """A signature packet over a key, user id or subkey (``chunks``, already prefixed)."""
+        extra = b""
+        if lifetime is not None:
+            extra += bytes([5, 9]) + struct.pack(">I", lifetime)
+        if flags is not None:
+            extra += bytes([2, 27, flags])
+        if reason is not None:
+            extra += bytes([2, 29, reason])
+        if embedded:
+            extra += bytes([255]) + struct.pack(">I", len(embedded) + 1) + bytes([32]) + embedded
+        return self._signature(b"".join(chunks), sig_type, 8, created, extra)
 
     def sign(self, data: bytes, *, sig_type: int = 0x00, hash_algo: int = 8) -> bytes:
         """A binary signature packet over ``data``."""
+        signed = canonical_text(data) if sig_type == 0x01 else data
+        return self._signature(signed, sig_type, hash_algo, CREATED + 60)
+
+    def _signature(
+        self, signed: bytes, sig_type: int, hash_algo: int, created: int, extra: bytes = b""
+    ) -> bytes:
         algo = 1 if isinstance(self.private, rsa.RSAPrivateKey) else 27
         subpackets = (
-            bytes([5, 2]) + struct.pack(">I", CREATED + 60)
-            + bytes([22, 33, 4]) + self.fingerprint
+            bytes([5, 2]) + struct.pack(">I", created)
+            + bytes([22, 33, 4]) + self.fingerprint + extra
         )  # fmt: skip
         hashed = bytes([4, sig_type, algo, hash_algo]) + struct.pack(">H", len(subpackets))
         hashed += subpackets
         name, algorithm = _HASH[hash_algo]
-        signed = canonical_text(data) if sig_type == 0x01 else data
         digest = hashlib.new(name, signed + hashed + b"\x04\xff" + struct.pack(">I", len(hashed)))
         value = digest.digest()
         if isinstance(self.private, rsa.RSAPrivateKey):

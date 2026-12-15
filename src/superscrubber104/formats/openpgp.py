@@ -8,9 +8,13 @@ module reads public keys and signatures (armored or binary) and verifies:
 * binary and canonical-text signatures, detached or clear-signed;
 * hash algorithms SHA-224/256/384/512. SHA-1 and MD5 signatures are refused as too weak.
 
-The keys are whatever the policy pins (``trust.upstream``, ``type: gpg``); every key and subkey in a
-pinned file is trusted, since the file itself is pinned by hash. A signature from a key that is not
-in a pinned file is never verified against anything else.
+The keys are whatever the policy pins (``trust.upstream``, ``type: gpg``). A pinned file is read
+as its owner published it, as GnuPG reads it (RFC 9580 §10.1): a primary key counts only with a
+valid self-signature, a subkey only with a valid binding by its primary key (and, to sign, the
+subkey's own back-signature), and a key or subkey that its owner revoked, let expire or did not
+issue for signing vouches for nothing it signed then. So a subkey appended to a vendor's key file
+(keyservers once accepted any) is never trusted. A signature from a key that is not in a pinned
+file is never verified against anything else.
 """
 
 import base64
@@ -18,7 +22,7 @@ import hashlib
 import re
 import struct
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
@@ -33,6 +37,12 @@ _HASHES: dict[int, tuple[str, type[hashes.HashAlgorithm]]] = {
     11: ("sha224", hashes.SHA224),
 }
 _WEAK = {1: "MD5", 2: "SHA-1", 3: "RIPEMD-160"}
+# Self-signatures and bindings made with SHA-1 before this date are still read, as GnuPG does:
+# older vendor keys carry them. Data signatures with SHA-1 are refused whatever their date.
+_SHA1_KEY_SIGNATURES_UNTIL = datetime(2019, 1, 19, tzinfo=UTC)
+_SIGN_DATA = 0x02
+_SOFT_REVOCATIONS = {1: "superseded", 3: "retired"}
+_REVOCATION_REASONS = {0: "no reason given", 2: "compromised", **_SOFT_REVOCATIONS}
 _CURVES = {
     bytes.fromhex("2a8648ce3d030107"): ec.SECP256R1(),
     bytes.fromhex("2b81040022"): ec.SECP384R1(),
@@ -55,10 +65,32 @@ class PublicKey:
     key: Any  # cryptography public key
     created: datetime
     subkey: bool = False
+    primary: str | None = None  # a subkey's primary key
+    expires: datetime | None = None  # from the latest self-signature or binding (and the primary's)
+    revoked: datetime | None = None  # signatures from then on vouch for nothing
+    revocation: str | None = None  # why, as the owner's revocation says
+    unusable: str | None = None  # why this key vouches for nothing at all
 
     @property
     def key_id(self) -> str:
         return self.fingerprint[-16:]
+
+    def problem(self, signed: datetime | None) -> str | None:
+        """Why a signature this key made at ``signed`` is not to be trusted, or None."""
+        if self.unusable:
+            return self.unusable
+        name = f"key {self.fingerprint}"
+        if self.revoked is not None and (signed is None or signed >= self.revoked):
+            return f"{name} was revoked ({self.revocation})"
+        if signed is None:
+            if self.expires is not None or self.revoked is not None:
+                return "the signature has no signed creation time to judge the key's validity by"
+            return None
+        if signed < self.created:
+            return f"the signature is older than {name}"
+        if self.expires is not None and signed > self.expires:
+            return f"{name} had expired when the signature was made ({self.expires.date()})"
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +105,10 @@ class Signature:
     expires: datetime | None = None
     issuer_fingerprint: str | None = None
     issuer_key_id: str | None = None
+    key_lifetime: int | None = None  # seconds after the key's creation (self-signatures)
+    key_flags: int | None = None
+    revocation_code: int | None = None
+    embedded: tuple[bytes, ...] = ()  # embedded signatures (a subkey's back-signature)
 
     @property
     def issuer(self) -> str | None:
@@ -198,20 +234,180 @@ def _public_key(body: bytes, subkey: bool) -> PublicKey | None:
 
 
 def load_keys(data: bytes) -> list[PublicKey]:
-    """Every usable public key and subkey in a key file (armored or binary, one or more keys)."""
-    keys = []
+    """Every public key and subkey in a key file (armored or binary, one or more keys) whose
+    algorithm can sign, each with what its owner's signatures say about it: validity, revocation,
+    and why it vouches for nothing (``unusable``) when it is not bound or not for signing."""
+    keys: list[PublicKey] = []
     try:
         for _, block in dearmor(data):
+            certificate: list[tuple[int, bytes]] = []
             for tag, body in packets(block):
-                if tag in (6, 14):
-                    key = _public_key(body, subkey=tag == 14)
-                    if key is not None:
-                        keys.append(key)
+                if tag == 6 and certificate:
+                    keys += _certificate(certificate)
+                    certificate = []
+                if tag == 6 or certificate:
+                    certificate.append((tag, body))
+            if certificate:
+                keys += _certificate(certificate)
     except OpenPGPError:
         raise
     except (IndexError, struct.error, OverflowError, ValueError) as exc:
         raise OpenPGPError(f"truncated or malformed key data: {exc}") from exc
     return keys
+
+
+def _prefix(body: bytes) -> bytes:
+    return b"\x99" + struct.pack(">H", len(body)) + body
+
+
+def _signatures_in(group: list[tuple[int, bytes]]) -> list[Signature]:
+    found = []
+    for tag, body in group:
+        if tag == 2:
+            try:
+                found.append(parse_signature(body))
+            except OpenPGPError:
+                continue  # an unreadable self-signature proves nothing; others may
+    return found
+
+
+def _by(signature: Signature, key: PublicKey, chunks: list[bytes]) -> bool:
+    """Whether ``key`` made ``signature`` over a key or user id (``chunks``)."""
+    if signature.issuer and not key.fingerprint.endswith(signature.issuer):
+        return False
+    if signature.hash_algo in _HASHES:
+        name, algorithm = _HASHES[signature.hash_algo]
+    elif signature.hash_algo == 2 and (
+        signature.created is not None and signature.created < _SHA1_KEY_SIGNATURES_UNTIL
+    ):
+        name, algorithm = "sha1", hashes.SHA1
+    else:
+        return False
+    digest = _digest_with(name, signature, chunks)
+    return digest[:2] == signature.left16 and _check(signature, key, digest, algorithm)
+
+
+def _latest(signatures: list[Signature]) -> Signature | None:
+    epoch = datetime.fromtimestamp(0, UTC)
+    return max(signatures, key=lambda s: s.created or epoch, default=None)
+
+
+def _revocation(signatures: list[Signature]) -> tuple[datetime | None, str | None]:
+    """(from when, why) for the strongest of the owner's valid revocations, or (None, None). A
+    key superseded or retired vouches for what it signed before; any other revocation (no
+    reason, compromised, a reason not known here, an undated one) for nothing at all."""
+    if not signatures:
+        return None, None
+    for revocation in signatures:
+        code = revocation.revocation_code or 0
+        if code not in _SOFT_REVOCATIONS or revocation.created is None:
+            why = _REVOCATION_REASONS.get(code, f"reason {code}")
+            return datetime.min.replace(tzinfo=UTC), why
+    first = min(signatures, key=lambda s: s.created or datetime.min.replace(tzinfo=UTC))
+    assert first.created is not None  # noqa: S101 (checked above)
+    code = first.revocation_code or 0
+    return first.created, f"{_REVOCATION_REASONS[code]} on {first.created.date()}"
+
+
+def _expiry(key: PublicKey, signature: Signature | None) -> datetime | None:
+    if signature is None or not signature.key_lifetime:
+        return None
+    return datetime.fromtimestamp(key.created.timestamp() + signature.key_lifetime, UTC)
+
+
+def _earliest(*moments: datetime | None) -> datetime | None:
+    return min((m for m in moments if m is not None), default=None)
+
+
+def _certificate(packets_: list[tuple[int, bytes]]) -> list[PublicKey]:
+    """One transferable public key: the primary key, its user ids and subkeys, with the
+    signatures that follow each (RFC 9580 §10.1)."""
+    primary_body = packets_[0][1]
+    primary = _public_key(primary_body, subkey=False)
+    groups: list[tuple[int, bytes, list[tuple[int, bytes]]]] = [(6, primary_body, [])]
+    for tag, body in packets_[1:]:
+        if tag in (13, 14, 17):
+            groups.append((tag, body, []))
+        elif tag == 2:
+            groups[-1][2].append((tag, body))
+    keys: list[PublicKey] = []
+    if primary is not None:
+        own = _prefix(primary_body)
+        direct = _signatures_in(groups[0][2])
+        self_signatures = [s for s in direct if s.sig_type == 0x1F and _by(s, primary, [own])]
+        for tag, body, group in groups[1:]:
+            if tag in (13, 17):
+                marker = b"\xb4" if tag == 13 else b"\xd1"
+                item = marker + struct.pack(">I", len(body)) + body
+                self_signatures += [
+                    s for s in _signatures_in(group)
+                    if s.sig_type in (0x10, 0x11, 0x12, 0x13) and _by(s, primary, [own, item])
+                ]  # fmt: skip
+        revocations = [s for s in direct if s.sig_type == 0x20 and _by(s, primary, [own])]
+        latest = _latest(self_signatures)
+        revoked, why = _revocation(revocations)
+        unusable = None
+        if latest is None:
+            unusable = f"key {primary.fingerprint} carries no valid self-signature"
+        elif latest.key_flags is not None and not latest.key_flags & _SIGN_DATA:
+            unusable = f"key {primary.fingerprint} is not issued for signing data"
+        primary = replace(
+            primary, expires=_expiry(primary, latest), revoked=revoked, revocation=why,
+            unusable=unusable,
+        )  # fmt: skip
+        keys.append(primary)
+    for tag, body, group in groups[1:]:
+        if tag != 14:
+            continue
+        subkey = _public_key(body, subkey=True)
+        if subkey is None:
+            continue  # encryption-only or unsupported: never a signing key here
+        keys.append(_subkey(subkey, body, group, primary, primary_body))
+    return keys
+
+
+def _subkey(
+    subkey: PublicKey,
+    body: bytes,
+    group: list[tuple[int, bytes]],
+    primary: PublicKey | None,
+    primary_body: bytes,
+) -> PublicKey:
+    name = f"subkey {subkey.fingerprint}"
+    if primary is None:
+        return replace(subkey, unusable=f"{name}: its primary key cannot be read, so its binding "
+                       "cannot be checked")  # fmt: skip
+    chunks = [_prefix(primary_body), _prefix(body)]
+    signatures = _signatures_in(group)
+    bindings = [s for s in signatures if s.sig_type == 0x18 and _by(s, primary, chunks)]
+    revocations = [s for s in signatures if s.sig_type == 0x28 and _by(s, primary, chunks)]
+    binding = _latest(bindings)
+    revoked, why = _revocation(revocations)
+    if primary.revoked is not None and (revoked is None or primary.revoked < revoked):
+        revoked, why = primary.revoked, f"its primary key: {primary.revocation}"
+    unusable = primary.unusable and f"{name}: {primary.unusable}"
+    if binding is None:
+        unusable = f"{name} is not bound to key {primary.fingerprint} by a valid signature"
+    elif binding.key_flags is not None and not binding.key_flags & _SIGN_DATA:
+        unusable = unusable or f"{name} is not issued for signing data"
+    elif not any(_back_signed(raw, subkey, chunks) for raw in binding.embedded):
+        unusable = unusable or (
+            f"{name} has no valid back-signature, so it never agreed to sign for "
+            f"key {primary.fingerprint}"
+        )
+    return replace(
+        subkey, primary=primary.fingerprint,
+        expires=_earliest(_expiry(subkey, binding), primary.expires),
+        revoked=revoked, revocation=why, unusable=unusable,
+    )  # fmt: skip
+
+
+def _back_signed(raw: bytes, subkey: PublicKey, chunks: list[bytes]) -> bool:
+    try:
+        signature = parse_signature(raw)
+    except OpenPGPError:
+        return False
+    return signature.sig_type == 0x19 and _by(signature, subkey, chunks)
 
 
 def _subpackets(data: bytes) -> Iterator[tuple[int, bytes]]:
@@ -269,18 +465,27 @@ def _parse_signature(body: bytes) -> Signature:
             info["created"] = datetime.fromtimestamp(struct.unpack(">I", value)[0], UTC)
         elif kind == 3 and len(value) == 4:
             info["lifetime"] = struct.unpack(">I", value)[0]
+        elif kind == 9 and len(value) == 4:
+            info["key_lifetime"] = struct.unpack(">I", value)[0]
+        elif kind == 27 and value:
+            info["key_flags"] = value[0]
+        elif kind == 29 and value:
+            info["revocation_code"] = value[0]
     for kind, value in [*_subpackets(hashed[6:]), *_subpackets(unhashed)]:
         if kind == 16:
             info.setdefault("issuer_key_id", value.hex().upper())
         elif kind == 33:
             info.setdefault("issuer_fingerprint", value[1:].hex().upper())
+        elif kind == 32:  # itself a signature, so it proves itself wherever it is carried
+            info.setdefault("embedded", []).append(value)
     created = info.get("created")
     expires = None
     if created and info.get("lifetime"):
         expires = datetime.fromtimestamp(created.timestamp() + info["lifetime"], UTC)
     return Signature(
         sig_type, pub_algo, hash_algo, hashed, left16, values, created, expires,
-        info.get("issuer_fingerprint"), info.get("issuer_key_id"),
+        info.get("issuer_fingerprint"), info.get("issuer_key_id"), info.get("key_lifetime"),
+        info.get("key_flags"), info.get("revocation_code"), tuple(info.get("embedded", ())),
     )  # fmt: skip
 
 
@@ -333,12 +538,16 @@ def _digest(
     signature: Signature, chunks: Iterable[bytes]
 ) -> tuple[bytes, type[hashes.HashAlgorithm]]:
     name, algorithm = _HASHES[signature.hash_algo]
-    digest = hashlib.new(name)
+    return _digest_with(name, signature, chunks), algorithm
+
+
+def _digest_with(name: str, signature: Signature, chunks: Iterable[bytes]) -> bytes:
+    digest = hashlib.new(name, usedforsecurity=name != "sha1")
     for chunk in chunks:
         digest.update(chunk)
     digest.update(signature.hashed)
     digest.update(b"\x04\xff" + struct.pack(">I", len(signature.hashed)))
-    return digest.digest(), algorithm
+    return digest.digest()
 
 
 def _check(
@@ -406,12 +615,20 @@ def verify(
     digest, algorithm = _digest(signature, data)
     if digest[:2] != signature.left16:
         return Result(False, candidates[0], "the data does not match the signature", signature)
+    refused: Result | None = None
     for key in candidates:
         if _check(signature, key, digest, algorithm):
+            if problem := key.problem(signature.created):
+                # A key its owner never bound or issued for signing is not the owner's: untrusted.
+                # One the owner revoked or let expire is: what it signed then is not authentic.
+                refused = refused or Result(
+                    False, None if key.unusable else key, problem, signature
+                )
+                continue
             if at is not None and signature.expires is not None and at > signature.expires:
                 return Result(False, key, "the signature has expired", signature)
             return Result(True, key, signature=signature)
-    return Result(False, candidates[0], "the signature does not verify", signature)
+    return refused or Result(False, candidates[0], "the signature does not verify", signature)
 
 
 def verify_detached(

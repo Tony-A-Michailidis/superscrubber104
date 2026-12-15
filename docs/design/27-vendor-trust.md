@@ -16,7 +16,7 @@ trust:
       file: keys/RPM-GPG-KEY-AlmaLinux-9      # armored or binary, one or more keys
       sha256: "…"                               # the key file itself is pinned
       scope: ["package.rpm", "repo.dnf"]       # what this key may vouch for
-      fingerprints: ["…"]                       # optional: only these (sub)keys
+      fingerprints: ["…"]                       # optional: only these keys (and their bound subkeys)
       validity: {validUntil: 2032-01-01}        # optional; also `revoked: true`
 ```
 
@@ -36,6 +36,9 @@ A key is used only within its `scope` and its validity dates (`superscrubber104/
 `superscrubber104/formats/openpgp.py` reads and verifies OpenPGP (RFC 4880 / RFC 9580 v4) with `cryptography` only:
 
 * Keys: RSA, ECDSA (P-256/384/521), EdDSA (legacy algorithm 22 and Ed25519 algorithm 27), primary keys and subkeys. The fingerprint is computed, never trusted from the file.
+* A key file is read as its owner published it, as GnuPG reads it (RFC 9580 §10.1). A primary key counts only with a valid self-signature (on a user id, or a direct-key signature). A subkey counts only with a valid binding by its primary key and, to sign, its own back-signature (the embedded 0x19 signature) agreeing to sign for that primary key. So a subkey appended to a vendor's key file (keyservers once accepted any) is never trusted. A key or subkey whose latest self-signature or binding has key flags without "sign data" signs nothing; with no flags, the algorithm decides. Self-signatures and bindings made with SHA-1 before 2019-01-19 are still read, as GnuPG does; data signatures with SHA-1 are refused whatever their date.
+* The owner's own revocations count: a key revoked as superseded or retired vouches only for what it signed before the revocation; one revoked as compromised, for no reason, or for a reason not known here vouches for nothing. A subkey shares its primary key's revocation and expiry. A key's expiry (from its latest self-signature or binding) is judged at the signature's signed creation time. Revocations by a designated revoker (another key) are not checked: that key is rarely in the file.
+* A signature from a key its owner never bound or issued for signing is untrusted (`*.signature.untrusted`): it is not the owner's key. One from the owner's key after it was revoked or had expired is invalid (`*.signature.invalid`, final): what it signed then is not authentic. Checked on real keys and what they sign: AlmaLinux 9 (`repomd.xml`; its subkey is for encryption and is correctly not a signer), Debian 12, Ubuntu, Docker and HashiCorp (`InRelease`), and Fedora's keys.
 * Signatures: binary (type 0x00) and text (0x01, canonicalised to CRLF without trailing whitespace); detached, armored or binary; clear-signed documents (`InRelease`, Fedora-style `CHECKSUM`) with dash-escaping undone.
 * MD5, SHA-1 and RIPEMD-160 signatures are refused outright. Expired signatures fail.
 * A signature's creation time and lifetime are believed only from its **hashed** subpackets, which the signature covers. The unhashed area can be rewritten by anyone, so it is used only to find the issuer: a hint for choosing a key, which the verification then proves or not.

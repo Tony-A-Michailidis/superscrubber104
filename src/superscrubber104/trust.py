@@ -42,7 +42,8 @@ def gpg_keys(ctx: Context, scope: str) -> list[tuple[UpstreamKey, tuple[openpgp.
         keys = _load(key.file.path, key.file.sha256)
         if key.fingerprints:
             allowed = {f.replace(" ", "").upper() for f in key.fingerprints}
-            keys = tuple(k for k in keys if k.fingerprint in allowed)
+            # a pinned primary key brings the subkeys it bound; a pinned subkey only itself
+            keys = tuple(k for k in keys if k.fingerprint in allowed or k.primary in allowed)
         if keys:
             found.append((key, keys))
     return found
