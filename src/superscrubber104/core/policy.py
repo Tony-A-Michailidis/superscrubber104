@@ -87,6 +87,9 @@ class Signer:
     holder: str  # the person or system holding the key; quorums count distinct holders
     sources: tuple[str, ...] = ()  # networks this key may pack for; empty means any
     validity: Validity = field(default_factory=Validity)
+    # The key as loaded when the policy was read and checked against its pin and key id; the
+    # file is never read again, so swapping it afterwards changes nothing.
+    key: VerifyKey | None = field(default=None, compare=False, repr=False)
 
     def problem(self, role: KeyRole, today: date, source: str | None = None) -> str | None:
         """Why this key must not be relied on for ``role`` right now, or None if it may be."""
@@ -97,7 +100,10 @@ class Signer:
         return self.validity.problem(today)
 
     def load(self) -> VerifyKey:
-        return load_verify_key(self.public_key.path)
+        key = self.key or load_verify_key(self.public_key.path)
+        if key.key_id != self.key_id:
+            raise SigningError(f"{self.public_key.declared} is no longer the key {self.key_id}")
+        return key
 
 
 @dataclass(frozen=True, slots=True)
@@ -641,11 +647,11 @@ class _Parser:
             key_id = _key_id(s, "keyId")
             pinned = self._pinned(s, "publicKey")
             try:
-                actual = load_verify_key(pinned.path).key_id
+                loaded = load_verify_key(pinned.path)
             except SigningError as exc:
                 raise s.error(str(exc), "publicKey") from exc
-            if actual != key_id:
-                raise s.error(f"key file has key id {actual}, policy says {key_id}", "keyId")
+            if loaded.key_id != key_id:
+                raise s.error(f"key file has key id {loaded.key_id}, policy says {key_id}", "keyId")
             signers.append(
                 Signer(
                     key_id=key_id,
@@ -654,6 +660,7 @@ class _Parser:
                     holder=s.req_str("holder"),
                     sources=s.str_list("sources"),
                     validity=_validity(s),
+                    key=loaded,
                 )
             )
             s.done()

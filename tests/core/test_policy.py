@@ -124,6 +124,9 @@ def test_trust_section(tmp_path: Path) -> None:
     assert signer is not None
     assert signer.holder == "pack-holder"
     assert signer.load().key_id == key_id
+    # The key file swapped after the policy was read: the checked key stands, the swap is ignored.
+    (tmp_path / "keys" / "pack.pub").write_bytes(generate_key().verify_key.pem())
+    assert signer.load().key_id == key_id
     assert policy.signers_with_role(KeyRole.RECEIPT) == ()
     assert policy.upstream[0].type is UpstreamKeyType.GPG
     assert policy.required_trust("package.rpm") is TrustLevel.SIGNATURE
