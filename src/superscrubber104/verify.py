@@ -49,7 +49,7 @@ from superscrubber104.core.request import TransferRequest, parse_request
 from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
 from superscrubber104.handlers import default_handlers
-from superscrubber104.hashing import hash_stream
+from superscrubber104.hashing import CHUNK_SIZE, hash_stream
 from superscrubber104.ledger import Ledger, check_ledger_signer, receipt_keys
 from superscrubber104.scanners import announce_scanners, run_scanners, targets
 from superscrubber104.session import Session, utc_now
@@ -57,11 +57,23 @@ from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeIndex
 from superscrubber104.walker import FileView, Source, scan
 
+# The most chunks one file may be split into. The chunk size is the packer's, so it is trusted for
+# nothing: a manifest that splits a file finer than this is malformed, and a file on disk that has
+# grown past it is hashed in whole-sized chunks. Real bundles use 64 MiB chunks (4 TiB per file).
+MAX_CHUNKS = 1 << 16
+
 _CONTENT_RULES = (
     "integrity.hash.mismatch",
     "integrity.entry.missing",
     "integrity.entry.unexpected",
 )
+
+
+def _size_on_disk(location: Path) -> int:
+    try:
+        return location.stat().st_size
+    except OSError:
+        return 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +240,15 @@ class _Verifier:
                 self.manifest_digest = sha256_digest(contents[layout.MANIFEST])
             except (ValueError, Superscrubber104Error) as exc:
                 self._malformed(layout.MANIFEST, exc)
+            if self.manifest is not None:
+                limit = self.manifest.chunk_size * MAX_CHUNKS
+                if fine := next((e for e in self.manifest.entries if e.size > limit), None):
+                    self.manifest = None
+                    self._malformed(
+                        layout.MANIFEST,
+                        f"chunk size {limit // MAX_CHUNKS} splits {fine.path!r} into more than "
+                        f"{MAX_CHUNKS} chunks",
+                    )
         elif self.subjects and layout.MANIFEST not in self.subjects:
             self._malformed(layout.MANIFEST, "the statement does not cover a manifest")
         if layout.VOLUMES in contents:
@@ -302,8 +323,13 @@ class _Verifier:
             if entry.entry_type is EntryType.DIRECTORY:
                 continue
             meter = byte_meter(progress, "read", entry.path, entry.size, read_bytes - entry.size)
+            # A file that has grown past what the manifest records cannot match it; it is not
+            # split into more chunks than the recorded size allows.
+            chunk_size = self.manifest.chunk_size
+            if _size_on_disk(source.location) > chunk_size * MAX_CHUNKS:
+                chunk_size = max(chunk_size, CHUNK_SIZE)
             with source.location.open("rb") as stream:
-                actual = hash_stream(stream, chunk_size=self.manifest.chunk_size, on_bytes=meter)
+                actual = hash_stream(stream, chunk_size=chunk_size, on_bytes=meter)
             self.files[entry.path] = FileView(
                 ArtifactRef(entry.path), source.location, actual.size, actual.sha256, self.files.get
             )
@@ -313,7 +339,9 @@ class _Verifier:
             damaged = [
                 index
                 for index, expected in enumerate(entry.chunks)
-                if index >= len(actual.chunks) or actual.chunks[index] != expected
+                if chunk_size != self.manifest.chunk_size
+                or index >= len(actual.chunks)
+                or actual.chunks[index] != expected
             ]
             recorder.fail(
                 "integrity.hash.mismatch",

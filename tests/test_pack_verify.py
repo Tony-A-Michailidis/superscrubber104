@@ -1,6 +1,7 @@
 """End to end: pack on one side, verify on the other, and every way the two can disagree."""
 
 import base64
+import hashlib
 import json
 import shutil
 from dataclasses import replace
@@ -18,7 +19,16 @@ from superscrubber104.ledger import Ledger, receipt_keys
 from superscrubber104.pack import PackResult, pack
 from superscrubber104.session import EXIT_BLOCKED, EXIT_OK, EXIT_REFUSED, exit_code
 from superscrubber104.verify import VerifyResult, verify
-from tests.helpers import NOW, Site, disposition, failed, make_delivery, make_site, zip_bytes
+from tests.helpers import (
+    NOW,
+    Site,
+    disposition,
+    failed,
+    make_delivery,
+    make_site,
+    write_tree,
+    zip_bytes,
+)
 
 MIB = 2**20
 
@@ -557,4 +567,41 @@ def test_a_ledger_entry_signed_by_another_pinned_key_is_untrusted(
     result = do_verify(site, later.bundle, state=state, now=NOW + timedelta(hours=2))
     [broken] = [f for f in result.assessment.findings if f.rule == "integrity.ledger.broken"]
     assert "signed by untrusted key" in str(broken.detail["problems"])
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+
+
+def _resign(site: Site, bundle: Path, name: str, data: bytes) -> None:
+    """Replace a signed file and sign a statement over it with the trusted pack key."""
+    (bundle / name).write_bytes(data)
+    envelope = json.loads((bundle / layout.STATEMENT).read_bytes())
+    statement = json.loads(base64.b64decode(envelope["payload"]))
+    for subject in statement["subject"]:
+        if subject["name"] == name:
+            subject["digest"]["sha256"] = hashlib.sha256(data).hexdigest()
+    payload = json.dumps(statement).encode()
+    forged = sign_envelope(layout.STATEMENT_PAYLOAD_TYPE, payload, site.pack_key)
+    (bundle / layout.STATEMENT).write_bytes(json.dumps(forged.to_data()).encode())
+
+
+def test_a_manifest_cannot_split_a_file_into_too_many_chunks(site: Site, tmp_path: Path) -> None:
+    # A one-byte chunk size would make hashing take minutes and gigabytes per file.
+    delivery = write_tree(tmp_path / "d", {"big.bin": bytes(200_000)})
+    bundle = do_pack(site, delivery, tmp_path / "bundle").bundle
+    manifest = json.loads((bundle / layout.MANIFEST).read_bytes())
+    manifest["chunkSize"] = 1
+    _resign(site, bundle, layout.MANIFEST, json.dumps(manifest).encode())
+    result = do_verify(site, bundle)
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+    [malformed] = [f for f in result.assessment.findings if f.rule == "integrity.bundle.malformed"]
+    assert "more than 65536 chunks" in str(malformed.detail["error"])
+
+
+def test_a_file_grown_on_the_media_is_not_hashed_in_tiny_chunks(site: Site, tmp_path: Path) -> None:
+    delivery = write_tree(tmp_path / "d", {"small.bin": bytes(1000)})
+    bundle = do_pack(site, delivery, tmp_path / "bundle").bundle  # 64-byte chunks
+    (bundle / "payload" / "small.bin").write_bytes(bytes(5 << 20))
+    result = do_verify(site, bundle)
+    [mismatch] = [f for f in result.assessment.findings if f.rule == "integrity.hash.mismatch"]
+    assert mismatch.detail["actualSize"] == 5 << 20
+    assert mismatch.detail["damagedChunks"] == list(range(16))  # all of them, by its record
     assert result.assessment.summary.verdict is Verdict.REFUSED

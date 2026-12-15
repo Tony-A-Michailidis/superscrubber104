@@ -53,7 +53,7 @@ Nothing is believed because the packing side said so.
 |---|---|---|
 | 1. Statement | DSSE signature by a key pinned in *this* side's policy, with the `pack` role, valid today, not revoked, allowed for the bundle's source | `integrity.signature.invalid`, `integrity.signature.untrusted-key`, `integrity.bundle.malformed`, `trust.signer.unpinned` |
 | 2. Control files | Each signed file matches the statement byte for byte; nothing else is in the bundle root | `integrity.statement.subject-mismatch`, `integrity.entry.unexpected` |
-| 3. Payload | Every file is re-hashed and compared with the manifest, in both directions; damaged chunks are located | `integrity.hash.mismatch`, `integrity.entry.missing`, `integrity.entry.unexpected` |
+| 3. Payload | Every file is re-hashed and compared with the manifest, in both directions; damaged chunks are located. The chunk size is the packer's: a manifest that splits a file into more than 65,536 chunks is malformed, and a file that grew on the media is hashed in 64 MiB chunks | `integrity.hash.mismatch`, `integrity.entry.missing`, `integrity.entry.unexpected` |
 | 4. Inspection | Everything present is re-analysed with this side's handlers and limits | `archive.*`, `inventory.*`, `path.*`, `size.*` |
 | 5. Request | Conformance to the (signature-covered) transfer request | `request.*` |
 | 6. Custody | The log chains from a signed `packed` event for exactly this bundle | `integrity.custody.broken` |
