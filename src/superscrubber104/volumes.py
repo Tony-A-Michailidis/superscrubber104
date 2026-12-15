@@ -19,6 +19,8 @@ files in a scratch directory before checking them against the manifest.
 
 import hashlib
 import json
+import re
+import stat
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,14 +29,16 @@ from typing import BinaryIO
 from superscrubber104.core.canonical import canonical_bytes
 from superscrubber104.core.errors import ConfigError
 from superscrubber104.core.model import API_VERSION, EntryType
+from superscrubber104.core.paths import validate_bundle_path
 from superscrubber104.core.serde import from_data, to_data
 from superscrubber104.hashing import BLOCK, FileDigest, hash_stream
-from superscrubber104.walker import Source
+from superscrubber104.walker import Source, scan
 
 INDEX = "volumes.json"
 DIRECTORY = "volumes"
 VOLUME_FILE = "volume.json"
 MINIMUM_SIZE = 1 << 20
+_PART = re.compile(r"parts/[0-9]{6}\.part")
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,8 +200,35 @@ def write_index(bundle: Path, index: VolumeIndex) -> bytes:
     return data
 
 
+def check_piece(piece: Piece) -> None:
+    """Raise ValueError unless ``piece`` names a valid bundle path and is stored where a writer
+    puts it: ``payload/<its path>`` whole, or ``parts/NNNNNN.part``. The index is signed, but
+    by the packing side, which is trusted for nothing: its names never become other paths."""
+    validate_bundle_path(piece.path)
+    expected = (
+        piece.stored == f"payload/{piece.path}" if piece.whole else _PART.fullmatch(piece.stored)
+    )
+    if not expected:
+        raise ValueError(f"piece of {piece.path!r} is stored at {piece.stored!r}")
+
+
 def load_index(data: bytes) -> VolumeIndex:
-    return from_data(VolumeIndex, json.loads(data))
+    index = from_data(VolumeIndex, json.loads(data))
+    for volume in index.volumes:
+        for piece in volume.pieces:
+            check_piece(piece)
+    return index
+
+
+def _regular(directory: Path, location: Path) -> bool:
+    """Whether ``location`` is a regular file inside ``directory``: never a link to one, and
+    never reached through a linked folder. The media are untrusted; nothing on them is followed."""
+    try:
+        if not stat.S_ISREG(location.lstat().st_mode):
+            return False
+        return location.resolve().is_relative_to(directory.resolve())
+    except OSError:
+        return False
 
 
 def index_sha256(index: VolumeIndex) -> str:
@@ -254,7 +285,7 @@ def resolve(bundle: Path, index: VolumeIndex, extra: Iterable[Path], scratch: Pa
             if directory is None:
                 continue
             location = directory / piece.stored
-            if location.is_file():
+            if _regular(directory, location):
                 out.sources[piece.path] = Source(piece.path, True, location, EntryType.FILE)
     for path, pieces in split.items():
         pieces.sort(key=lambda vp: vp[1].offset)
@@ -265,7 +296,7 @@ def resolve(bundle: Path, index: VolumeIndex, extra: Iterable[Path], scratch: Pa
         with target.open("wb") as sink:
             for volume, piece in pieces:
                 location = located[volume.number] / piece.stored
-                if not location.is_file():
+                if not _regular(located[volume.number], location):
                     bad.append(
                         {"volume": volume.number, "piece": piece.stored, "problem": "missing"}
                     )
@@ -280,19 +311,21 @@ def resolve(bundle: Path, index: VolumeIndex, extra: Iterable[Path], scratch: Pa
             out.damaged[path] = bad
         out.sources[path] = Source(path, True, target, EntryType.FILE)
     for number, directory in located.items():
-        for item in _files(directory):
-            relative = item.relative_to(directory).as_posix()
-            if relative == VOLUME_FILE or relative in expected_files.get(number, set()):
+        for entry in _entries(directory):
+            listed = entry.path in expected_files.get(number, set())
+            if entry.path == VOLUME_FILE or (listed and entry.entry_type is EntryType.FILE):
                 continue
-            path = relative.removeprefix("payload/")
-            out.unexpected.append(Source(f"{path}", True, item, EntryType.FILE))
+            path = entry.path.removeprefix("payload/")
+            out.unexpected.append(Source(path, entry.safe, entry.location, entry.entry_type))
     return out
 
 
-def _files(directory: Path) -> Iterator[Path]:
-    for item in sorted(directory.rglob("*")):
-        if item.is_file() or item.is_symlink():
-            yield item
+def _entries(directory: Path) -> Iterator[Source]:
+    """Everything in a volume except its folders, as the walker sees it: a link is a link, never
+    followed, and a hostile name is escaped and marked unsafe."""
+    for entry in scan("", directory):
+        if entry.entry_type is not EntryType.DIRECTORY:
+            yield entry
 
 
 def check_volume(directory: Path) -> tuple[VolumeLabel, list[dict[str, object]]]:
@@ -304,16 +337,21 @@ def check_volume(directory: Path) -> tuple[VolumeLabel, list[dict[str, object]]]
     problems: list[dict[str, object]] = []
     listed = {p.stored for p in label.pieces}
     for piece in label.pieces:
+        try:
+            check_piece(piece)
+        except ValueError:
+            problems.append({"piece": piece.stored, "problem": "not a valid piece name"})
+            continue
         location = directory / piece.stored
-        if not location.is_file():
+        if not _regular(directory, location):
             problems.append({"piece": piece.stored, "problem": "missing"})
             continue
         with location.open("rb") as stream:
             digest = hash_stream(stream)
         if digest.sha256 != piece.sha256 or digest.size != piece.size:
             problems.append({"piece": piece.stored, "problem": "differs"})
-    for item in _files(directory):
-        relative = item.relative_to(directory).as_posix()
-        if relative != VOLUME_FILE and relative not in listed:
-            problems.append({"piece": relative, "problem": "not listed"})
+    for entry in _entries(directory):
+        regular = entry.entry_type is EntryType.FILE
+        if entry.path != VOLUME_FILE and (entry.path not in listed or not regular):
+            problems.append({"piece": entry.path, "problem": "not listed"})
     return label, problems

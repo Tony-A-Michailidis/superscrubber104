@@ -1,5 +1,6 @@
 """Multi-volume bundles, delta bundles and hard-linked payloads."""
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -9,7 +10,9 @@ from click.testing import CliRunner
 
 from superscrubber104 import bundle as layout
 from superscrubber104.cli import main
+from superscrubber104.core.canonical import canonical_bytes
 from superscrubber104.core.model import Result, Verdict
+from superscrubber104.core.signing import Envelope, sign_envelope
 from superscrubber104.pack import pack
 from superscrubber104.verify import verify
 from superscrubber104.volumes import check_volume, load_index
@@ -115,6 +118,65 @@ def test_volume_index_is_signed(tmp_path: Path, site: Site) -> None:
     (bundle / layout.VOLUMES).write_text(json.dumps(index))
     result = verify(bundle, policy=site.policy(), now=NOW)
     assert "integrity.statement.subject-mismatch" in _failed(result)
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+
+
+def _resign_index(bundle: Path, index: dict[str, object], site: Site) -> None:
+    """What a hostile packer can do: write any volume index and sign it with its real key."""
+    data = json.dumps(index).encode()
+    (bundle / layout.VOLUMES).write_bytes(data)
+    envelope = Envelope.from_data(json.loads((bundle / layout.STATEMENT).read_bytes()))
+    subjects, provenance = layout.parse_statement(envelope.payload)
+    subjects[layout.VOLUMES] = hashlib.sha256(data).hexdigest()
+    statement = layout.build_statement(subjects, provenance)
+    signed = sign_envelope(layout.STATEMENT_PAYLOAD_TYPE, statement, site.pack_key)
+    (bundle / layout.STATEMENT).write_bytes(canonical_bytes(signed.to_data()))
+
+
+@pytest.mark.parametrize("stored", ["../../../outside.txt", "/etc/hostname", "payload/other.md"])
+def test_a_signed_index_cannot_point_outside_its_volume(
+    tmp_path: Path, site: Site, stored: str
+) -> None:
+    bundle = _pack(site, _delivery(tmp_path / "d"), tmp_path / "bundle", volume_size=MIB).bundle
+    (tmp_path / "outside.txt").write_text("# docs\n")  # the very bytes the manifest expects
+    index = json.loads((bundle / layout.VOLUMES).read_bytes())
+    piece = next(p for v in index["volumes"] for p in v["pieces"] if p["path"] == "docs/README.md")
+    piece["stored"] = stored
+    _resign_index(bundle, index, site)
+    result = verify(bundle, policy=site.policy(), now=NOW)
+    malformed = [
+        f
+        for f in result.assessment.findings
+        if f.rule == "integrity.bundle.malformed" and f.detail.get("file") == layout.VOLUMES
+    ]
+    assert malformed and "stored at" in str(malformed[0].detail["error"])
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+    with pytest.raises(ValueError, match="stored at"):
+        load_index((bundle / layout.VOLUMES).read_bytes())
+
+
+def test_a_link_on_the_media_is_never_followed(tmp_path: Path, site: Site) -> None:
+    bundle = _pack(site, _delivery(tmp_path / "d"), tmp_path / "bundle", volume_size=MIB).bundle
+    readme = next((bundle / "volumes").glob("*/payload/docs/README.md"))
+    outside = tmp_path / "outside.md"
+    outside.write_text("# docs\n")  # identical content: followed, it would even pass
+    readme.unlink()
+    try:
+        readme.symlink_to(outside)
+    except OSError:
+        pytest.skip("cannot create symbolic links here")
+    _, problems = check_volume(readme.parents[2])
+    assert {"piece": "payload/docs/README.md", "problem": "missing"} in problems
+
+    result = verify(bundle, policy=site.policy(), now=NOW)
+    failed = _failed(result)
+    assert "docs/README.md" in failed["integrity.entry.missing"]
+    unexpected = [
+        f
+        for f in result.assessment.findings
+        if f.rule == "integrity.entry.unexpected" and f.subject.display == "docs/README.md"
+    ]
+    assert unexpected and unexpected[0].detail["type"] == "symlink"
     assert result.assessment.summary.verdict is Verdict.REFUSED
 
 
