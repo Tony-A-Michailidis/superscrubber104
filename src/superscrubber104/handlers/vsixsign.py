@@ -6,7 +6,10 @@ manifest is JSON: the package's size and SHA-256, and each entry's (keyed by its
 The CMS signature covers the manifest. A delivery carries the ``.sigzip`` beside the ``.vsix``.
 
 Checked here: the CMS signature over the manifest, to a certificate pinned for ``ide.vsix``; the
-package's size and digest against the manifest; every entry against the manifest. Checked on a
+package's size and digest against the manifest; every entry against the manifest. When the
+manifest gives no digest for the whole package, only the entries it lists and that match are
+signed: any other entry (or a name held twice) is reported as not covered, and the package gets no
+signature verification. Checked on a
 real extension from the Marketplace (redhat.vscode-yaml 1.15.0, signed by Microsoft's Visual
 Studio Marketplace certificate): it verifies, and its signer sent the signed attributes unsorted,
 which the CMS reader handles.
@@ -39,6 +42,7 @@ class Outcome:
     untrusted: str | None = None
     gaps: list[str] = field(default_factory=list)
     missing: str | None = None
+    uncovered: list[str] = field(default_factory=list)  # entries no signature covers
     details: dict[str, object] = field(default_factory=dict)
 
 
@@ -70,6 +74,9 @@ def verify_vsix(view: ArtifactView, ctx: Context) -> Outcome:
     except (*ARCHIVE_ERRORS, KeyError, TypeError) as exc:
         outcome.gaps.append(f"the .sigzip could not be read: {exc}"[:300])
         return outcome
+    if not isinstance(package, dict) or not isinstance(entries, dict):
+        outcome.gaps.append("the .sigzip's manifest is not in the expected form")
+        return outcome
     result = cms.verify(
         p7s, manifest, x509_certificates(ctx, "ide.vsix"), x509_certificates(ctx, "timestamp")
     )
@@ -88,12 +95,19 @@ def verify_vsix(view: ArtifactView, ctx: Context) -> Outcome:
     try:
         expected = base64.b64decode(package["digests"]["sha256"], validate=True).hex()
     except (KeyError, TypeError, binascii.Error):
-        outcome.gaps.append("the manifest gives no SHA-256 for the package")
         expected = None
-    if package.get("size") != view.size or (expected and view.sha256 != expected):
+    size = package.get("size")
+    if (isinstance(size, int) and size != view.size) or (expected and view.sha256 != expected):
         outcome.problems.append("the package does not match the manifest its signature covers")
+    whole = expected is not None  # matched (or a problem above): every byte is what was signed
+    if not whole:
+        outcome.gaps.append(
+            "the manifest gives no SHA-256 for the package: only the entries it lists are signed"
+        )
+    covered: set[str] = set()
     with view.open() as stream, zipfile.ZipFile(stream) as archive:
-        names = set(archive.namelist())
+        all_names = archive.namelist()
+        names = set(all_names)
         for key, entry in entries.items():
             try:
                 name = base64.b64decode(key, validate=True).decode("utf-8")
@@ -111,6 +125,15 @@ def verify_vsix(view: ArtifactView, ctx: Context) -> Outcome:
                     h.update(chunk)
             if h.digest() != digest:
                 outcome.problems.append(f"{name} does not match its signed digest")
+            else:
+                covered.add(name)
+    if not whole:
+        seen: set[str] = set()
+        for name in all_names:
+            twice = name in seen
+            seen.add(name)
+            if not name.endswith("/") and (twice or name not in covered):
+                outcome.uncovered.append(name)
     return outcome
 
 
@@ -147,6 +170,18 @@ def record(view: ArtifactView, ctx: Context, tool: ToolRef) -> tuple[Verificatio
         return ()
     ctx.recorder.passed("package.signature.invalid")
     record_time_gaps(ctx, subject, tool, outcome.details)
+    if outcome.uncovered:  # content the signature does not cover is not signed content
+        ctx.recorder.fail(
+            "package.signature.missing",
+            subject,
+            tool=tool,
+            detail={
+                "format": "vsix",
+                "what": "entries the signature does not cover",
+                "count": len(outcome.uncovered),
+                "entries": outcome.uncovered[:50],
+            },
+        )
     if outcome.anchor is None:
         ctx.recorder.fail(
             "package.signature.untrusted",
@@ -156,6 +191,8 @@ def record(view: ArtifactView, ctx: Context, tool: ToolRef) -> tuple[Verificatio
         )
         return ()
     ctx.recorder.passed("package.signature.untrusted")
+    if outcome.uncovered:
+        return ()
     return (
         Verification(
             "vsix-signature",

@@ -161,19 +161,31 @@ def test_no_trusted_time_is_a_recorded_gap(tmp_path: Path) -> None:
 # --- VS Code Marketplace signatures -------------------------------------------------------------
 
 
-def _vsix_and_sigzip(*, alter: bool = False) -> tuple[bytes, bytes]:
+def _vsix_and_sigzip(
+    *,
+    alter: bool = False,
+    drop: tuple[str, ...] = (),
+    unlisted: dict[str, bytes] | None = None,
+    package_as: object = None,
+) -> tuple[bytes, bytes]:
+    """A .vsix and its .sigzip. ``drop``: package fields the manifest leaves out (``size``,
+    ``digests``); ``unlisted``: entries in the package the manifest does not list;
+    ``package_as``: a malformed ``package`` value for the manifest."""
     out = io.BytesIO()
     entries = {"extension.vsixmanifest": b"<PackageManifest/>", "extension/package.json": b"{}"}
     with zipfile.ZipFile(out, "w") as vsix:
-        for name, data in entries.items():
+        for name, data in {**entries, **(unlisted or {})}.items():
             vsix.writestr(name, data)
     package = out.getvalue()
+    fields = {
+        "size": len(package),
+        "digests": {"sha256": base64.b64encode(hashlib.sha256(package).digest()).decode()},
+    }
     manifest = json.dumps(
         {
-            "package": {
-                "size": len(package),
-                "digests": {"sha256": base64.b64encode(hashlib.sha256(package).digest()).decode()},
-            },
+            "package": {k: v for k, v in fields.items() if k not in drop}
+            if package_as is None
+            else package_as,
             "entries": {
                 base64.b64encode(n.encode()).decode(): {
                     "size": len(d),
@@ -223,3 +235,47 @@ def test_an_altered_extension_and_a_missing_signature(tmp_path: Path) -> None:
     assert invalid.subject.display == "a/pub.ext-1.0.0.vsix"
     [missing] = found["package.signature.missing"]
     assert missing.subject.display == "b/pub.other-1.0.0.vsix"
+
+
+def _vsix_signature(result) -> dict[str, list]:  # type: ignore[no-untyped-def,type-arg]
+    return {k: v for k, v in findings_of(result).items() if k.startswith("package.signature")}
+
+
+def test_without_a_package_digest_only_the_listed_entries_are_signed(tmp_path: Path) -> None:
+    pins = _pins(tmp_path / "k", {"ide.vsix": AUTHOR[1]})
+    vsix, sigzip = _vsix_and_sigzip(drop=("digests",), unlisted={"extension/planted.js": b"x"})
+    files = {"a/pub.ext-1.0.0.vsix": vsix, "a/pub.ext-1.0.0.sigzip": sigzip}
+    result = inspect(write(tmp_path / "a", files), policy_yaml=pins)
+    found = _vsix_signature(result)
+    [missing] = found["package.signature.missing"]
+    assert missing.detail["entries"] == ["extension/planted.js"]
+    assert artifact(result, "a/pub.ext-1.0.0.vsix").verifications == ()
+
+    # every entry listed and matching: signed, with the gap said
+    vsix, sigzip = _vsix_and_sigzip(drop=("digests",))
+    files = {"b/pub.ext-1.0.0.vsix": vsix, "b/pub.ext-1.0.0.sigzip": sigzip}
+    result = inspect(write(tmp_path / "b", files), policy_yaml=pins)
+    [check] = artifact(result, "b/pub.ext-1.0.0.vsix").verifications
+    assert check.anchor == "ide.vsix"
+    [gap] = _vsix_signature(result)["package.signature.invalid"]
+    assert gap.result is Result.NOT_ASSESSED and "only the entries it lists" in str(
+        gap.not_assessed_reason
+    )
+
+
+def test_a_manifest_without_a_size_or_in_another_form_is_not_tampering(tmp_path: Path) -> None:
+    pins = _pins(tmp_path / "k", {"ide.vsix": AUTHOR[1]})
+    vsix, sigzip = _vsix_and_sigzip(drop=("size",))
+    files = {"a/pub.ext-1.0.0.vsix": vsix, "a/pub.ext-1.0.0.sigzip": sigzip}
+    result = inspect(write(tmp_path / "a", files), policy_yaml=pins)
+    assert _vsix_signature(result) == {}  # the digest covers every byte; the size adds nothing
+    assert artifact(result, "a/pub.ext-1.0.0.vsix").verifications
+
+    vsix, sigzip = _vsix_and_sigzip(package_as=["not", "an", "object"])
+    files = {"b/pub.ext-1.0.0.vsix": vsix, "b/pub.ext-1.0.0.sigzip": sigzip}
+    result = inspect(write(tmp_path / "b", files), policy_yaml=pins)
+    found = _vsix_signature(result)
+    assert all(f.result is Result.NOT_ASSESSED for fs in found.values() for f in fs)
+    assert "not in the expected form" in str(
+        found["package.signature.invalid"][0].not_assessed_reason
+    )
