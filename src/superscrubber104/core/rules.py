@@ -4,10 +4,11 @@ Every check is declared as a ``RuleSpec`` before it can produce findings, so no 
 a severity, a rationale and a control mapping, and the registry can be rendered straight into docs.
 """
 
+import itertools
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from superscrubber104.core.canonical import digest, jsonable
 from superscrubber104.core.controls import ControlCatalog, ControlMapping
@@ -105,6 +106,16 @@ def finding_digest(finding: Finding) -> str:
     )
 
 
+def _same(a: Finding, b: Finding) -> bool:
+    """Whether two findings say the same thing (the tool that said it aside)."""
+    return finding_digest(a) == finding_digest(b) and a.not_assessed_reason == b.not_assessed_reason
+
+
+def _repeat_id(first: str, again: int) -> str:
+    """The id of the ``again``-th different finding recorded under the id ``first``."""
+    return digest([first, again]).removeprefix("sha256:")[:16]
+
+
 class FindingFactory:
     """The only way checks create findings: looks up the rule and applies control overrides."""
 
@@ -165,8 +176,21 @@ class Recorder:
         self._passed: Counter[str] = Counter()
 
     def record(self, finding: Finding) -> Finding:
+        """Keep ``finding``. The same finding recorded again is kept once; a *different* finding
+        under an id already taken (one check reporting twice on one subject, say "not assessed"
+        for the part it could not read and "fail" for what it found) is kept under an id of its
+        own, the same on every run. Nothing is ever dropped."""
         self.factory.registry.get(finding.rule)
-        return self._findings.setdefault(finding.id, finding)
+        candidate = finding
+        for again in itertools.count(2):
+            existing = self._findings.get(candidate.id)
+            if existing is None:
+                self._findings[candidate.id] = candidate
+                return candidate
+            if _same(existing, candidate):
+                return existing
+            candidate = replace(finding, id=_repeat_id(finding.id, again))
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def fail(
         self,

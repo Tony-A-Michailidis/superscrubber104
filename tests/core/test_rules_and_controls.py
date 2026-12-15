@@ -113,6 +113,30 @@ def test_recorder_dedupes_and_orders(findings: FindingFactory) -> None:
     assert {c.rule for c in recorder.coverage()} == {r.id for r in RULES}
 
 
+def test_recorder_never_drops_a_different_finding_under_a_taken_id(
+    findings: FindingFactory,
+) -> None:
+    # One check on one file: "not assessed" for the part it could not read, then "fail" for what
+    # it found in the rest. Both are evidence; the fail must not vanish behind the first.
+    def run() -> list[tuple[str, Result]]:
+        recorder = Recorder(findings)
+        rule = "offline.telemetry.enabled"
+        recorder.not_assessed([rule], SUBJECT, tool=TOOL, reason="too large to read whole")
+        recorder.fail(rule, SUBJECT, tool=TOOL, detail={"what": "one"})
+        recorder.fail(rule, SUBJECT, tool=TOOL, detail={"what": "two"})
+        recorder.fail(rule, SUBJECT, tool=TOOL, detail={"what": "one"})  # the same again: once
+        return sorted((f.id, f.result) for f in recorder.findings)
+
+    kept = run()
+    assert sorted(result for _, result in kept) == [
+        Result.FAIL,
+        Result.FAIL,
+        Result.NOT_ASSESSED,
+    ]
+    assert len({finding_id for finding_id, _ in kept}) == 3
+    assert run() == kept  # the extra ids are the same on every run, so approvals still bind
+
+
 def test_control_overrides(registry: RuleRegistry, catalog: ControlCatalog) -> None:
     mapping = ControlMapping(catalog, [ControlOverride("offline.*", ("SC-7", "AC-4"))])
     factory = FindingFactory(registry, mapping)
