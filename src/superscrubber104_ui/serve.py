@@ -30,15 +30,25 @@ def check_host(host: str) -> str:
     return host
 
 
+def body_length(header: str | None) -> int | None:
+    """The body length a request declares, or None if it is not one this server will read: not
+    a whole number, negative (which would read until the client hung up), or over the limit."""
+    try:
+        length = int(header or 0)
+    except ValueError:
+        return None
+    return length if 0 <= length <= BODY_LIMIT else None
+
+
 def _handler(app: App) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = f"superscrubber104-ui/{__version__}"
         sys_version = ""
 
         def _serve(self) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > BODY_LIMIT:
-                self.send_error(413)
+            length = body_length(self.headers.get("Content-Length"))
+            if length is None:
+                self.send_error(400, "Content-Length must be a whole number up to the limit")
                 return
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}

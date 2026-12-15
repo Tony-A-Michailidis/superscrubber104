@@ -20,7 +20,7 @@ from superscrubber104.cli import main
 from superscrubber104.scanners import announce_scanners, default_scanners
 from superscrubber104_ui.app import App, Request
 from superscrubber104_ui.jobs import PASSPHRASE_VARIABLE, JobError, Jobs, read_events, summarise
-from superscrubber104_ui.serve import NotLoopback, check_host
+from superscrubber104_ui.serve import NotLoopback, body_length, check_host
 from tests.software_fixtures import write
 
 PORT = 8765
@@ -175,6 +175,13 @@ def test_the_api_needs_the_session_token(tmp_path: Path) -> None:
     wrong = app.handle(Request("GET", "/api/info", {**HOST, "x-session-token": "x" * 43}))
     assert wrong.status == 403
     assert _get(app, "/api/info").status == 200
+
+
+def test_a_body_length_is_read_only_if_whole_and_within_the_limit() -> None:
+    assert body_length(None) == 0 and body_length("") == 0 and body_length("120") == 120
+    assert body_length(str(1 << 20)) == 1 << 20
+    for bad in ("-1", "-999999", "12abc", "1e3", str((1 << 20) + 1)):
+        assert body_length(bad) is None, bad
 
 
 def test_a_drive_that_is_gone_does_not_break_the_page(
