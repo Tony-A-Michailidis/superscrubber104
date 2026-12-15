@@ -35,6 +35,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A pinned vendor key file, X.509 certificate, Sigstore trusted root, allowlist file or control catalogue was checked against its pin when the policy was read, then read from disk again each time it was used: a file swapped during a run would have been trusted under the pin. The bytes checked at load are now the only ones used.
 - A signed jar counted entries as signed that no pinned signature covered: a manifest section the signature file did not list (when it carries no whole-manifest digest), a manifest entry without a digest, an entry only a second, unpinned signer covered, and a name held twice. They are now `package.signature.missing`, and the jar gets no signature verification.
 - A VS Code Marketplace signature whose manifest gave no SHA-256 for the whole package still earned the extension a signature verification, though entries the manifest did not list were never checked; they are now `package.signature.missing`. A manifest without the package size was reported as tampering, and one whose `package` or `entries` was not an object stopped the handler; they are now a gap.
+- An OpenSSF model signature's files signed with an algorithm other than sha256 (model-signing's `blake2`) were never compared, and were then reported as unsigned. They are now hashed with the algorithm the signature names, so an altered file is caught; one signed with an algorithm this tool cannot compute is a recorded gap.
 
 ## [0.3.0] - 2026-12-11
 

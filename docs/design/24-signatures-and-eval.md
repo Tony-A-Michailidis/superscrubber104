@@ -33,7 +33,7 @@ trust:
     "model.*": signature
 ```
 
-Then every file the statement lists is compared, using the sha256 the walk already computed (nothing is hashed twice), with the digest it was signed with.
+Then every file the statement lists is compared with the digest it was signed with: by the sha256 the walk already computed (nothing is hashed twice), or, for a file signed with another algorithm (model-signing's `blake2`, sha384, sha512, ...), by hashing it again with that algorithm. A file signed with an algorithm this tool cannot compute (BLAKE3, say) is a gap: `model.signature.digest-mismatch` not assessed on it, and `model.signature.incomplete` lists it as `signedWithUnknownAlgorithm`, never as unsigned or as covered.
 
 | Rule | Severity | Class |
 |---|---|---|

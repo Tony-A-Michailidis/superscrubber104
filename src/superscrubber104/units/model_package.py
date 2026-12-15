@@ -724,12 +724,14 @@ class _Checks:
                 )
         ignored = {str(n) for n in _list(signature.get("ignored"))}
         own = _str(signature.get("signature"))
+        unchecked = {str(n) for n in _list(signature.get("unchecked"))}
         unsigned = sorted(
             name
             for c in p.claims
             if c.role != "signature"
             and c.artifact not in covered
             and (name := relative_to(c.artifact, p.root) or c.artifact.display) != own
+            and name not in unchecked
         )
         missing = [str(n) for n in _list(signature.get("missing"))]
         p.attributes["signature"] = {
@@ -738,12 +740,14 @@ class _Checks:
             "signer": signature.get("signer"),
             "signedFiles": len(covered),
         }
-        if unsigned or missing:
+        if unsigned or missing or unchecked:
             self.fail(
                 "model.signature.incomplete",
                 {
                     "unsigned": unsigned[:100],
                     "signedButMissing": missing[:100],
+                    # signed, but with a digest this tool cannot compute: not shown to be covered
+                    "signedWithUnknownAlgorithm": sorted(unchecked)[:100],
                     "ignoredBySigner": sorted(ignored & set(unsigned)),
                 },
             )

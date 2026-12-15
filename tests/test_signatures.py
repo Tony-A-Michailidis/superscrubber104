@@ -75,12 +75,22 @@ def _cert(
     return builder.sign(issuer_key, hashes.SHA256())
 
 
-def _statement(files: dict[str, bytes | str]) -> bytes:
-    resources = [
-        {"algorithm": "sha256", "name": name.removeprefix("model/"), "digest": hashlib.sha256(
-            data.encode() if isinstance(data, str) else data).hexdigest()}
-        for name, data in sorted(files.items())
-    ]  # fmt: skip
+def _statement(files: dict[str, bytes | str], algorithms: Mapping[str, str] | None = None) -> bytes:
+    """A model-signing statement over ``files``; ``algorithms``: file -> algorithm other than
+    sha256 (as model-signing names it), its digest computed with hashlib where it can be."""
+    resources = []
+    for name, data in sorted(files.items()):
+        raw = data.encode() if isinstance(data, str) else data
+        algorithm = (algorithms or {}).get(name, "sha256")
+        known = {"blake2": "blake2b"}.get(algorithm, algorithm)
+        digest = (
+            hashlib.new(known, raw).hexdigest()
+            if known in hashlib.algorithms_available
+            else "ab" * 32
+        )
+        resources.append(
+            {"algorithm": algorithm, "name": name.removeprefix("model/"), "digest": digest}
+        )
     return json.dumps(
         {
             "_type": "https://in-toto.io/Statement/v1",
@@ -326,3 +336,40 @@ def test_unpinned_signature_is_reported_not_trusted(tmp_path: Path) -> None:
     files["model/model.sig"] = _bundle(_statement(MODEL), _key(), {"publicKey": {"hint": "x"}})
     [finding] = _signature(inspect(write(tmp_path / "d", files)), "model.signature.untrusted")
     assert finding.detail["status"] == "unverifiable"
+
+
+def test_files_signed_with_other_algorithms_are_checked(tmp_path: Path) -> None:
+    key = _key()
+    policy = _policy([("publisher", "x509", _pem(key.public_key()), "")], tmp_path / "keys")
+    algorithms = {"model/model.safetensors": "blake2", "model/config.json": "sha512"}
+    files = dict(MODEL)
+    files["model/model.sig"] = _bundle(_statement(MODEL, algorithms), key, {"publicKey": {}})
+    result = inspect(write(tmp_path / "d", files), policy_yaml=policy)
+    assert not _signature(result, "model.signature.incomplete")
+    assert not _signature(result, "model.signature.digest-mismatch")
+    weights = next(a for a in result.analysis.artifacts if a.ref.path == "model/model.safetensors")
+    assert [v for v in weights.verifications if v.type == "model-signing"]
+
+    # the same statement over an altered weights file: caught with BLAKE2b, as with sha256
+    altered = dict(files)
+    weights_bytes = MODEL["model/model.safetensors"]
+    assert isinstance(weights_bytes, bytes)
+    altered["model/model.safetensors"] = weights_bytes + b"\0"
+    result = inspect(write(tmp_path / "e", altered), policy_yaml=policy)
+    [mismatch] = _signature(result, "model.signature.digest-mismatch")
+    assert mismatch.detail["algorithm"] == "blake2"
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+
+
+def test_a_file_signed_with_an_algorithm_that_cannot_be_computed_is_a_gap(tmp_path: Path) -> None:
+    key = _key()
+    policy = _policy([("publisher", "x509", _pem(key.public_key()), "")], tmp_path / "keys")
+    files = dict(MODEL)
+    statement = _statement(MODEL, {"model/model.safetensors": "blake3"})
+    files["model/model.sig"] = _bundle(statement, key, {"publicKey": {}})
+    result = inspect(write(tmp_path / "d", files), policy_yaml=policy)
+    [gap] = _signature(result, "model.signature.digest-mismatch")
+    assert gap.result is Result.NOT_ASSESSED and "blake3" in str(gap.not_assessed_reason)
+    [incomplete] = _signature(result, "model.signature.incomplete")
+    assert incomplete.detail["signedWithUnknownAlgorithm"] == ["model.safetensors"]
+    assert "model.safetensors" not in incomplete.detail["unsigned"]

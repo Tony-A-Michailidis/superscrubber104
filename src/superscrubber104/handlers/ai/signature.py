@@ -3,7 +3,9 @@
 The bundle is verified offline against what the policy pins under ``trust.upstream`` with a
 scope matching ``model.signature`` (a public key or CA certificate as ``type: x509``; a Sigstore
 trusted root with accepted identities as ``type: sigstore``). Then every file the signature
-lists is compared, by the sha256 the walk already computed, with the digest it was signed with.
+lists is compared with the digest it was signed with: by the sha256 the walk already computed, or
+by hashing the file again with the algorithm the signature names (sha384, sha512, blake2b, ...).
+A file signed with an algorithm this tool cannot compute is a recorded gap, never skipped.
 
 A signature that does not hold, or a file that differs from what was signed, is an authenticity
 failure and final. A signature that holds but not for anyone the policy trusts is a policy
@@ -11,6 +13,7 @@ matter. The verified files are reported to the model-package assembler, which re
 ``signature``-level verification on each and checks that nothing in the package went unsigned.
 """
 
+import hashlib
 from fnmatch import fnmatchcase
 
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
@@ -30,6 +33,22 @@ from superscrubber104.handlers.common import read_bytes
 
 _LIMIT = 16 << 20
 SCOPE = "model.signature"
+# model-signing writes "blake2" for BLAKE2b; anything else hashlib knows is taken by its own name
+_ALGORITHMS = {"blake2": "blake2b", "sha3-256": "sha3_256", "sha3-512": "sha3_512"}
+
+
+def _digest(target: ArtifactView, algorithm: str) -> str | None:
+    """The file's digest with ``algorithm``, or None when this tool cannot compute it."""
+    if algorithm == "sha256" and target.sha256 is not None:
+        return target.sha256
+    name = _ALGORITHMS.get(algorithm.lower(), algorithm.lower().replace("-", ""))
+    if name not in hashlib.algorithms_available or name.startswith("shake"):
+        return None
+    h = hashlib.new(name)
+    with target.open() as stream:
+        while chunk := stream.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _anchors(ctx: Context, kind: UpstreamKeyType, scope: str) -> list[UpstreamKey]:
@@ -112,21 +131,33 @@ class ModelSignatureHandler:
         covered: list[str] = []
         missing: list[str] = []
         mismatched: list[str] = []
+        unchecked: list[str] = []
         resources = bundle.resources()
         reachable = artifact.resolve(name_of(artifact.ref)) is not None
         for name, (algorithm, digest) in sorted(resources.items()):
             target = artifact.resolve(name)
             if target is None:
                 missing.append(name)
-            elif algorithm != "sha256" or target.sha256 is None:
-                continue
-            elif target.sha256 != digest:
+            elif (actual := _digest(target, algorithm)) is None:
+                unchecked.append(name)
+                recorder.not_assessed(
+                    ("model.signature.digest-mismatch",),
+                    Subject.of_artifact(target.ref),
+                    tool=TOOL,
+                    reason=f"signed with {algorithm[:40]}, which this tool cannot compute",
+                )
+            elif actual != digest.lower():
                 mismatched.append(name)
                 recorder.fail(
                     "model.signature.digest-mismatch",
                     Subject.of_artifact(target.ref),
                     tool=TOOL,
-                    detail={"file": name, "signed": digest, "actual": target.sha256},
+                    detail={
+                        "file": name,
+                        "algorithm": algorithm,
+                        "signed": digest,
+                        "actual": actual,
+                    },
                 )
             else:
                 covered.append(name)
@@ -146,6 +177,7 @@ class ModelSignatureHandler:
             "anchor": outcome.anchor,
             "covered": covered,
             "missing": missing if reachable else [],
+            "unchecked": unchecked,
             "ignored": bundle.ignored(),
             "signature": name_of(artifact.ref),
         }
