@@ -11,7 +11,7 @@ Two ways to know that the model on the high side is the model its publisher rele
 | Method | Bundle carries | Policy pins | Verified |
 |---|---|---|---|
 | key | a key hint | `type: x509`, a PEM public key | the DSSE signature with the pinned key (ECDSA P-256/384/521, Ed25519, RSA) |
-| certificate | a certificate chain | `type: x509`, the CA certificate | the chain to the CA, valid now; the signature with the leaf's key |
+| certificate | a certificate chain | `type: x509`, the CA certificate | the chain to the CA, valid now, every certificate between them a CA allowed to issue for code signing ([27](27-vendor-trust.md)); the signature with the leaf's key |
 | sigstore (keyless) | a Fulcio certificate and a Rekor log entry | `type: sigstore`, Sigstore's `trusted_root.json`, plus `identities` (certificate SAN globs) and optionally `issuers` (OIDC issuers) | the signature with the certificate's key; the log's signed entry timestamp with a Rekor key from the trusted root; that the log entry records this payload or signature; the chain to a Fulcio CA in the trusted root, valid at the logged time; the certificate's identity and issuer |
 
 ```yaml

@@ -41,6 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.x509.oid import ObjectIdentifier
 
 from superscrubber104.core.signing import pae
+from superscrubber104.formats import x509path
 
 _ISSUER_V2 = ObjectIdentifier("1.3.6.1.4.1.57264.1.8")  # DER UTF8String
 _ISSUER_V1 = ObjectIdentifier("1.3.6.1.4.1.57264.1.1")  # raw bytes (deprecated)
@@ -249,6 +250,18 @@ def _issued_by(child: x509.Certificate, parent: x509.Certificate) -> bool:
         return False
 
 
+def _path_problem(path: Sequence[x509.Certificate]) -> str | None:
+    """Why a chain (signer first, pinned certificate last) may not sign code, or None: the signer
+    issued for code signing, every certificate between it and the pinned one a certificate
+    authority allowed to issue the one below it. The pinned certificate is trusted as given."""
+    problem = x509path.purpose_problem(path[0], x509path.CODE_SIGNING)
+    below = 0
+    for issuer in path[1:-1]:
+        problem = problem or x509path.issuer_problem(issuer, below, x509path.CODE_SIGNING)
+        below += 0 if x509path.self_issued(issuer) else 1
+    return problem
+
+
 def _valid_at(cert: x509.Certificate, moment: datetime) -> bool:
     return cert.not_valid_before_utc <= moment <= cert.not_valid_after_utc
 
@@ -328,8 +341,12 @@ def verify_certificate(
     if not roots:
         return Outcome("unverifiable", "certificate", reasons=["the policy pins no CA certificate"])
     for name, root in roots:
-        path = chain + ([] if any(c == root for c in chain) else [root])
+        at = next((i for i, c in enumerate(chain) if c == root), None)
+        path = [*chain, root] if at is None else chain[: at + 1]
         if all(_issued_by(path[i], path[i + 1]) for i in range(len(path) - 1)):
+            problem = _path_problem(path)
+            if problem:
+                return Outcome("untrusted", "certificate", anchor=name, reasons=[problem])
             expired = [c.subject.rfc4514_string() for c in path if not _valid_at(c, now)]
             if expired:
                 return Outcome(

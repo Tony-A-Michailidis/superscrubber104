@@ -9,8 +9,10 @@ the DER itself, strictly and within bounds, and checks one signer:
 * the signature over the signed attributes, with the signer certificate's public key (RSA PKCS #1
   v1.5, DSA, ECDSA or Ed25519);
 * a chain from the signer certificate to a pinned anchor certificate, each link checked with
-  ``verify_directly_issued_by``. Validity is checked only at the signed ``signingTime``: a time
-  the signer did not sign is not trusted, and without one the dates are reported, not judged.
+  ``verify_directly_issued_by``, every issuer checked as a certificate authority allowed to
+  issue it, and the chain checked as issued for the purpose (``x509path``). Validity is
+  checked only at the signed ``signingTime``: a time the signer did not sign is not trusted,
+  and without one the dates are reported, not judged.
 
 Nothing here decides trust beyond that: the caller says which anchors are pinned for what.
 """
@@ -24,6 +26,9 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, padding, rsa
+from cryptography.x509.oid import ObjectIdentifier
+
+from superscrubber104.formats import x509path
 
 _MAX_DEPTH = 32
 
@@ -300,9 +305,11 @@ def verify(
     content: bytes | None,
     anchors: Sequence[tuple[str, x509.Certificate]],
     timestamp_anchors: Sequence[tuple[str, x509.Certificate]] | None = None,
+    purpose: ObjectIdentifier = x509path.CODE_SIGNING,
 ) -> Result:
     """Verify CMS SignedData ``data`` over ``content`` (detached), or over its own encapsulated
-    content when ``content`` is None, against the pinned ``anchors`` (name, certificate)."""
+    content when ``content`` is None, against the pinned ``anchors`` (name, certificate), with a
+    chain issued for ``purpose``."""
     try:
         signed = parse(data)
     except (CMSError, IndexError, ValueError) as exc:
@@ -312,7 +319,7 @@ def verify(
         return Result(False, "the signature carries no content and none was given")
     last = Result(False, "no signer could be verified")
     for signer in signed.signers:
-        result = _verify_signer(signed, signer, body, anchors, timestamp_anchors)
+        result = _verify_signer(signed, signer, body, anchors, timestamp_anchors, purpose)
         if result.valid:
             return result
         if result.signature_valid or not last.signature_valid:
@@ -326,6 +333,7 @@ def _verify_signer(
     body: bytes,
     anchors: Sequence[tuple[str, x509.Certificate]],
     timestamp_anchors: Sequence[tuple[str, x509.Certificate]] | None = None,
+    purpose: ObjectIdentifier = x509path.CODE_SIGNING,
 ) -> Result:
     cert = _certificate_for(signed, signer)
     if cert is None:
@@ -374,7 +382,7 @@ def _verify_signer(
             details["timestampProblem"] = stamp.reason
     if at is None:
         details["validity"] = "not checked: no signed or trusted time"
-    anchor, problem = _chain(cert, signed.certificates, anchors, at)
+    anchor, problem = _chain(cert, signed.certificates, anchors, at, purpose)
     if anchor is None:
         return Result(False, problem, subject, None, details, signature_valid=True)
     return Result(True, None, subject, anchor, details, signature_valid=True)
@@ -385,11 +393,17 @@ def _chain(
     pool: Sequence[x509.Certificate],
     anchors: Sequence[tuple[str, x509.Certificate]],
     at: datetime | None,
+    purpose: ObjectIdentifier,
 ) -> tuple[str | None, str]:
-    """(the anchor reached, why not): each link checked; validity only at a signed time."""
+    """(the anchor reached, why not): each link checked, each issuer a certificate authority
+    allowed to issue for ``purpose``; validity only at a signed time."""
     if not anchors:
         return None, "no certificate is pinned for this kind of signature"
+    problem = x509path.purpose_problem(cert, purpose)
+    if problem:
+        return None, problem
     current = cert
+    below = 0  # certificate authorities between the next issuer and the signer
     for _ in range(_MAX_DEPTH):
         if at is not None and not (
             current.not_valid_before_utc <= at <= current.not_valid_after_utc
@@ -410,6 +424,10 @@ def _chain(
             current.verify_directly_issued_by(issuer)
         except (ValueError, TypeError, InvalidSignature):
             return None, "a certificate in the chain is not signed by its issuer"
+        problem = x509path.issuer_problem(issuer, below, purpose)
+        if problem:
+            return None, problem
+        below += 0 if x509path.self_issued(issuer) else 1
         current = issuer
     return None, "the certificate chain is too long"
 
@@ -422,7 +440,7 @@ def verify_timestamp(
     """An RFC 3161 timestamp token over ``signature``: (its time, or None, and why). The token is
     itself CMS over a TSTInfo; its message imprint must be the digest of the signature value,
     and it must verify to a pinned timestamp authority."""
-    result = verify(token, None, anchors)
+    result = verify(token, None, anchors, purpose=x509path.TIME_STAMPING)
     if not result.valid:
         return None, result
     try:

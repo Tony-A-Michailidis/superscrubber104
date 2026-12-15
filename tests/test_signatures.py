@@ -197,6 +197,26 @@ def test_certificate_chain(tmp_path: Path) -> None:
     assert result.assessment.summary.verdict is Verdict.REFUSED
 
 
+def test_a_certificate_that_is_not_a_ca_cannot_issue_the_signer(tmp_path: Path) -> None:
+    # an end-entity certificate under the pinned root (a web server's, say) mints a signer
+    root_key, server_key, leaf_key = _key(), _key(), _key()
+    root = _cert("Example Root CA", root_key, ca=True)
+    server = _cert("www.example.org", server_key, ("Example Root CA", root_key))
+    leaf = _cert("model-publisher", leaf_key, ("www.example.org", server_key))
+    chain = [{"rawBytes": _der(leaf)}, {"rawBytes": _der(server)}]
+    files = dict(MODEL)
+    files["model/model.sig"] = _bundle(
+        _statement(MODEL), leaf_key, {"x509CertificateChain": {"certificates": chain}}
+    )
+    ca_pem = root.public_bytes(serialization.Encoding.PEM)
+    policy = _policy([("publisher-ca", "x509", ca_pem, "")], tmp_path / "keys")
+    result = inspect(write(tmp_path / "d", files), policy_yaml=policy)
+    [untrusted] = _signature(result, "model.signature.untrusted")
+    assert untrusted.detail["reasons"] == [
+        "CN=www.example.org is not a certificate authority, so it cannot issue certificates"
+    ]
+
+
 # --- sigstore keyless ---------------------------------------------------------------------------
 
 
