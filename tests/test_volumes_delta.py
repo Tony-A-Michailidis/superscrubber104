@@ -72,7 +72,13 @@ def test_multi_volume_round_trip(tmp_path: Path, site: Site) -> None:
         label, problems = check_volume(bundle / "volumes" / volume.name)
         assert label.number == volume.number and problems == []
 
-    result = verify(bundle, policy=site.policy(), now=NOW, state=tmp_path / "s1")
+    result = verify(
+        bundle,
+        policy=site.policy(),
+        now=NOW,
+        state=tmp_path / "s1",
+        receipt_signer=site.receipt_key,
+    )
     assert result.assessment.summary.verdict is Verdict.PASSED, _failed(result)
 
     # Each volume on its own medium, outside the bundle directory.
@@ -84,6 +90,7 @@ def test_multi_volume_round_trip(tmp_path: Path, site: Site) -> None:
         now=NOW,
         volume_dirs=[media / "0001", media],
         state=tmp_path / "s2",
+        receipt_signer=site.receipt_key,
     )
     assert result.assessment.summary.verdict is Verdict.PASSED, _failed(result)
 
@@ -247,7 +254,12 @@ def test_delta_on_an_unaccepted_base(tmp_path: Path, site: Site) -> None:
         delta_from=base,
     ).bundle
     result = verify(
-        delta, policy=site.policy(), now=NOW, state=tmp_path / "fresh-state", bases=[base]
+        delta,
+        policy=site.policy(),
+        now=NOW,
+        state=tmp_path / "fresh-state",
+        bases=[base],
+        receipt_signer=site.receipt_key,
     )
     assert "delta.base.unknown" in _failed(result)
 
@@ -259,7 +271,11 @@ def test_linked_payload_and_cli(tmp_path: Path, site: Site) -> None:
     assert linked.read_bytes() == BIG
     assert (
         verify(
-            bundle, policy=site.policy(), now=NOW, state=tmp_path / "state"
+            bundle,
+            policy=site.policy(),
+            now=NOW,
+            state=tmp_path / "state",
+            receipt_signer=site.receipt_key,
         ).assessment.summary.verdict
         is Verdict.PASSED
     )
@@ -282,7 +298,7 @@ def test_a_split_delta_and_its_split_base_never_share_joined_files(
     )
     assert first.assessment.summary.verdict is Verdict.PASSED, _failed(first)
     new = bytes(reversed(BIG))
-    small = {"app/n1.txt": "1\n", "app/n2.txt": "2\n", "app/n3.txt": "3\n"}
+    small: dict[str, bytes | str] = {"app/n1.txt": "1\n", "app/n2.txt": "2\n", "app/n3.txt": "3\n"}
     delivery = _delivery(tmp_path / "d2", **{name: new, **small})
     delta = _pack(site, delivery, tmp_path / "delta", volume_size=MIB, delta_from=base).bundle
 

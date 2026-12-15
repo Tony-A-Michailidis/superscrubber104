@@ -43,7 +43,7 @@ from superscrubber104.core.model import API_VERSION, Artifact, ArtifactRef, Unit
 from superscrubber104.core.policy import KeyRole, Policy
 from superscrubber104.core.signing import Signer, VerifyKey
 from superscrubber104.handlers.common import relative_to
-from superscrubber104.ledger import Ledger
+from superscrubber104.ledger import Ledger, check_ledger_signer, receipt_keys
 from superscrubber104.verify import Verified, verify
 
 EVENT_STAGE = "stage"
@@ -420,11 +420,9 @@ def stage(
     if not targets:
         raise ConfigError("give at least one --target")
     signed = bool(policy.signers_with_role(KeyRole.RECEIPT))
-    if signed and signer is None:
-        raise ConfigError("the policy pins a receipt key: give --key to sign the stage event")
+    check_ledger_signer(policy, signer, now.date())
     ledger = Ledger(state)
-    resolve = {s.key_id: s.load() for s in policy.signers}
-    problems = ledger.load(resolve.get, require_signed=signed)
+    problems = ledger.load(receipt_keys(policy), require_signed=signed)
     if problems:
         raise StageError(f"the ledger does not verify: {problems[0]}")
     accepted_digest, accepted_at, statements = _accepted_at(ledger, bundle)

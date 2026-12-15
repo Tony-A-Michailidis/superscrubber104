@@ -84,7 +84,7 @@ Points worth knowing:
 `--state DIR` holds:
 
 ```
-DIR/ledger.jsonl                      hash-chained log of receipts (signed if --key is given)
+DIR/ledger.jsonl                      hash-chained log of receipts (signed with --key, a receipt key)
 DIR/imports/<time>-<bundle id>/       assessment.verify.json, analysis.verify.json, request.yaml,
                                       receipt.dsse.json (or receipt.json); superscrubber104 report reads it
 ```

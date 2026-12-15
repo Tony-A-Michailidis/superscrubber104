@@ -61,7 +61,13 @@ def bundle(site: Site, tmp_path: Path) -> Path:
 def check(site: Site, bundle: Path, **policy: str) -> VerifyResult:
     # A fresh state folder each time: every check is this side's first sight of the bundle.
     state = site.root / f"state-{next(_STATES)}"
-    return verify(bundle, policy=site.policy(**policy), now=NOW + timedelta(hours=1), state=state)
+    return verify(
+        bundle,
+        policy=site.policy(**policy),
+        now=NOW + timedelta(hours=1),
+        state=state,
+        receipt_signer=site.receipt_key,
+    )
 
 
 _STATES = itertools.count()

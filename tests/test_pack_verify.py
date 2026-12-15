@@ -14,6 +14,7 @@ from superscrubber104.core.errors import ConfigError
 from superscrubber104.core.model import Disposition, Result, Verdict
 from superscrubber104.core.policy import ArchiveLimits, Limits, Policy
 from superscrubber104.core.signing import generate_key, sign_envelope
+from superscrubber104.ledger import Ledger, receipt_keys
 from superscrubber104.pack import PackResult, pack
 from superscrubber104.session import EXIT_BLOCKED, EXIT_OK, EXIT_REFUSED, exit_code
 from superscrubber104.verify import VerifyResult, verify
@@ -528,3 +529,32 @@ def test_a_signed_bundle_id_that_is_not_a_plain_identifier_is_refused(
     assert "integrity.bundle.malformed" in failed(result.assessment)
     assert result.receipt is None and result.outputs == ()
     assert sorted(p.name for p in (tmp_path / "high").iterdir()) == ["state"]
+
+
+@pytest.mark.parametrize("signer", ["none", "pack", "unpinned"])
+def test_only_a_pinned_receipt_key_may_write_the_ledger(
+    site: Site, bundle: Path, tmp_path: Path, signer: str
+) -> None:
+    # Refused before anything is written: a wrong entry would make every later import fail.
+    key = {"none": None, "pack": site.pack_key, "unpinned": generate_key()}[signer]
+    state = tmp_path / "state"
+    with pytest.raises(ConfigError, match=r"receipt key|cannot sign the ledger"):
+        verify(bundle, policy=site.policy(), state=state, receipt_signer=key, now=NOW)
+    assert not state.exists()
+
+
+def test_a_ledger_entry_signed_by_another_pinned_key_is_untrusted(
+    site: Site, bundle: Path, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    first = do_verify(site, bundle, state=state)
+    assert first.receipt is not None
+    ledger = Ledger(state)
+    ledger.load(receipt_keys(site.policy()), require_signed=True)
+    # The pack key is pinned, but for packing: in the ledger it vouches for nothing.
+    ledger.append(replace(first.receipt, bundle_id="forged"), now=NOW, signer=site.pack_key)
+    later = do_pack(site, make_delivery(tmp_path / "d2"), tmp_path / "b2")
+    result = do_verify(site, later.bundle, state=state, now=NOW + timedelta(hours=2))
+    [broken] = [f for f in result.assessment.findings if f.rule == "integrity.ledger.broken"]
+    assert "signed by untrusted key" in str(broken.detail["problems"])
+    assert result.assessment.summary.verdict is Verdict.REFUSED

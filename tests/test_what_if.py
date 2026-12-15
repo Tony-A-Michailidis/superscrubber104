@@ -52,7 +52,12 @@ def bundle(site: Site, tmp_path: Path) -> Path:
 def evidence(site: Site, bundle: Path, out: Path) -> Path:
     state = out.with_name(f"{out.name}-state")
     result = verify(
-        bundle, policy=site.policy(), out=out, state=state, now=NOW + timedelta(hours=1)
+        bundle,
+        policy=site.policy(),
+        out=out,
+        state=state,
+        receipt_signer=site.receipt_key,
+        now=NOW + timedelta(hours=1),
     )
     assert result.assessment.summary.verdict in (Verdict.BLOCKED, Verdict.PASSED)
     return out

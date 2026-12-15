@@ -50,7 +50,7 @@ from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import hash_stream
-from superscrubber104.ledger import Ledger
+from superscrubber104.ledger import Ledger, check_ledger_signer, receipt_keys
 from superscrubber104.scanners import announce_scanners, run_scanners, targets
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
@@ -468,7 +468,7 @@ class _Verifier:
     def history(self, ledger: Ledger | None, accepted: Collection[str]) -> None:
         if ledger is not None:
             signed = bool(self.policy.signers_with_role(KeyRole.RECEIPT))
-            problems = ledger.load(self.resolve, require_signed=signed)
+            problems = ledger.load(receipt_keys(self.policy), require_signed=signed)
             if problems:
                 self.recorder.fail(
                     "integrity.ledger.broken",
@@ -524,6 +524,8 @@ def verify(
     if pubkey is not None and policy.signers_with_role(KeyRole.PACK):
         raise ConfigError("the policy pins its own pack signers; --pubkey cannot add another")
     now = now or utc_now()
+    if state is not None:
+        check_ledger_signer(policy, receipt_signer, now.date())
     session = Session.start(policy, now, progress=progress)
     ledger = Ledger(state) if state is not None else None
 

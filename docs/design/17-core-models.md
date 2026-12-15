@@ -350,7 +350,7 @@ Every approval the verifier looked at is kept in the assessment as an `ApprovalR
 
 Edits and reordering are detectable. **Truncation of the tail is not**, so nothing may rely on the absence of a later event. Approvals are safe under that rule (removing one only makes the bundle fail); a "rejected" event would not be, which is why there is none.
 
-`verify()` reports structural damage separately from what is known about each event's signer. In the ledger, which this side writes, an unknown signer is a problem. In a custody log, which anyone handling the bundle may append to, an event from an unknown signer is not damage; it simply carries no weight.
+`verify()` reports structural damage separately from what is known about each event's signer. In the ledger, which this side writes, an unknown signer is a problem, and only a key pinned with the `receipt` role counts as known: a pack or approve key vouches for nothing there. `verify --state` and `stage` refuse up front (exit 2) to write an entry the ledger's own check would reject: unsigned when the policy pins a receipt key, or signed by any key that is not a pinned, valid receipt key. In a custody log, which anyone handling the bundle may append to, an event from an unknown signer is not damage; it simply carries no weight.
 
 ## 17.10 Interfaces
 

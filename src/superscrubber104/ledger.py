@@ -6,17 +6,52 @@ clock that has gone backwards, and policy or key changes between imports.
 """
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from superscrubber104.core import chainlog
-from superscrubber104.core.errors import Superscrubber104Error
+from superscrubber104.core.errors import ConfigError, Superscrubber104Error
 from superscrubber104.core.model import Receipt
+from superscrubber104.core.policy import KeyRole, Policy
 from superscrubber104.core.serde import format_timestamp, from_data, to_data
 from superscrubber104.core.signing import Signer, VerifyKey
 
 EVENT_RECEIPT = "receipt"
 EVENT_CLOCK = "clock-adjusted"
+
+
+def receipt_keys(policy: Policy) -> Callable[[str], VerifyKey | None]:
+    """The keys a ledger entry may be signed with: those the policy pins with the receipt role.
+    Any other key, a pack or approve key included, is untrusted in the ledger."""
+    pinned = {s.key_id: s for s in policy.signers_with_role(KeyRole.RECEIPT)}
+
+    def resolve(key_id: str) -> VerifyKey | None:
+        signer = pinned.get(key_id)
+        return signer.load() if signer is not None else None
+
+    return resolve
+
+
+def check_ledger_signer(policy: Policy, signer: Signer | None, today: date) -> None:
+    """Refuse, before anything is written, a ledger entry that would make the ledger fail its
+    own check: unsigned when the policy pins a receipt key, or signed by any other key."""
+    if not policy.signers_with_role(KeyRole.RECEIPT):
+        if signer is not None:
+            raise ConfigError(
+                "the policy pins no receipt key, so a signed ledger entry could never be "
+                "checked: pin this key with the receipt role, or leave out --key"
+            )
+        return
+    if signer is None:
+        raise ConfigError("the policy pins a receipt key: give --key to sign the ledger entry")
+    pinned = policy.signer(signer.key_id)
+    problem = (
+        "it is not pinned in this side's policy"
+        if pinned is None
+        else pinned.problem(KeyRole.RECEIPT, today)
+    )
+    if problem:
+        raise ConfigError(f"--key {signer.key_id} cannot sign the ledger: {problem}")
 
 
 class Ledger:

@@ -536,7 +536,13 @@ def test_pack_and_verify_rederive_model_packages(tmp_path: Path) -> None:
     assert [u["root"]["path"] for u in analysis["units"]] == ["models/tiny"]
 
     receiving = site.policy("licences: {allow: [Apache-2.0]}\n")
-    result = verify(packed.bundle, policy=receiving, now=NOW, state=tmp_path / "state")
+    result = verify(
+        packed.bundle,
+        policy=receiving,
+        now=NOW,
+        state=tmp_path / "state",
+        receipt_signer=site.receipt_key,
+    )
     assert result.assessment.summary.verdict is Verdict.PASSED, [
         (f.rule, f.subject.display) for f in result.assessment.findings if f.result is Result.FAIL
     ]
