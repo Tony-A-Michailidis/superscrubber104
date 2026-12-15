@@ -18,7 +18,7 @@ from superscrubber104.core.signing import generate_key, sign_envelope
 from superscrubber104.ledger import Ledger, receipt_keys
 from superscrubber104.pack import PackResult, pack
 from superscrubber104.session import EXIT_BLOCKED, EXIT_OK, EXIT_REFUSED, exit_code
-from superscrubber104.verify import VerifyResult, verify
+from superscrubber104.verify import Verified, VerifyResult, verify
 from tests.helpers import (
     NOW,
     Site,
@@ -605,3 +605,16 @@ def test_a_file_grown_on_the_media_is_not_hashed_in_tiny_chunks(site: Site, tmp_
     assert mismatch.detail["actualSize"] == 5 << 20
     assert mismatch.detail["damagedChunks"] == list(range(16))  # all of them, by its record
     assert result.assessment.summary.verdict is Verdict.REFUSED
+
+
+def test_the_evidence_keeps_the_request_that_was_checked(
+    site: Site, bundle: Path, tmp_path: Path
+) -> None:
+    signed = (bundle / layout.REQUEST).read_bytes()
+
+    def swap(_verified: Verified) -> None:  # after verification, before the evidence is written
+        (bundle / layout.REQUEST).write_text("tampered: true\n", encoding="utf-8")
+
+    out = tmp_path / "evidence"
+    verify(bundle, policy=site.policy(), out=out, now=NOW + timedelta(hours=1), use=swap)
+    assert (out / layout.REQUEST).read_bytes() == signed

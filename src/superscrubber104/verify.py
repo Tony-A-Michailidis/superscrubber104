@@ -114,6 +114,7 @@ class _Verifier:
         self.manifest: Manifest | None = None
         self.manifest_digest: str | None = None
         self.request: TransferRequest | None = None
+        self.request_bytes: bytes | None = None  # exactly the bytes checked against the statement
         self.files: dict[str, FileView] = {}
         self.packers: list[str] = []  # trusted keys that signed the statement
         self.custody_check: chainlog.ChainCheck | None = None
@@ -259,6 +260,7 @@ class _Verifier:
         if layout.REQUEST in contents:
             try:
                 self.request = parse_request(contents[layout.REQUEST], layout.REQUEST)
+                self.request_bytes = contents[layout.REQUEST]
             except Superscrubber104Error as exc:
                 self._malformed(layout.REQUEST, exc)
 
@@ -624,9 +626,9 @@ def verify(
         if verifier.analysis is not None:  # re-derived here; what reports on this import read
             outputs.append(out / "analysis.verify.json")
             outputs[-1].write_bytes(layout.encode(verifier.analysis))
-        if verifier.request is not None and (bundle / layout.REQUEST).is_file():
+        if verifier.request_bytes is not None:  # never read again from the bundle
             outputs.append(out / layout.REQUEST)
-            outputs[-1].write_bytes((bundle / layout.REQUEST).read_bytes())
+            outputs[-1].write_bytes(verifier.request_bytes)
         if receipt is not None:
             payload = layout.encode(receipt)
             if receipt_signer is not None:

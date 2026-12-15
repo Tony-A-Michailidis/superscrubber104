@@ -29,6 +29,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - The ledger accepted entries signed by any pinned key, a pack key included, so the receipt role protected nothing; and `verify --state` without `--key` (when the policy pins a receipt key), or with an unpinned key, wrote an entry that made every later import fail as "ledger broken". Only a pinned receipt key may sign the ledger now, and verify and stage refuse up front (exit 2) to write an entry that would not pass.
 - A lone surrogate (JSON may escape half of a surrogate pair) in a delivered `package.json`, lock file, model config or notebook, or in a line added to the custody log, stopped pack or verify with an internal error and no evidence. Canonical JSON now writes such a character as the escape it was read from (the same bytes every time), and the console and every report escape what they cannot encode.
 - A signed manifest could set a chunk size of one byte, making verify take about 22 seconds and 485 MiB per 4 MiB of payload. A manifest that splits a file into more than 65,536 chunks is now malformed, and a file that grew on the media is hashed in 64 MiB chunks.
+- Verify copied `request.yaml` into the evidence by reading it from the bundle again, after it had been checked against the signature; a file swapped in between would have been kept as the request. The bytes that were checked are written.
 
 ## [0.3.0] - 2026-12-11
 
