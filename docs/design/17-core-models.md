@@ -320,7 +320,7 @@ Every approval the verifier looked at is kept in the assessment as an `ApprovalR
 **Policy hygiene**
 
 - Unknown keys are errors (a typo such as `dispositon: block` must not silently weaken a policy). So are duplicate keys, which plain YAML loaders resolve silently.
-- Referenced files resolve relative to the policy file and must be pinned by sha256. The policy digest covers the policy bytes and every pinned file, so swapping a key file changes it.
+- Referenced files resolve relative to the policy file and must be pinned by sha256. The policy digest covers the policy bytes and every pinned file, so swapping a key file changes it. Each is read once, when the policy is loaded: the bytes checked against the pin are the ones every later use reads (keys, allowlists, the control catalogue, Sigstore trusted roots), so a file swapped during a run changes nothing.
 - A signer's `keyId` must match its key file.
 - Hashes must be quoted (YAML reads an all-digit hash as a number).
 - A waiver names exactly one rule, must expire, and needs an exact subject unless `sha256` pins it to content.

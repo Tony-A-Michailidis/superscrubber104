@@ -32,7 +32,6 @@ from superscrubber104.core.yamlio import Reader, load_yaml_file
 KEY_ID = re.compile(r"^[a-z0-9]+:[0-9a-f]{64}$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
-_HASH_CHUNK = 1 << 20
 
 
 class KeyRole(StrEnum):
@@ -67,6 +66,9 @@ class PinnedFile:
     declared: str  # path as written in the policy
     path: Path  # resolved against the policy's directory
     sha256: str
+    # The bytes checked against the pin when the policy was read. Every use reads these, never
+    # the file again, so a file swapped afterwards changes nothing.
+    data: bytes = field(default=b"", compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +111,7 @@ class Signer:
         return self.validity.problem(today)
 
     def load(self) -> VerifyKey:
-        key = self.key or load_verify_key(self.public_key.path)
+        key = self.key or load_verify_key(self.public_key.data)
         if key.key_id != self.key_id:
             raise SigningError(f"{self.public_key.declared} is no longer the key {self.key_id}")
         return key
@@ -387,7 +389,7 @@ class Policy:
     def catalog(self) -> ControlCatalog:
         if self.control_catalog is None:
             return ControlCatalog.builtin(self.control_framework)
-        text = self.control_catalog.path.read_text(encoding="utf-8")
+        text = self.control_catalog.data.decode("utf-8")
         return ControlCatalog.parse(text, source=self.control_catalog.declared)
 
     def signer(self, key_id: str) -> Signer | None:
@@ -577,15 +579,16 @@ class _Parser:
         assert expected is not None  # noqa: S101
         path = (self.base / declared).resolve()
         try:
-            actual = _hash_file(path)
+            data = path.read_bytes()
         except OSError as exc:
             raise section.error(f"cannot read pinned file: {exc}", key) from exc
+        actual = hashlib.sha256(data).hexdigest()
         if actual != expected:
             raise section.error(
                 f"pinned file {declared!r} has sha256 {actual}, policy expects {expected}", key
             )
         self.pinned[declared] = "sha256:" + actual
-        return PinnedFile(declared, path, actual)
+        return PinnedFile(declared, path, actual, data)
 
     def _identity(self, section: Reader | None) -> Identity | None:
         if section is None:
@@ -670,7 +673,7 @@ class _Parser:
             key_id = _key_id(s, "keyId")
             pinned = self._pinned(s, "publicKey")
             try:
-                loaded = load_verify_key(pinned.path)
+                loaded = load_verify_key(pinned.data)
             except SigningError as exc:
                 raise s.error(str(exc), "publicKey") from exc
             if loaded.key_id != key_id:
@@ -858,14 +861,6 @@ class _Parser:
 
 
 # --- Helpers ------------------------------------------------------------------------------------
-
-
-def _hash_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(_HASH_CHUNK):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _sha256_field(section: Reader, key: str, *, required: bool) -> str | None:

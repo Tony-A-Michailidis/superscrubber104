@@ -455,3 +455,56 @@ def test_a_signature_that_cannot_be_read_beside_a_good_one_is_a_gap(tmp_path: Pa
         and f.subject.display == "pub/tool.sh.asc"
     ]
     assert gaps and "could not be read" in str(gaps[0].not_assessed_reason)
+
+
+def test_a_pinned_file_swapped_after_the_policy_is_read_changes_nothing(tmp_path: Path) -> None:
+    # The policy checked these files against their pins; the run must use exactly those bytes,
+    # not whatever is on disk later (a key file swapped for another vendor's, an allowlist grown).
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives.serialization import Encoding
+
+    from superscrubber104.checks.allowlists import _entries
+    from superscrubber104.model_inspect import inspect_paths
+    from superscrubber104.trust import x509_certificates
+    from tests.cms_fixtures import certificate
+    from tests.helpers import NOW
+    from tests.models_helpers import make_policy
+
+    _, cert = certificate("Example Publisher CA")
+    pem = cert.public_bytes(Encoding.PEM)
+    keys = tmp_path / "k"
+    yaml = _policy(keys, ("publisher", ED, "file.signed"))
+    (keys / "ca.pem").write_bytes(pem)
+    allow = b"tinylib==1.0.0\n"
+    (keys / "allow.txt").write_bytes(allow)
+    yaml += (
+        f"    - name: ca\n      type: x509\n      file: {(keys / 'ca.pem').as_posix()}\n"
+        f'      sha256: "{hashlib.sha256(pem).hexdigest()}"\n      scope: ["package.jar"]\n'
+        "allowlists:\n  python:\n    mode: enforce\n"
+        f"    file: {(keys / 'allow.txt').as_posix()}\n"
+        f'    sha256: "{hashlib.sha256(allow).hexdigest()}"\n'
+    )
+    policy = make_policy(tmp_path / "p", yaml)
+    (keys / "publisher.asc").write_bytes(RSA.public())
+    (keys / "ca.pem").unlink()
+    (keys / "allow.txt").write_bytes(b"tinylib==1.0.0\nanything\n")
+
+    ctx = SimpleNamespace(policy=policy, now=NOW)
+    assert [c for _, c in x509_certificates(ctx, "package.jar")] == [cert]  # type: ignore[arg-type]
+    assert _entries(ctx, "python") == (["tinylib==1.0.0"], policy.allowlists["python"].mode)  # type: ignore[arg-type]
+
+    tool = b"#!/bin/sh\necho tool\n"
+    files = {
+        "pinned/tool.sh": tool,
+        "pinned/tool.sh.asc": ED.detached(tool),
+        "swapped/tool.sh": tool,
+        "swapped/tool.sh.asc": RSA.detached(tool),
+    }
+    result = inspect_paths(
+        [write(tmp_path / "d", files)], policy=policy, now=NOW, run_plugins=False
+    )
+    [check] = artifact(result, "pinned/tool.sh").verifications
+    assert check.anchor == "publisher"
+    [untrusted] = findings_of(result)["upstream.signature.untrusted"]
+    assert untrusted.subject.display == "swapped/tool.sh.asc"

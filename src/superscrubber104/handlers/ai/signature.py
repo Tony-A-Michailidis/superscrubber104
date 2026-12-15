@@ -49,13 +49,11 @@ def verify_bundle(
     """Verify a Sigstore bundle against what the policy pins for ``scope``."""
     if bundle.method == "sigstore":
         roots = [
-            (k.name, k.file.path.read_bytes(), k.identities, k.issuers)
+            (k.name, k.file.data, k.identities, k.issuers)
             for k in _anchors(ctx, UpstreamKeyType.SIGSTORE, scope)
         ]
         return verify_sigstore(bundle, roots)
-    pinned = [
-        (k.name, k.file.path.read_bytes()) for k in _anchors(ctx, UpstreamKeyType.X509, scope)
-    ]
+    pinned = [(k.name, k.file.data) for k in _anchors(ctx, UpstreamKeyType.X509, scope)]
     if bundle.method == "certificate":
         return verify_certificate(bundle, pinned, ctx.now)
     return verify_key(bundle, pinned, what)

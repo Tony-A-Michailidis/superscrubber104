@@ -22,7 +22,7 @@ def _entries(ctx: Context, ecosystem: str) -> tuple[list[str], AllowlistMode] | 
         return None
     entries = [e for e in allowlist.entries if isinstance(e, str)]
     if allowlist.file is not None:
-        text = allowlist.file.path.read_text(encoding="utf-8")
+        text = allowlist.file.data.decode("utf-8")
         entries += [line.split("#", 1)[0].strip() for line in text.splitlines()]
     return [e for e in entries if e], allowlist.mode
 

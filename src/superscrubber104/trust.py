@@ -10,7 +10,6 @@ import re
 from collections.abc import Iterable, Mapping
 from fnmatch import fnmatchcase
 from functools import lru_cache
-from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
@@ -22,11 +21,11 @@ from superscrubber104.formats import openpgp
 
 
 @lru_cache(maxsize=64)
-def _load(path: Path, sha256: str) -> tuple[openpgp.PublicKey, ...]:
-    # The policy loader has already checked the file against its pin; the hash keys the cache.
+def _load(data: bytes) -> tuple[openpgp.PublicKey, ...]:
+    # The bytes the policy loader checked against the pin: the file is never read again.
     try:
-        return tuple(openpgp.load_keys(path.read_bytes()))
-    except (OSError, openpgp.OpenPGPError):
+        return tuple(openpgp.load_keys(data))
+    except openpgp.OpenPGPError:
         return ()
 
 
@@ -39,7 +38,7 @@ def gpg_keys(ctx: Context, scope: str) -> list[tuple[UpstreamKey, tuple[openpgp.
             continue
         if not any(fnmatchcase(scope, pattern) for pattern in key.scope):
             continue
-        keys = _load(key.file.path, key.file.sha256)
+        keys = _load(key.file.data)
         if key.fingerprints:
             allowed = {f.replace(" ", "").upper() for f in key.fingerprints}
             # a pinned primary key brings the subkeys it bound; a pinned subkey only itself
@@ -72,7 +71,7 @@ def x509_keys(ctx: Context, scope: str) -> list[tuple[str, object]]:
             continue
         if not any(fnmatchcase(scope, pattern) for pattern in key.scope):
             continue
-        data = key.file.path.read_bytes()
+        data = key.file.data
         for block in re.findall(rb"-----BEGIN [A-Z ]+-----.+?-----END [A-Z ]+-----", data, re.S):
             try:
                 if b"CERTIFICATE" in block[:40]:
@@ -94,7 +93,7 @@ def x509_certificates(ctx: Context, scope: str) -> list[tuple[str, x509.Certific
             continue
         if not any(fnmatchcase(scope, pattern) for pattern in key.scope):
             continue
-        data = key.file.path.read_bytes()
+        data = key.file.data
         for block in re.findall(
             rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", data, re.S
         ):
