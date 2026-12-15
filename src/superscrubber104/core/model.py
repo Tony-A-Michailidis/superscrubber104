@@ -25,6 +25,8 @@ from superscrubber104.core.paths import validate_bundle_path
 API_VERSION = "superscrubber104/v1alpha1"
 UNCLASSIFIED = "unclassified"
 
+# A bundle id: up to 64 characters, starting with a letter or digit.
+BUNDLE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 DIGEST = re.compile(r"^(sha256|sha384|sha512):[0-9a-f]{64,128}$")
 _HEX = re.compile(r"^[0-9a-f]+$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -343,6 +345,12 @@ class Provenance:
 
     def __post_init__(self) -> None:
         _require_digest(self.policy_digest, "policy_digest")
+        # Signed by the packer, who is trusted for nothing: the id names folders on the
+        # receiving side, so it is a plain identifier, never a path or a device name.
+        if not BUNDLE_ID.fullmatch(self.bundle_id):
+            raise ValueError(
+                f"bundle_id must be up to 64 letters, digits, '_' or '-', got {self.bundle_id!r}"
+            )
 
 
 @dataclass(frozen=True, slots=True)

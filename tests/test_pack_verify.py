@@ -13,7 +13,7 @@ from superscrubber104 import bundle as layout
 from superscrubber104.core.errors import ConfigError
 from superscrubber104.core.model import Disposition, Result, Verdict
 from superscrubber104.core.policy import ArchiveLimits, Limits, Policy
-from superscrubber104.core.signing import generate_key
+from superscrubber104.core.signing import generate_key, sign_envelope
 from superscrubber104.pack import PackResult, pack
 from superscrubber104.session import EXIT_BLOCKED, EXIT_OK, EXIT_REFUSED, exit_code
 from superscrubber104.verify import VerifyResult, verify
@@ -506,3 +506,25 @@ def test_unrepresentable_file_name_blocks_the_pack(
     assert all("sume" not in e["path"] for e in manifest["entries"])
     analysis = json.loads((result.bundle / "analysis.json").read_bytes())
     assert any(a["ref"]["unsafe"] for a in analysis["artifacts"])  # recorded, not silently dropped
+
+
+@pytest.mark.parametrize("bundle_id", ["/../../../outside", "a/b", "con:1", "x\0y", "", "a" * 65])
+def test_a_signed_bundle_id_that_is_not_a_plain_identifier_is_refused(
+    site: Site, delivery: Path, tmp_path: Path, bundle_id: str
+) -> None:
+    # The packer is trusted for nothing, its signature included: the id names folders here.
+    bundle = do_pack(site, delivery, tmp_path / "bundle").bundle
+    envelope = json.loads((bundle / layout.STATEMENT).read_bytes())
+    statement = json.loads(base64.b64decode(envelope["payload"]))
+    statement["predicate"]["bundleId"] = bundle_id
+    payload = json.dumps(statement).encode()
+    forged = sign_envelope(layout.STATEMENT_PAYLOAD_TYPE, payload, site.pack_key)
+    (bundle / layout.STATEMENT).write_bytes(json.dumps(forged.to_data()).encode())
+
+    state = tmp_path / "high" / "state"
+    state.mkdir(parents=True)
+    result = do_verify(site, bundle, state=state)
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+    assert "integrity.bundle.malformed" in failed(result.assessment)
+    assert result.receipt is None and result.outputs == ()
+    assert sorted(p.name for p in (tmp_path / "high").iterdir()) == ["state"]

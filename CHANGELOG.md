@@ -24,6 +24,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A multi-volume bundle's signed index could name a piece outside its volume (`../`, an absolute path), and a link on the media was followed: verify read and hashed a file from the receiving side's own disk before refusing. Piece locations are now only `payload/<path>` or `parts/NNNNNN.part`, and a link on the media is an unexpected entry, never opened.
 - A pinned public key was read from disk twice, once to check its pin and once to verify: a file swapped in between would have been trusted under the pinned id. The key checked at load is the one used.
 - The interface accepted a negative or oversized `Content-Length` and read until the client hung up; such a request is now refused with 400.
+- A multi-volume delta verified against a multi-volume base joined both bundles' split files in one scratch folder under names that could collide: the base's file could replace the delta's after it was hashed, so verify passed and inspected other bytes. Each bundle now joins into a folder of its own.
+- The bundle id in the signed statement named the evidence folder: `/../../x` wrote it outside the state folder, and on Windows `con:1` crashed verify after the ledger had recorded the import. A bundle id is now up to 64 letters, digits, `_` or `-`, or the statement is malformed; and the ledger entry is written last, after the evidence.
 
 ## [0.3.0] - 2026-12-11
 

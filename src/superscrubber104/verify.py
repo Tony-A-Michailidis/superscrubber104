@@ -583,8 +583,6 @@ def verify(
             verifier_key_id=receipt_signer.key_id if receipt_signer else None,
             snapshots=mirror_snapshots(verifier.analysis.units) if verifier.analysis else {},
         )
-        if ledger is not None:
-            ledger.append(receipt, now=now, signer=receipt_signer)
 
     outputs: list[Path] = []
     if out is None and state is not None and receipt is not None:
@@ -608,4 +606,7 @@ def verify(
             else:
                 outputs.append(out / "receipt.json")
                 outputs[-1].write_bytes(payload)
+    # Last: an import is recorded as seen only once its evidence is on disk.
+    if ledger is not None and receipt is not None:
+        ledger.append(receipt, now=now, signer=receipt_signer)
     return VerifyResult(assessment, provenance, receipt, tuple(outputs), verifier.analysis)
