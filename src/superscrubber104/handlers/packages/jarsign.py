@@ -6,7 +6,10 @@ over it (``META-INF/X.RSA``, ``.DSA`` or ``.EC``) and ``META-INF/MANIFEST.MF`` (
 entry). A signature earns trust only for what it covers: the CMS signature must verify against a
 certificate pinned for ``package.jar``, the signature file's digest of the manifest must match,
 and every entry's digest must match the manifest. An entry the manifest does not list is not
-covered by the signature at all, and is reported, never assumed signed.
+covered by the signature at all, and is reported, never assumed signed. Neither is an entry the
+manifest lists without a digest, one a signature file without a whole-manifest digest does not
+list, one only an untrusted signer covers, or a name the jar holds twice (which copy was signed
+is anyone's guess).
 """
 
 import base64
@@ -98,6 +101,11 @@ def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
         manifest = archive.read("META-INF/MANIFEST.MF")
         _, entries = _sections(manifest)
         verified_any = False
+        # What the signers cover: None is the whole manifest (its digest matched); otherwise the
+        # manifest sections their signature files list. Trusted signers' coverage is kept apart:
+        # once one is trusted, only what it covers counts.
+        trusted_cover: set[str] | None = set()
+        any_cover: set[str] | None = set()
         for base, block in blocks:
             sf_name = next((n for n in names if n.upper() == f"META-INF/{base.upper()}.SF"), None)
             if sf_name is None:
@@ -120,11 +128,14 @@ def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
             verified_any = True
             main, sf_sections = _sections(sf)
             whole = _digests(main, "-Digest-Manifest")
+            listed: set[str] = set()
+            covers: set[str] | None = listed
             if whole:
                 if not any(hashlib.new(a, manifest).digest() == d for a, d in whole):
                     outcome.problems.append(f"{sf_name}: the manifest does not match its digest")
-            else:  # no whole-manifest digest: every manifest section must match the SF's
-                by_name = {n: raw for n, raw, _ in entries}
+                covers = None
+            else:  # no whole-manifest digest: each section the SF lists must match, and only
+                by_name = {n: raw for n, raw, _ in entries}  # those sections are signed
                 for name, _, attributes in sf_sections:
                     raw = by_name.get(name)
                     signed = _digests(attributes, "-Digest")
@@ -132,19 +143,30 @@ def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
                         outcome.problems.append(
                             f"{sf_name}: manifest section {name} does not match"
                         )
+                    else:
+                        listed.add(name)
+            any_cover = None if any_cover is None or covers is None else any_cover | covers
+            if result.valid:
+                trusted_cover = (
+                    None if trusted_cover is None or covers is None else trusted_cover | covers
+                )
         if not verified_any:
             return outcome
+        cover = trusted_cover if outcome.anchor else any_cover
         in_manifest = {name: attributes for name, _, attributes in entries}
+        covered: set[str] = set()
+        unchecked: set[str] = set()
         for name, attributes in in_manifest.items():
             digests = _digests(attributes, "-Digest")
-            if not digests:
-                continue
+            if not digests or (cover is not None and name not in cover):
+                continue  # listed, but no signature covers its digest
             if name not in names:
                 outcome.problems.append(f"{name} is listed in the manifest but missing")
                 continue
             info = archive.getinfo(name)
             if info.file_size > _ENTRY_LIMIT:
                 outcome.gaps.append(f"{name} is too large to hash ({info.file_size} bytes)")
+                unchecked.add(name)  # a gap, recorded as such: neither covered nor uncovered
                 continue
             algorithm, expected = digests[0]
             h = hashlib.new(algorithm)
@@ -154,10 +176,15 @@ def verify_jar(view: ArtifactView, ctx: Context) -> Outcome:
                     h.update(chunk)
             if h.digest() != expected:
                 outcome.problems.append(f"{name} does not match its signed digest")
+            else:
+                covered.add(name)
+        seen: set[str] = set()
         for name in names:
+            twice = name in seen
+            seen.add(name)
             if name.endswith("/") or name == "META-INF/MANIFEST.MF" or _SIGNATURE_FILES.match(name):
                 continue
-            if name not in in_manifest:
+            if twice or (name not in covered and name not in unchecked):
                 outcome.uncovered.append(name)
     return outcome
 

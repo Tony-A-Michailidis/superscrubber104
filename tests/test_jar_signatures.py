@@ -162,3 +162,113 @@ def test_an_unreadable_signature_block_is_a_gap_not_tampering(tmp_path: Path) ->
 def test_hostile_der_never_raises(data: bytes) -> None:
     result = cms.verify(data, b"content", [])
     assert not result.valid and result.unreadable
+
+
+# --- what a signature covers --------------------------------------------------------------------
+
+
+def _jar(
+    sections: dict[str, bytes | None],
+    signers: list[tuple[str, object, x509.Certificate, list[str] | None]],
+    files: list[tuple[str, bytes]],
+) -> bytes:
+    """A jar from parts. ``sections``: manifest entries (None: listed without a digest);
+    ``signers``: (base name, key, certificate, sections its SF lists, or None for a whole-
+    manifest digest); ``files``: the entries, in order (a name may repeat)."""
+    manifest = (
+        "Manifest-Version: 1.0\r\n\r\n"
+        + "".join(
+            f"Name: {n}\r\n" + (f"SHA-256-Digest: {_b64(d)}\r\n" if d is not None else "")
+            + "X-Note: listed\r\n\r\n"
+            for n, d in sections.items()
+        )
+    ).encode()  # fmt: skip
+    raw = {
+        n: f"Name: {n}\r\n".encode()
+        + (f"SHA-256-Digest: {_b64(d)}\r\n".encode() if d is not None else b"")
+        + b"X-Note: listed\r\n\r\n"
+        for n, d in sections.items()
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", manifest)
+        for base, key, cert, listed in signers:
+            if listed is None:
+                sf = f"Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {_b64(manifest)}\r\n\r\n"
+            else:
+                sf = "Signature-Version: 1.0\r\n\r\n" + "".join(
+                    f"Name: {n}\r\nSHA-256-Digest: {_b64(raw[n])}\r\n\r\n" for n in listed
+                )
+            block = (
+                pkcs7.PKCS7SignatureBuilder()
+                .set_data(sf.encode())
+                .add_signer(cert, key, hashes.SHA256())  # type: ignore[arg-type]
+                .sign(
+                    serialization.Encoding.DER,
+                    [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary],
+                )
+            )
+            jar.writestr(f"META-INF/{base}.SF", sf)
+            jar.writestr(f"META-INF/{base}.EC", block)
+        for name, data in files:
+            jar.writestr(name, data)
+    return out.getvalue()
+
+
+APP, PLANTED = "com/example/App.class", "com/example/Planted.class"
+STRANGER_KEY, STRANGER_CERT = _cert("Someone Else")
+
+
+@pytest.mark.parametrize(
+    ("sections", "signers", "files"),
+    [
+        # the signature file lists only App's section: Planted is in the manifest, unsigned
+        ({APP: ENTRY, PLANTED: ENTRY}, [("PUB", SIGNER_KEY, SIGNER, [APP])], [APP, PLANTED]),
+        # listed in the manifest with no digest: nothing vouches for its content
+        ({APP: ENTRY, PLANTED: None}, [("PUB", SIGNER_KEY, SIGNER, None)], [APP, PLANTED]),
+        # a second, untrusted signer covers what the pinned one does not
+        (
+            {APP: ENTRY, PLANTED: ENTRY},
+            [("PUB", SIGNER_KEY, SIGNER, [APP]), ("ZZZ", STRANGER_KEY, STRANGER_CERT, [PLANTED])],
+            [APP, PLANTED],
+        ),
+        # the same name twice: which copy was signed is anyone's guess
+        (
+            {APP: ENTRY, PLANTED: ENTRY},
+            [("PUB", SIGNER_KEY, SIGNER, None)],
+            [APP, PLANTED, PLANTED],
+        ),
+    ],
+    ids=["section-not-signed", "no-digest", "untrusted-signer-only", "duplicate-name"],
+)
+def test_only_what_a_pinned_signer_covers_is_signed(
+    tmp_path: Path,
+    sections: dict[str, bytes | None],
+    signers: list[tuple[str, object, x509.Certificate, list[str] | None]],
+    files: list[str],
+) -> None:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # zipfile warns about the duplicate name
+        jar = _jar(sections, signers, [(n, ENTRY) for n in files])
+    policy = _policy(tmp_path / "k", SIGNER)
+    result = inspect(write(tmp_path / "d", {"lib/app.jar": jar}), policy_yaml=policy)
+    found = _signature_findings(result)
+    [missing] = found["package.signature.missing"]
+    assert PLANTED in missing.detail["entries"] and APP not in missing.detail["entries"]
+    assert "package.signature.invalid" not in found
+    assert artifact(result, "lib/app.jar").verifications == ()
+
+
+def test_a_signature_file_listing_every_section_covers_the_jar(tmp_path: Path) -> None:
+    jar = _jar(
+        {APP: ENTRY, PLANTED: ENTRY}, [("PUB", SIGNER_KEY, SIGNER, [APP, PLANTED])], [
+            (APP, ENTRY), (PLANTED, ENTRY)
+        ]
+    )  # fmt: skip
+    policy = _policy(tmp_path / "k", SIGNER)
+    result = inspect(write(tmp_path / "d", {"lib/app.jar": jar}), policy_yaml=policy)
+    assert _signature_findings(result) == {}
+    [check] = artifact(result, "lib/app.jar").verifications
+    assert check.anchor == "publisher"
