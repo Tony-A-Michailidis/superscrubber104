@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 import stat
+import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -270,7 +271,11 @@ def find_volumes(bundle: Path, extra: Iterable[Path], index: VolumeIndex) -> dic
 
 
 def resolve(bundle: Path, index: VolumeIndex, extra: Iterable[Path], scratch: Path) -> Resolved:
+    """The payload of ``bundle`` as files on disk. Split files are joined in a folder of their
+    own under ``scratch``, so two bundles resolved into one scratch folder (a delta and its
+    bases) never write over each other's files."""
     out = Resolved()
+    scratch = Path(tempfile.mkdtemp(prefix="joined-", dir=scratch))
     located = find_volumes(bundle, extra, index)
     out.missing_volumes = [v.number for v in index.volumes if v.number not in located]
     split: dict[str, list[tuple[Volume, Piece]]] = {}

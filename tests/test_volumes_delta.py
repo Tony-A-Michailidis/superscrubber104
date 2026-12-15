@@ -14,7 +14,7 @@ from superscrubber104.core.canonical import canonical_bytes
 from superscrubber104.core.model import Result, Verdict
 from superscrubber104.core.signing import Envelope, sign_envelope
 from superscrubber104.pack import pack
-from superscrubber104.verify import verify
+from superscrubber104.verify import Verified, verify
 from superscrubber104.volumes import check_volume, load_index
 from tests.helpers import NOW, Site, make_site
 from tests.models_helpers import make_policy
@@ -267,3 +267,38 @@ def test_linked_payload_and_cli(tmp_path: Path, site: Site) -> None:
     volumes = _pack(site, source, tmp_path / "vb", volume_size=MIB).bundle
     result = CliRunner().invoke(main, ["volume", "check", str(volumes / "volumes" / "0001")])
     assert result.exit_code == 0 and "volume 1 of 3" in result.output and "intact" in result.output
+
+
+@pytest.mark.parametrize("name", ["app/a_new.bin", "app/z_new.bin"])
+def test_a_split_delta_and_its_split_base_never_share_joined_files(
+    tmp_path: Path, site: Site, name: str
+) -> None:
+    # Both bundles join split files in verify's one scratch folder; the base's must never
+    # replace the delta's, or a file is hashed as one content and inspected as another.
+    state = tmp_path / "state"
+    base = _pack(site, _delivery(tmp_path / "d1"), tmp_path / "base", volume_size=MIB).bundle
+    first = verify(
+        base, policy=site.policy(), now=NOW, state=state, receipt_signer=site.receipt_key
+    )
+    assert first.assessment.summary.verdict is Verdict.PASSED, _failed(first)
+    new = bytes(reversed(BIG))
+    small = {"app/n1.txt": "1\n", "app/n2.txt": "2\n", "app/n3.txt": "3\n"}
+    delivery = _delivery(tmp_path / "d2", **{name: new, **small})
+    delta = _pack(site, delivery, tmp_path / "delta", volume_size=MIB, delta_from=base).bundle
+
+    inspected: dict[str, bytes] = {}
+
+    def use(verified: Verified) -> None:
+        inspected["new"] = verified.files[name].location.read_bytes()
+
+    result = verify(
+        delta,
+        policy=site.policy(),
+        now=NOW.replace(hour=13),
+        state=state,
+        bases=[base],
+        receipt_signer=site.receipt_key,
+        use=use,
+    )
+    assert result.assessment.summary.verdict is Verdict.PASSED, _failed(result)
+    assert inspected["new"] == new
