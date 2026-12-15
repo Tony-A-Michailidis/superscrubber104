@@ -1,5 +1,7 @@
 """Checks that bind a bundle to one transfer: destination, source, age, replay and ordering."""
 
+from collections.abc import Collection
+
 from superscrubber104.analyzer import TOOL
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Provenance, Subject, SubjectKind
@@ -12,6 +14,9 @@ _LEDGER_RULES = (
     "replay.bundle.out-of-order",
     "policy.digest.changed",
 )
+# What the ledger answers about replay, all final: when the bundle is re-verified after its
+# acceptance, the receipt for its statement records that these were checked then.
+_REPLAY_RULES = _LEDGER_RULES[:-1]
 
 
 def check_policy(ctx: Context) -> None:
@@ -31,7 +36,14 @@ def check_transfer(
     ledger: Ledger | None,
     ctx: Context,
     statement_digest: str | None = None,
+    accepted: Collection[str] = (),
 ) -> None:
+    """``accepted`` holds the statement digests of receipts this side's (verified) ledger already
+    records as accepted for this bundle. Given without the ledger itself, as ``stage`` does when
+    it verifies again as of the acceptance, the replay checks of that very statement were made
+    when it was accepted and are taken as passed; anything else the ledger would answer is
+    still not assessed.
+    """
     policy, recorder, subject = ctx.policy, ctx.recorder, Subject.bundle()
 
     identity = policy.identity
@@ -97,6 +109,16 @@ def check_transfer(
     else:
         recorder.passed("replay.clock.skew")
 
+    if ledger is None and statement_digest is not None and statement_digest in accepted:
+        for rule in (*_REPLAY_RULES, "delta.base.unknown") if base else _REPLAY_RULES:
+            recorder.passed(rule)
+        recorder.not_assessed(
+            ("policy.digest.changed",),
+            subject,
+            tool=TOOL,
+            reason="verified again as of its acceptance; the ledger is not consulted",
+        )
+        return
     if ledger is None:
         rules = (*_LEDGER_RULES, "delta.base.unknown") if base else _LEDGER_RULES
         recorder.not_assessed(

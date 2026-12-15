@@ -12,6 +12,7 @@ import pytest
 
 from superscrubber104.core import chainlog
 from superscrubber104.core.model import Verdict
+from superscrubber104.ledger import Ledger
 from superscrubber104.pack import pack
 from superscrubber104.patch.inventory import InstalledPackage, Inventory, OsIdentity
 from superscrubber104.patch.stage import downgrade_check
@@ -345,3 +346,22 @@ def test_images_inside_a_haul_or_an_archive_are_not_copied_whole(
     notes = " ".join(oci.notes)
     assert "hauler store load --filename hauls/haul.tar.gz" in notes
     assert "inside the archive bundles/images.zip" in notes
+
+
+def test_a_reverification_takes_replay_as_checked_only_for_the_accepted_statement(
+    tmp_path: Path, site: Site
+) -> None:
+    bundle, state = _accepted(tmp_path, site)
+    policy = site.policy(LENIENT)
+    ledger = Ledger(state)
+    assert ledger.load({s.key_id: s.load() for s in policy.signers}.get, require_signed=True) == []
+    [statement] = [r.statement_digest for r in ledger.accepted]
+
+    again = verify(bundle, policy=policy, now=NOW, accepted={statement})
+    assert again.assessment.summary.verdict is Verdict.PASSED
+    # Any other statement: the replay checks did not run here, and a reviewer must sign.
+    other = verify(bundle, policy=policy, now=NOW, accepted={"sha256:" + "0" * 64})
+    assert other.assessment.summary.verdict is Verdict.NEEDS_APPROVAL
+    open_ = {d.finding for d in other.assessment.decisions if d.disposition.value != "allow"}
+    rules = {f.rule for f in other.assessment.findings if f.id in open_}
+    assert {"replay.bundle.already-accepted", "replay.bundle.out-of-order"} <= rules

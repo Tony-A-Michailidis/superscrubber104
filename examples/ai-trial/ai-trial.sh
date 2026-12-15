@@ -93,6 +93,8 @@ metadata:
   version: "1"
 identity:
   enclave: enclave-b
+transfer:
+  maxBundleAge: 30d
 trust:
   signers:
     - keyId: "$KEY_ID"

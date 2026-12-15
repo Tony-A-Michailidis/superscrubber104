@@ -113,7 +113,7 @@ superscrubber104 does not move the bundle; the site's approved route does (remov
 
 * **Bundle folder**: the bundle as it arrived.
 * **This side's policy**: it pins the packing key it trusts. Without a pinned key, give **Packer's public key** instead; the run then blocks on `trust.signer.unpinned`, as the command line does.
-* **State folder**: this side's record of earlier imports; it catches a bundle replayed or out of order.
+* **State folder**: this side's record of earlier imports; it catches a bundle replayed or out of order. Left empty, those checks cannot run, and the bundle needs a reviewer's approval for each.
 * **Evidence folder** (optional): where the assessment is written; kept with the job otherwise.
 
 Click **Verify**. When it ends, **Findings to decide** lists what blocks or needs approval and a reviewer can decide: each with its title, its context, and **What this means** (why the rule exists and what to do). A check that could not run says so ("Not assessed: ..."): that is a gap, not a detection. Tick the findings (the box at the top of the list selects every one), give **Your approver key**, write the **Justification** (it is signed), and click **Approve selected**. Then **Verify again**: the policy decides whether the approvals count. Integrity and authenticity refusals are listed but cannot be approved.

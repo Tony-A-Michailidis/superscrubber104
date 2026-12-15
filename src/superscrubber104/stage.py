@@ -8,7 +8,8 @@ Staging only ever copies what was just verified and accepted:
 2. The bundle is verified again, without touching the ledger, so the units to stage come from
    this side's own analysis, never the packer's. It is judged as of the moment it was accepted:
    a bundle does not become unstageable because time has passed, but a policy that has since
-   changed its mind (a revoked key, a new rule) stops it.
+   changed its mind (a revoked key, a new rule) stops it. The replay checks are not repeated: the
+   signed receipt records that this very statement passed them when it was accepted.
 3. Every file is re-hashed while it is copied and compared with the manifest; it is moved into
    place only if it matches, so nothing changed between verification and staging can land.
    Existing files are never overwritten: identical ones are skipped, different ones are an error.
@@ -373,19 +374,23 @@ def _write(path: Path, text: str) -> None:
 # --- the command --------------------------------------------------------------------------------
 
 
-def _accepted_at(ledger: Ledger, bundle: Path) -> tuple[str, datetime]:
-    """The manifest digest of ``bundle`` and when this side accepted it."""
+def _accepted_at(ledger: Ledger, bundle: Path) -> tuple[str, datetime, frozenset[str]]:
+    """The manifest digest of ``bundle``, when this side accepted it, and the statements."""
     try:
         digest = sha256_digest((bundle / layout.MANIFEST).read_bytes())
     except OSError as exc:
         raise StageError(f"not a readable bundle: {exc}") from exc
-    times = [r.verified_at for r in ledger.accepted if r.manifest_digest == digest]
-    if not times:
+    receipts = [r for r in ledger.accepted if r.manifest_digest == digest]
+    if not receipts:
         raise StageError(
             "this bundle has not been accepted on this side: run superscrubber104 verify --state "
             "first"
         )
-    return digest, max(times)
+    return (
+        digest,
+        max(r.verified_at for r in receipts),
+        frozenset(r.statement_digest for r in receipts),
+    )
 
 
 def stage(
@@ -422,7 +427,7 @@ def stage(
     problems = ledger.load(resolve.get, require_signed=signed)
     if problems:
         raise StageError(f"the ledger does not verify: {problems[0]}")
-    accepted_digest, accepted_at = _accepted_at(ledger, bundle)
+    accepted_digest, accepted_at, statements = _accepted_at(ledger, bundle)
     reports: list[TargetReport] = []
     outcome: dict[str, str | None] = {}
 
@@ -454,6 +459,7 @@ def stage(
             volume_dirs=tuple(volume_dirs),
             bases=tuple(bases),
             use=use,
+            accepted=statements,
         )
     except StageError as exc:
         if not reports:

@@ -93,8 +93,13 @@ def test_encrypted_key_and_pinned_policy(tmp_path: Path, monkeypatch: pytest.Mon
     )
     policy.write_text(header + snippet, encoding="utf-8")
     code, output = run("verify", bundle, "--policy", policy)
-    assert code == 0, output
+    # Trusted, and not refused. With no state folder and no identity, the replay and
+    # destination checks could not run, and a reviewer signs for that gap.
+    assert code == 1, output
+    assert "verdict: NEEDS-APPROVAL" in output
     assert "trust.signer.unpinned" not in output
+    assert "integrity.signature" not in output
+    assert "NEEDS APPROVAL  not assessed: replay.bundle.already-accepted" in output
 
     policy.write_text(header + "bogus: true\n", encoding="utf-8")
     code, output = run("verify", bundle, "--policy", policy, "--pubkey", keys / "signing.pub")
@@ -136,6 +141,12 @@ def test_approve_command_clears_a_finding(tmp_path: Path) -> None:
         r"NEEDS APPROVAL  inventory\.artifact\.unclassified  \[([0-9a-f]{16})\]", output
     )
     assert finding is not None
+    # Verified without a state folder or an identity, the replay and destination checks did not
+    # run: those gaps need the reviewer's signature too.
+    gaps = re.findall(
+        r"NEEDS APPROVAL  not assessed: (?:replay|transfer)\.\S+  \[([0-9a-f]{16})\]", output
+    )
+    assert gaps
     reviewed = ("--assessment", out / "assessment.verify.json", "-f", finding.group(1))
 
     code, output = run("approve", bundle, "--key", keys / "pack.key", "-j", "ok", *reviewed)
@@ -148,6 +159,12 @@ def test_approve_command_clears_a_finding(tmp_path: Path) -> None:
     )  # fmt: skip
     assert code == 0, output
     assert f"approved [{finding.group(1)}]" in output
+    code, output = run(
+        "approve", bundle, "--key", keys / "reviewer.key", "--assessment",
+        out / "assessment.verify.json", *(arg for gap in gaps for arg in ("-f", gap)),
+        "-j", "First transfer on this test bench; no earlier imports to replay.",
+    )  # fmt: skip
+    assert code == 0, output
 
     code, output = run("verify", bundle, "--policy", policy)
     assert code == 0, output

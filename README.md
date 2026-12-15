@@ -143,6 +143,8 @@ metadata:
   version: "1"
 identity:
   enclave: enclave-b
+transfer:
+  maxBundleAge: 30d            # older bundles are possible replays
 licences:
   allow: [Apache-2.0, MIT, BSD-3-Clause]
 trust:                         # as printed by keygen
@@ -187,15 +189,13 @@ $ superscrubber104 pack delivery --request request.yaml --key keys/pack.key -o b
 $ superscrubber104 verify bundle --policy policy.yaml --state state --out import
 WARN            not assessed: malware.detected  [f6490e189d646738]
                 bundle: the check did not run: no malware scanner is configured (plugins.clamav)
-WARN            not assessed: replay.bundle.expired  [0d542c3bfff6f26f]
-                bundle: the check did not run: the policy does not set transfer.maxBundleAge
 ...
-32 of 216 rules exercised, 36 checks passed; findings: 0 block, 0 need approval, 4 warn, 0 allowed
+32 of 216 rules exercised, 37 checks passed; findings: 0 block, 0 need approval, 3 warn, 0 allowed
 verdict: PASSED
 $ superscrubber104 report import -f html -o import/report.html
 ```
 
-`--state` keeps the receiving side's ledger, which is how replayed and out-of-order bundles are caught. The full examples, with every policy setting explained, are [examples/policy.yaml](examples/policy.yaml) and [examples/request.yaml](examples/request.yaml). `superscrubber104 model inspect DIR` checks content in place, without packing.
+`--state` keeps the receiving side's ledger, which is how replayed and out-of-order bundles are caught. Without it, or without `identity` or `transfer.maxBundleAge` in the policy, those checks cannot run, and the bundle needs a reviewer's approval whatever the policy says. The full examples, with every policy setting explained, are [examples/policy.yaml](examples/policy.yaml) and [examples/request.yaml](examples/request.yaml). `superscrubber104 model inspect DIR` checks content in place, without packing.
 
 Exit codes are the same for every command, so they work as CI gates:
 

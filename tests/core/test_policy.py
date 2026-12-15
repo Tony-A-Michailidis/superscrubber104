@@ -1,5 +1,6 @@
 import hashlib
 import textwrap
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from superscrubber104.core.policy import (
     KeyRole,
     LicencePolicy,
     Policy,
+    RuleOverride,
     UpstreamKeyType,
     evaluate,
     load_policy,
@@ -435,10 +437,45 @@ def test_integrity_failures_cannot_be_waived_lowered_or_overridden(
     crashed = findings("integrity.hash.mismatch", PT, Result.ERROR, tool=TOOL)
     [decision] = evaluate(policy, registry, [crashed], today=TODAY)
     assert decision.final
-    # Being final does not turn "could not check" into a block.
+    # "Could not check" is not a refusal, but it needs a reviewer's signed decision: no
+    # default, rule or waiver lets an unchecked integrity rule through on its own.
     skipped = findings("integrity.hash.mismatch", PT, Result.NOT_ASSESSED, tool=TOOL, reason="r")
     [decision] = evaluate(policy, registry, [skipped], today=TODAY)
-    assert decision.disposition is Disposition.WARN
+    assert decision.disposition is Disposition.REQUIRE_APPROVAL
+    assert decision.clearable and not decision.final and decision.waiver is None
+    assert decision.approvals_required == policy.defaults.approvals
+    assert "integrity check not assessed" in decision.matched
+
+
+@pytest.mark.parametrize(
+    ("site", "expected"),
+    [
+        (Disposition.ALLOW, Disposition.REQUIRE_APPROVAL),
+        (Disposition.WARN, Disposition.REQUIRE_APPROVAL),
+        (Disposition.REQUIRE_APPROVAL, Disposition.REQUIRE_APPROVAL),
+        (Disposition.BLOCK, Disposition.BLOCK),  # stricter than the floor: kept
+    ],
+)
+def test_an_unchecked_integrity_rule_is_never_decided_below_review(
+    findings: FindingFactory, registry: RuleRegistry, site: Disposition, expected: Disposition
+) -> None:
+    lenient = replace(
+        Policy.default(),
+        rules=(RuleOverride(rule="integrity.*", not_assessed=site),),
+        defaults=replace(Policy.default().defaults, not_assessed=site),
+    )
+    gap = findings("integrity.hash.mismatch", PT, Result.NOT_ASSESSED, tool=TOOL, reason="r")
+    [decision] = evaluate(lenient, registry, [gap], today=TODAY)
+    assert decision.disposition is expected
+    # An ordinary rule that could not run is still the site's to decide.
+    other = findings("container.user.root", IMAGE, Result.NOT_ASSESSED, tool=TOOL, reason="r")
+    [decision] = evaluate(lenient, registry, [other], today=TODAY)
+    assert decision.disposition is site
+    # So is a final rule about a record that travelled inside the content (an upstream
+    # checksum list inside an archive cannot be checked): a coverage gap, not the transfer's.
+    upstream = replace(gap, rule="upstream.checksum-mismatch")
+    decision = lenient.decide(upstream, today=TODAY, final=True)
+    assert decision.disposition is site
 
 
 def test_evaluate_passes_content_hashes(

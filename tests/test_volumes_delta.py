@@ -72,13 +72,19 @@ def test_multi_volume_round_trip(tmp_path: Path, site: Site) -> None:
         label, problems = check_volume(bundle / "volumes" / volume.name)
         assert label.number == volume.number and problems == []
 
-    result = verify(bundle, policy=site.policy(), now=NOW)
+    result = verify(bundle, policy=site.policy(), now=NOW, state=tmp_path / "s1")
     assert result.assessment.summary.verdict is Verdict.PASSED, _failed(result)
 
     # Each volume on its own medium, outside the bundle directory.
     media = tmp_path / "media"
     shutil.move(str(bundle / "volumes"), media)
-    result = verify(bundle, policy=site.policy(), now=NOW, volume_dirs=[media / "0001", media])
+    result = verify(
+        bundle,
+        policy=site.policy(),
+        now=NOW,
+        volume_dirs=[media / "0001", media],
+        state=tmp_path / "s2",
+    )
     assert result.assessment.summary.verdict is Verdict.PASSED, _failed(result)
 
 
@@ -252,7 +258,10 @@ def test_linked_payload_and_cli(tmp_path: Path, site: Site) -> None:
     linked = bundle / "payload" / "models" / "blob.bin"
     assert linked.read_bytes() == BIG
     assert (
-        verify(bundle, policy=site.policy(), now=NOW).assessment.summary.verdict is Verdict.PASSED
+        verify(
+            bundle, policy=site.policy(), now=NOW, state=tmp_path / "state"
+        ).assessment.summary.verdict
+        is Verdict.PASSED
     )
 
     volumes = _pack(site, source, tmp_path / "vb", volume_size=MIB).bundle

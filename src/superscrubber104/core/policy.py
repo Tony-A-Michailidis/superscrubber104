@@ -53,6 +53,15 @@ class AllowlistMode(StrEnum):
     REPORT = "report"  # unlisted => informational finding
 
 
+# Decisions that let a finding through without a person looking at it.
+_BELOW_REVIEW = (Disposition.ALLOW, Disposition.WARN)
+# The final rules that guard the transfer itself: the bundle's integrity and custody, replay,
+# its destination and a delta's base. Final rules about records that travelled inside the
+# content (an upstream checksum, a package signature) are not among them: when one of those
+# cannot run, the site's policy decides, as for any other gap in coverage.
+_TRANSFER_CHAIN = ("integrity.", "replay.", "transfer.", "delta.")
+
+
 @dataclass(frozen=True, slots=True)
 class PinnedFile:
     declared: str  # path as written in the policy
@@ -408,7 +417,10 @@ class Policy:
         """Decide one finding.
 
         ``final`` marks an integrity or authenticity rule. A FAIL or ERROR of such a rule is
-        always ``block``: no waiver, rule, default or approval changes that.
+        always ``block``: no waiver, rule, default or approval changes that. One that could not
+        run (NOT_ASSESSED) is never waived. If it guards the transfer itself (``integrity.*``,
+        ``replay.*``, ``transfer.*``, ``delta.*``), no rule or default can decide it below
+        ``require-approval`` either: a reviewer signs for the gap.
 
         Otherwise the order is: PASS is always allowed; then the first applicable unexpired
         waiver; then the first rule that matches *and* sets an outcome for this result; then the
@@ -430,10 +442,21 @@ class Policy:
                     )
 
         outcome, matched, rule = self._outcome(finding)
-        if finding.result is Result.ERROR and outcome in (Disposition.ALLOW, Disposition.WARN):
+        if finding.result is Result.ERROR and outcome in _BELOW_REVIEW:
             # Fail closed: a check that crashed found nothing either way, so no default or rule
             # lets it pass unreviewed. Only a waiver, a recorded human decision, can.
             outcome, matched = Disposition.REQUIRE_APPROVAL, f"{matched} (raised: check error)"
+        if (
+            final
+            and finding.result is Result.NOT_ASSESSED
+            and finding.rule.startswith(_TRANSFER_CHAIN)
+            and outcome in _BELOW_REVIEW
+        ):
+            # A check on the transfer itself that could not run (no state directory for the
+            # replay checks, no identity for the destination, no base for carried files) proved
+            # nothing either way. It needs a reviewer's signed decision, whatever the policy says.
+            outcome = Disposition.REQUIRE_APPROVAL
+            matched = f"{matched} (raised: integrity check not assessed)"
         if outcome is Disposition.REQUIRE_APPROVAL:
             required = (rule.approvals if rule else None) or self.defaults.approvals
             return Decision(finding.id, outcome, matched, required)

@@ -67,7 +67,7 @@ Points worth knowing:
 
 - **An unauthenticated statement is not acted on.** If no trusted key signed it, its subjects and provenance are discarded: content checks are reported as "not assessed" (there is no trusted manifest), no receipt is issued and nothing is added to the ledger.
 - **The packer's analysis and assessment are never read.** They are covered by the signature so that reviewers can rely on them, but verification regenerates everything from the bytes.
-- **Checks that cannot run say so.** Without `--state` the history checks are "not assessed"; without `identity` in the policy the destination check is "not assessed". Policy decides what that means (`notAssessed`, default `warn`).
+- **Checks that cannot run say so, and a reviewer signs for the gap.** Without `--state` the history checks are "not assessed"; without `identity` in the policy the destination checks are, and without `transfer.maxBundleAge` the age check. These guard the transfer itself, so no policy decides them below `require-approval`: a bundle verified that way needs a reviewer's approval (or a policy that blocks it outright). Other checks that cannot run are the policy's to decide (`notAssessed`, default `warn`).
 - **Every verification of an authenticated bundle is recorded** in the ledger, whatever the verdict. Only accepted ones count as snapshots or for ordering.
 
 ### Exit codes

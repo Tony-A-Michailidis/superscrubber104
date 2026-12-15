@@ -4,6 +4,7 @@ Policy blockers can be overridden for one bundle by a quorum of approvers with a
 justification. Integrity and authenticity failures cannot be overridden by anyone.
 """
 
+import itertools
 import json
 from collections.abc import Mapping
 from dataclasses import replace
@@ -58,7 +59,12 @@ def bundle(site: Site, tmp_path: Path) -> Path:
 
 
 def check(site: Site, bundle: Path, **policy: str) -> VerifyResult:
-    return verify(bundle, policy=site.policy(**policy), now=NOW + timedelta(hours=1))
+    # A fresh state folder each time: every check is this side's first sight of the bundle.
+    state = site.root / f"state-{next(_STATES)}"
+    return verify(bundle, policy=site.policy(**policy), now=NOW + timedelta(hours=1), state=state)
+
+
+_STATES = itertools.count()
 
 
 def finding_id(assessment: Assessment, rule: str) -> str:

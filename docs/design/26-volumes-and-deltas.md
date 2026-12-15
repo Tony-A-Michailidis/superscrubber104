@@ -46,7 +46,7 @@ superscrubber104 verify bundle-v2/ --policy policy.yaml --state /var/lib/supersc
 
 * **Pack** reads the base bundle's manifest (or a `manifest.json` given directly). A file with the same path, size and sha256 as in the base is recorded as `carried` and not copied. `Manifest.base` is the base manifest's digest. Analysis and checks still run on the full state, so completeness, units and policy are judged on everything, not only what changed. Deletions are implicit: a file in the base but not in the new manifest is simply not part of the new state.
 * **Verify** refuses a delta whose base this side never accepted (`delta.base.unknown`, from the ledger, final). Each carried file is looked up in the base bundles given with `--base` (which may themselves be multi-volume) and **re-hashed against the new manifest**. The base supplies bytes, never trust: a base whose content changed since it was accepted cannot supply a carried file (`integrity.hash.mismatch`, final), and a carried file no base holds is `integrity.entry.missing`. Carried files are then inspected with everything else.
-* Without `--base`, carried files are recorded as **not assessed**, never as passed. A site that always wants them checked can make that a blocker (`{rule: integrity.hash.mismatch, notAssessed: block}`).
+* Without `--base`, carried files are recorded as **not assessed**, never as passed, and need a reviewer's approval whatever the policy says (doc 17, evaluation order). A site that always wants them checked can make that a blocker (`{rule: integrity.hash.mismatch, notAssessed: block}`).
 
 A chain of deltas is resolved by giving every base in the chain (`--base v2 --base v1`): each carried file is taken from the first base that holds it.
 

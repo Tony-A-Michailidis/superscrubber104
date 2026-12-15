@@ -9,7 +9,7 @@ assessment are covered by the signature but are never read as input.
 import json
 import shutil
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -465,7 +465,7 @@ class _Verifier:
             today=self.ctx.now.date(),
         )
 
-    def history(self, ledger: Ledger | None) -> None:
+    def history(self, ledger: Ledger | None, accepted: Collection[str]) -> None:
         if ledger is not None:
             signed = bool(self.policy.signers_with_role(KeyRole.RECEIPT))
             problems = ledger.load(self.resolve, require_signed=signed)
@@ -481,7 +481,7 @@ class _Verifier:
         check_policy(self.ctx)
         if self.provenance is not None:
             base = self.manifest.base if self.manifest else None
-            check_transfer(self.provenance, base, ledger, self.ctx, self.statement_digest)
+            check_transfer(self.provenance, base, ledger, self.ctx, self.statement_digest, accepted)
         if self.analysis is not None:
             check_rollback(self.analysis.units, ledger, self.ctx)
 
@@ -500,6 +500,7 @@ def verify(
     bases: Sequence[Path] = (),
     use: Callable[[Verified], None] | None = None,
     progress: Progress = NO_PROGRESS,
+    accepted: Collection[str] = (),
 ) -> VerifyResult:
     """Verify ``bundle`` against ``policy``.
 
@@ -513,6 +514,10 @@ def verify(
     ``use`` is called with the verified content while it is still on disk (split files of a
     multi-volume bundle are reassembled only for the duration of the call): that is how
     ``superscrubber104 stage`` copies exactly what was just verified.
+
+    ``accepted`` is for that re-verification only: the statement digests this side's verified
+    ledger records as accepted for the bundle. Without ``state``, the replay checks of exactly
+    such a statement are taken as made at its acceptance instead of not assessed.
     """
     if not (bundle / layout.DESCRIPTOR).is_file():
         raise ConfigError(f"not a superscrubber104 bundle (no {layout.DESCRIPTOR}): {bundle}")
@@ -534,7 +539,7 @@ def verify(
         step("Checking the chain of custody")
         verifier.custody()
         step("Checking the ledger of earlier imports (replay, order, expiry)")
-        verifier.history(ledger)
+        verifier.history(ledger, accepted)
         progress.emit("phase", name="assess")
         Steps(progress, "assess", 1)("Deciding every finding under this side's policy")
         assessment = session.finish(

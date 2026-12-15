@@ -8,12 +8,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - Pictures of every interface screen, from one transfer of the demo delivery, in the README and `docs/ui.md`.
 
+### Changed
+
+- A check on the transfer itself that could not run is never decided below `require-approval`, whatever the policy says: the replay checks without a state folder, the destination checks without `identity`, the age check without `transfer.maxBundleAge`, a delta's carried files without `--base` (final rules under `integrity.*`, `replay.*`, `transfer.*` and `delta.*`). Until now they warned by default, so a replayed bundle, or one addressed to another enclave, was accepted with warnings when a field was left empty. A reviewer now signs for the gap, or the site configures the check. Final rules about records inside the content (an upstream checksum list inside an archive, a missing Authenticode verifier) are still the policy's to decide when they cannot run.
+- `stage` verifies the bundle again without the ledger, so it no longer repeats the replay checks: the signed receipt records that the same statement passed them at acceptance.
+- The README quick start and the AI trial's policy set `transfer.maxBundleAge`.
+
 ### Fixed
 
 - The interface: a drive that is still mounted under WSL but gone (a removed disk) made the page's first call fail, so the version and the path picker's places were missing; such a drive is now skipped.
 - The interface: a finding's detail showed a stray "null" for a check that ran.
 - The interface: the Pack hint said every input becomes a top-level folder; one folder becomes the bundle's root, as `pack --help` says.
 - The interface: a long path in the evidence's file card ran out of its box.
+- A finding recorded under an id already taken by a different finding was dropped: a check that first recorded "not assessed" and then a failure on the same file kept only the "not assessed", and a second secret on the same line was lost. Every different finding is now kept, the later ones under an id derived from the first (the same on every run). Found by instrumenting the full test suite: three cases.
+- A multi-volume bundle's signed index could name a piece outside its volume (`../`, an absolute path), and a link on the media was followed: verify read and hashed a file from the receiving side's own disk before refusing. Piece locations are now only `payload/<path>` or `parts/NNNNNN.part`, and a link on the media is an unexpected entry, never opened.
+- A pinned public key was read from disk twice, once to check its pin and once to verify: a file swapped in between would have been trusted under the pinned id. The key checked at load is the one used.
+- The interface accepted a negative or oversized `Content-Length` and read until the client hung up; such a request is now refused with 400.
 
 ## [0.3.0] - 2026-12-11
 
