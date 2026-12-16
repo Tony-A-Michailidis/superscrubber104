@@ -79,21 +79,16 @@ def test_a_version_that_cannot_be_ordered_raises(kind: str, value: str) -> None:
         compare(kind, value, "1.0")
 
 
-def test_a_malformed_tail_is_ordered_by_its_release() -> None:
+def test_a_malformed_advisory_version_is_never_decided() -> None:
     """torch's PYSEC records write a build as ``last_affected: 2.6.0-cu124``, which is not PEP
-    440; epoch and release order first, so it still orders against another release."""
-    assert compare("pep440", "2.13.0+cpu", "2.6.0-cu124") == 1
-    assert compare("pep440", "2.5.1", "2.6.0-cu124") == -1
-    assert compare("pep440", "1!0.1", "2.6.0-cu124") == 1
+    440. Nothing is decided on it, even where the release numbers alone would order it (owner's
+    decision, 2026-12-16): the advisory stays "cannot tell" for every version."""
     with pytest.raises(Unorderable):
-        compare("pep440", "2.6.0", "2.6.0-cu124")  # the same release: the tail decides
-    with pytest.raises(Unorderable):
-        compare("pep440", "garbage", "2.6.0-cu124")
+        compare("pep440", "2.13.0+cpu", "2.6.0-cu124")
     last = (("ECOSYSTEM", (("introduced", "0"), ("last_affected", "2.6.0-cu124"))),)
     entry = Entry("PYSEC-X", (), "", "high", None, None, None, "PyPI", (), last)
-    assert affects(entry, "2.13.0+cpu")[0] is False
-    assert affects(entry, "2.5.0+cpu")[0] is True
-    assert affects(entry, "2.6.0+cpu")[0] is None  # cannot tell, never "not affected"
+    for version in ("2.13.0+cpu", "2.5.0+cpu", "2.6.0+cpu"):
+        assert affects(entry, version)[0] is None
 
 
 def test_cvss3_base_scores() -> None:

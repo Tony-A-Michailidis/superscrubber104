@@ -6,10 +6,6 @@
 Kinds: ``pep440`` (PyPI), ``semver`` (npm, crates.io, Go, Hex, Pub, NuGet, Packagist, SwiftURL,
 ConanCenter; leniently: a leading ``v``, two or four numeric parts, a pre-release without a dash),
 ``maven``, ``rubygems``, ``rpm`` and ``dpkg``.
-
-PEP 440 orders by epoch and release before anything else, so a version with a malformed tail
-(``2.6.0-cu124``, as some advisories write a build) is still ordered against one whose epoch or
-release differs; against the same release it is ``Unorderable``.
 """
 
 import re
@@ -63,20 +59,6 @@ def _pep440_key(version: str) -> tuple[Any, ...]:
             for part in re.split(r"[-_.]", m.group("local"))
         )
     return (int(m.group("epoch") or 0), tuple(release), pre, post, dev, local)
-
-
-_PEP440_RELEASE = re.compile(r"^\s*v?(?:(?P<epoch>\d+)!)?(?P<release>\d+(?:\.\d+)*)", re.I)
-
-
-def _pep440_release(version: str) -> tuple[int, tuple[int, ...]] | None:
-    """The epoch and release a version starts with (trailing zeros dropped), however it ends."""
-    m = _PEP440_RELEASE.match(version)
-    if m is None:
-        return None
-    release = [int(p) for p in m.group("release").split(".")]
-    while len(release) > 1 and release[-1] == 0:
-        release.pop()
-    return int(m.group("epoch") or 0), tuple(release)
 
 
 # --- SemVer, leniently --------------------------------------------------------------------------
@@ -170,13 +152,7 @@ def _sign(a: Any, b: Any) -> int:
 def compare(kind: str, a: str, b: str) -> int:
     """-1, 0 or 1; raises Unorderable for a version the kind's rules cannot place."""
     if kind == "pep440":
-        try:
-            return _sign(_pep440_key(a), _pep440_key(b))
-        except Unorderable:
-            ra, rb = _pep440_release(a), _pep440_release(b)
-            if ra is None or rb is None or ra == rb:
-                raise
-            return _sign(ra, rb)
+        return _sign(_pep440_key(a), _pep440_key(b))
     if kind == "semver":
         return _sign(_semver_key(a), _semver_key(b))
     if kind == "maven":
