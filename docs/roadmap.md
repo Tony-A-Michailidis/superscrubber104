@@ -50,7 +50,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
    * ~~ClamAV's limits~~: done 2026-12-04, every limit lifted that can be; archives scanned part by part; files over 2 GiB in slices and by hash (`malware.scan.partial`).
 2. ~~**Cosign verification** for signed container images and Hauler hauls~~: done 2026-12-16, offline against `trust.upstream` scope `container.image` (key, certificate or keyless). Attestations and Sigstore-bundle referrers are still recorded as not assessed.
 3. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
-4. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.
+4. ~~**A trust-model walkthrough**~~: done 2026-12-16, [trust-model.md](trust-model.md).
 5. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
 6. **Upkeep**: the real delivery's report regenerated; the scanners added to the pinned AI trial.
 7. **Zarf split packages and chunked hauls.**

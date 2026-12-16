@@ -233,7 +233,7 @@ Every screen is in [docs/ui.md](docs/ui.md).
 
 ## What it checks
 
-One line per area; [docs/features.md](docs/features.md) has the detail and each design document the specification. `superscrubber104 rules` lists every check, as does [docs/rules.md](docs/rules.md).
+One line per area; [docs/features.md](docs/features.md) has the detail and each design document the specification. `superscrubber104 rules` lists every check, as does [docs/rules.md](docs/rules.md). [docs/trust-model.md](docs/trust-model.md) follows trust through a transfer: who signs what, what each signature proves, and where each key is pinned.
 
 **AI-specific**
 
