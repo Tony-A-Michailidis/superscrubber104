@@ -19,7 +19,7 @@ superscrubber104 patch inventory --windows-hotfixes hotfix.json --windows-produc
     --windows-build 10.0.20348.2700 --label dc-01 --key keys/receipt.key -o dc-01.inventory.json
 ```
 
-Linux hosts are read statically from a root filesystem: `etc/os-release`, the RPM database (`var/lib/rpm/rpmdb.sqlite` or `usr/lib/sysimage/rpm/rpmdb.sqlite`, opened read-only and immutable) or dpkg's `status`. The NVIDIA driver version (`/sys/module/nvidia/version`) and CUDA's `version.json` are added when present. Nothing is executed, so the same command inventories a mounted image or an exported container filesystem.
+Linux hosts are read statically from a root filesystem: `etc/os-release`, the RPM database (`var/lib/rpm/rpmdb.sqlite` or `usr/lib/sysimage/rpm/rpmdb.sqlite`, read into memory with its write-ahead log applied when the log holds anything, in a private copy, so nothing is ever written beside the host's database) or dpkg's `status`. The NVIDIA driver version (`/sys/module/nvidia/version`) and CUDA's `version.json` are added when present. Nothing is executed, so the same command inventories a mounted image or an exported container filesystem.
 
 AlmaLinux 8 and older keep the RPM database in Berkeley DB, which superscrubber104 does not read. `patch inventory` says so and names the command to run on the host instead; its output is passed with `--package-list` (also usable on any host, when running the package manager is preferred to reading its database):
 

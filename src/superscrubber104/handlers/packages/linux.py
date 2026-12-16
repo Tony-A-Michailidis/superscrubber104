@@ -8,16 +8,23 @@
   ``.deb`` carries no signature of its own: its authenticity comes from the repository's signed
   ``Release`` and ``Packages`` (doc 27), checked by the mirror assembler.
 * **RPM databases** (``rpmdb.sqlite``) inside images and root filesystems: every installed package,
-  read from memory, read-only, for the SBOM and vulnerability matching.
+  read from memory, read-only, for the SBOM and vulnerability matching. rpm keeps the database in
+  WAL mode, which an in-memory copy cannot open; the copy is switched to rollback mode (header
+  bytes 18 and 19), which changes nothing it holds. A write-ahead log beside it
+  (``rpmdb.sqlite-wal``) that is not empty holds transactions not yet copied into the database:
+  then both are copied into a private temporary folder and SQLite applies the log there.
 """
 
 import itertools
 import re
 import sqlite3
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
 from urllib.parse import quote
 
 from superscrubber104 import __version__
+from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import (
     Artifact,
@@ -46,7 +53,7 @@ TOOL = ToolRef("superscrubber104.linux-packages", __version__)
 _DEB_NAME = re.compile(
     r"^(?P<name>[a-z0-9][a-z0-9.+-]*)_(?P<version>[^_]+)_(?P<arch>[a-z0-9-]+)\.deb$"
 )
-_RPMDB_LIMIT = 256 << 20
+RPMDB_LIMIT = 256 << 20
 
 
 def rpm_purl(name: str, evr: str, arch: str, vendor: str | None, epoch: int | None) -> str:
@@ -275,19 +282,38 @@ def _deb(view: ArtifactView, ctx: Context) -> Inspection:
     return Inspection(kind="package.deb", metadata={"deb": summary}, components=components)
 
 
+def _query(con: sqlite3.Connection) -> list[tuple[bytes]]:
+    try:
+        con.execute("PRAGMA trusted_schema = OFF")
+        con.execute("PRAGMA query_only = ON")
+        return con.execute("SELECT blob FROM Packages").fetchall()
+    finally:
+        con.close()
+
+
+def rpmdb_blobs(data: bytes, wal: bytes | None) -> list[tuple[bytes]]:
+    """Every package header blob of an ``rpmdb.sqlite``, with the write-ahead log beside it
+    applied when it holds anything. Raises ``sqlite3.DatabaseError`` for what SQLite refuses."""
+    if wal:  # transactions not yet copied in: SQLite applies them, in a folder of our own
+        with tempfile.TemporaryDirectory(prefix="superscrubber104-rpmdb-") as folder:
+            Path(folder, "rpmdb.sqlite").write_bytes(data)
+            Path(folder, "rpmdb.sqlite-wal").write_bytes(wal)
+            return _query(sqlite3.connect(Path(folder, "rpmdb.sqlite")))
+    if len(data) > 19 and data[18] == 2 and data[19] == 2:  # WAL mode: read as rollback
+        data = data[:18] + b"\x01\x01" + data[20:]
+    con = sqlite3.connect(":memory:")
+    con.deserialize(data)
+    return _query(con)
+
+
 def _rpmdb(view: ArtifactView, ctx: Context) -> Inspection:
     subject = Subject.of_artifact(view.ref)
     try:
-        data = read_bytes(view, _RPMDB_LIMIT)
-        con = sqlite3.connect(":memory:")
-        try:
-            con.deserialize(data)
-            con.execute("PRAGMA trusted_schema = OFF")
-            con.execute("PRAGMA query_only = ON")
-            rows = con.execute("SELECT blob FROM Packages").fetchall()
-        finally:
-            con.close()
-    except (TooLarge, sqlite3.DatabaseError, OSError) as exc:
+        data = read_bytes(view, RPMDB_LIMIT)
+        beside = view.nearby("rpmdb.sqlite-wal")
+        wal = read_bytes(beside, RPMDB_LIMIT) if beside is not None and beside.size else None
+        rows = rpmdb_blobs(data, wal)
+    except (TooLarge, sqlite3.DatabaseError, OSError, ValueError, *ARCHIVE_ERRORS) as exc:
         ctx.recorder.not_assessed(
             ("inventory.artifact.unclassified",),
             subject,

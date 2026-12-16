@@ -13,6 +13,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- The offline-readiness checks read every byte of every file, at any size, as a stream: until now a file was read only to 8 MiB (the rest recorded as not assessed), and a line longer than 4096 characters was skipped without a record, so most of a minified JavaScript bundle was never searched for endpoints, downloads or telemetry. Long lines are searched in overlapping pieces, and the patterns that span lines over overlapping windows.
+- An RPM database in WAL mode, as rpm keeps it, is read: it was "could not be read" on a real AlmaLinux-based image, so its packages were missing from the SBOM and vulnerability matching. A write-ahead log beside it that still holds transactions is applied, in the image analysis and in `patch inventory`, which used to read the database without its log.
 - A jar with no Maven identity is recorded as not assessed for `vuln.component.advisory` too, not only `vuln.component.known`: the OSV match passed over it without a record.
 - An advisory version with a malformed tail (torch's `last_affected: 2.6.0-cu124`) is ordered by its epoch and release, as PEP 440 orders them first, so `2.13.0+cpu` is no longer "cannot be placed".
 

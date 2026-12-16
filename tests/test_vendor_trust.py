@@ -12,7 +12,14 @@ from superscrubber104.formats.deb import deb_vercmp
 from superscrubber104.formats.rpm import compare_evr, rpm_vercmp
 from tests.models_helpers import artifact, findings_of, inspect
 from tests.software_fixtures import write
-from tests.vendor_fixtures import PGPKey, RPMSpec, deb_bytes, rpm_bytes, rpmdb_bytes
+from tests.vendor_fixtures import (
+    PGPKey,
+    RPMSpec,
+    deb_bytes,
+    rpm_bytes,
+    rpmdb_bytes,
+    rpmdb_wal_bytes,
+)
 
 RSA = PGPKey("rsa")
 ED = PGPKey()
@@ -134,6 +141,44 @@ def test_rpm_database_lists_installed_packages(tmp_path: Path) -> None:
     assert purls == [
         "pkg:rpm/example/bash@5.1.8-9.el9?arch=x86_64",
         "pkg:rpm/example/tinytool@1.2-3.el9?arch=x86_64",
+    ]
+
+
+def test_an_rpm_database_in_wal_mode_is_read_with_its_log(tmp_path: Path) -> None:
+    """rpm keeps rpmdb.sqlite in WAL mode, which an in-memory copy cannot open: seen on a real
+    image (minio's, AlmaLinux-based), whose 20 packages were "not assessed". A log that still
+    holds transactions is applied, at the top level and inside an image's archive alike."""
+    import io
+    import tarfile
+
+    db, wal = rpmdb_wal_bytes(
+        [RPMSpec()], [RPMSpec(name="bash", version="5.1.8", release="9.el9")], tmp_path
+    )
+    assert db[18:20] == b"\x02\x02" and wal  # WAL mode, and the log holds bash
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode="w") as archive:
+        for name, data in (("var/lib/rpm/rpmdb.sqlite", db), ("var/lib/rpm/rpmdb.sqlite-wal", wal)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    files: dict[str, bytes | str] = {
+        "empty/var/lib/rpm/rpmdb.sqlite": db,  # checkpointed: the log is empty
+        "empty/var/lib/rpm/rpmdb.sqlite-wal": b"",
+        "logged/var/lib/rpm/rpmdb.sqlite": db,
+        "logged/var/lib/rpm/rpmdb.sqlite-wal": wal,
+        "layer.tar": layer.getvalue(),
+    }
+    result = inspect(write(tmp_path / "d", files))
+    expected = {"empty/": 1, "logged/": 2, "layer.tar!/": 2}
+    for prefix, count in expected.items():
+        path = f"{prefix}var/lib/rpm/rpmdb.sqlite"
+        found = next(a for a in result.analysis.artifacts if a.ref.display == path)
+        assert found.metadata["osPackages"] == {"packages": count, "unreadable": 0}, path
+    assert not [
+        f
+        for fs in findings_of(result).values()
+        for f in fs
+        if f.result is Result.NOT_ASSESSED and "RPM database" in str(f.not_assessed_reason)
     ]
 
 

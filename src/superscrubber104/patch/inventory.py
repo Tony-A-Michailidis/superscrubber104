@@ -29,6 +29,7 @@ from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
 from superscrubber104.formats.deb import parse_fields
 from superscrubber104.formats.rpm import RPMError, identity, read_header_blob
+from superscrubber104.handlers.packages.linux import RPMDB_LIMIT, rpmdb_blobs
 
 PAYLOAD_TYPE = "application/vnd.superscrubber104.inventory+json"
 _RPMDBS = ("var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/rpmdb.sqlite")
@@ -82,16 +83,18 @@ def _os_release(root: Path) -> dict[str, str]:
 
 
 def _rpm_packages(path: Path) -> list[InstalledPackage]:
-    # Path.as_uri() escapes "?", "#" and spaces; the database is opened read-only and immutable,
-    # so nothing is written beside it (no journal, no lock file).
+    # Read into memory (or a private copy, to apply a write-ahead log that holds transactions
+    # not yet copied in), so nothing is ever written beside the host's database. Opening it in
+    # place as immutable would read a WAL-mode database without its log.
+    wal = path.with_name(path.name + "-wal")
     try:
-        con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
-        try:
-            con.execute("PRAGMA trusted_schema = OFF")
-            rows = con.execute("SELECT blob FROM Packages").fetchall()
-        finally:
-            con.close()
-    except sqlite3.Error as exc:
+        if path.stat().st_size > RPMDB_LIMIT:
+            raise ConfigError(f"the RPM database at {path} is larger than {RPMDB_LIMIT} bytes")
+        log = wal.read_bytes() if wal.is_file() and 0 < wal.stat().st_size <= RPMDB_LIMIT else None
+        if wal.is_file() and wal.stat().st_size > RPMDB_LIMIT:
+            raise ConfigError(f"the write-ahead log at {wal} is larger than {RPMDB_LIMIT} bytes")
+        rows = rpmdb_blobs(path.read_bytes(), log)
+    except (sqlite3.Error, OSError) as exc:
         raise ConfigError(f"the RPM database at {path} could not be read: {exc}") from exc
     packages = []
     for (blob,) in rows:

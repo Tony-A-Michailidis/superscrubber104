@@ -32,7 +32,7 @@ from tests.helpers import NOW, make_site
 from tests.models_helpers import inspect
 from tests.software_fixtures import write
 from tests.test_scanners import FakeTools, _binary
-from tests.vendor_fixtures import RPMSpec, rpmdb_bytes
+from tests.vendor_fixtures import RPMSpec, rpmdb_bytes, rpmdb_wal_bytes
 
 ALMA = OsIdentity("rpm", "almalinux", "9.4", "AlmaLinux 9.4")
 
@@ -62,6 +62,26 @@ def _alma_root(tmp_path: Path) -> Path:
 
 
 # --- inventory ----------------------------------------------------------------------------------
+
+
+def test_inventory_reads_a_wal_mode_rpm_database_with_its_log(tmp_path: Path) -> None:
+    root = _alma_root(tmp_path)
+    db, wal = rpmdb_wal_bytes(
+        [RPMSpec(name="bash", version="5.1.8", release="9.el9")],
+        [RPMSpec(name="openssl", version="3.0.7", release="27.el9", epoch=1)],
+        tmp_path,
+    )
+    (root / "var/lib/rpm/rpmdb.sqlite").write_bytes(db)
+    (root / "var/lib/rpm/rpmdb.sqlite-wal").write_bytes(wal)
+    inventory = collect(root, "web-01", NOW)
+    assert [(p.name, p.version) for p in inventory.packages] == [
+        ("bash", "5.1.8-9.el9"),
+        ("openssl", "1:3.0.7-27.el9"),  # committed to the log only
+    ]
+    assert sorted(p.name for p in (root / "var/lib/rpm").iterdir()) == [
+        "rpmdb.sqlite",
+        "rpmdb.sqlite-wal",
+    ]  # nothing written beside the host's database
 
 
 def test_inventory_from_an_rpm_root(tmp_path: Path) -> None:

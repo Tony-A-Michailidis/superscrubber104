@@ -281,6 +281,35 @@ def rpm_bytes(
     return lead + sig_header + main + (spec.payload if payload is None else payload)
 
 
+def rpmdb_wal_bytes(specs: list[RPMSpec], later: list[RPMSpec], tmp: Path) -> tuple[bytes, bytes]:
+    """An ``rpmdb.sqlite`` in WAL mode, as rpm keeps it, and its ``-wal`` log: ``specs`` copied
+    into the database, ``later`` committed to the log only (as after a crash, or before rpm's
+    checkpoint). Both are read while the writer is still open, which is when the log holds them."""
+    path = tmp / "rpmdb-wal.sqlite"
+    for leftover in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        leftover.unlink(missing_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute(
+        "CREATE TABLE Packages (hnum INTEGER PRIMARY KEY AUTOINCREMENT, blob BLOB NOT NULL)"
+    )
+    for spec in specs:
+        con.execute(
+            "INSERT INTO Packages (blob) VALUES (?)", (rpm_header(spec.main(), magic=False),)
+        )
+    con.commit()
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for spec in later:
+        con.execute(
+            "INSERT INTO Packages (blob) VALUES (?)", (rpm_header(spec.main(), magic=False),)
+        )
+    con.commit()
+    data, wal = path.read_bytes(), path.with_name(path.name + "-wal").read_bytes()
+    con.close()
+    return data, wal
+
+
 def rpmdb_bytes(specs: list[RPMSpec], tmp: Path) -> bytes:
     """An ``rpmdb.sqlite`` as rpm 4.16+ writes it: header blobs in a ``Packages`` table."""
     path = tmp / "rpmdb.sqlite"
