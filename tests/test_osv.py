@@ -14,7 +14,15 @@ from pathlib import Path
 import pytest
 
 from superscrubber104.core.model import Result, Severity
-from superscrubber104.feeds.osv_match import Entry, affects, cvss3_score, package_of
+from superscrubber104.feeds.osv_match import (
+    Entry,
+    affects,
+    cvss3_score,
+    package_of,
+    range_affects,
+)
+from superscrubber104.feeds.specifiers import SpecifierError
+from superscrubber104.feeds.specifiers import parse as parse_specifier
 from superscrubber104.feeds.versions import Unorderable, compare
 from tests.helpers import NOW
 from tests.models_helpers import findings_of, inspect
@@ -71,6 +79,23 @@ def test_a_version_that_cannot_be_ordered_raises(kind: str, value: str) -> None:
         compare(kind, value, "1.0")
 
 
+def test_a_malformed_tail_is_ordered_by_its_release() -> None:
+    """torch's PYSEC records write a build as ``last_affected: 2.6.0-cu124``, which is not PEP
+    440; epoch and release order first, so it still orders against another release."""
+    assert compare("pep440", "2.13.0+cpu", "2.6.0-cu124") == 1
+    assert compare("pep440", "2.5.1", "2.6.0-cu124") == -1
+    assert compare("pep440", "1!0.1", "2.6.0-cu124") == 1
+    with pytest.raises(Unorderable):
+        compare("pep440", "2.6.0", "2.6.0-cu124")  # the same release: the tail decides
+    with pytest.raises(Unorderable):
+        compare("pep440", "garbage", "2.6.0-cu124")
+    last = (("ECOSYSTEM", (("introduced", "0"), ("last_affected", "2.6.0-cu124"))),)
+    entry = Entry("PYSEC-X", (), "", "high", None, None, None, "PyPI", (), last)
+    assert affects(entry, "2.13.0+cpu")[0] is False
+    assert affects(entry, "2.5.0+cpu")[0] is True
+    assert affects(entry, "2.6.0+cpu")[0] is None  # cannot tell, never "not affected"
+
+
 def test_cvss3_base_scores() -> None:
     assert cvss3_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == 9.8
     assert cvss3_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N") == 6.1
@@ -105,6 +130,55 @@ def test_osv_range_rules() -> None:
     listed_odd = ("rel-0.8.4", "0.9")
     assert affects(_entry(two_windows, versions=listed_odd), "1.5")[0] is False
     assert affects(_entry(versions=listed_odd), "1.5")[0] is None  # the list alone cannot say
+
+
+@pytest.mark.parametrize(
+    ("specifier", "inside", "outside"),
+    [
+        ("", ("0.1", "99"), ()),
+        (">=2.0,<3", ("2.0", "2.9.9"), ("1.9", "3.0")),
+        (">2.0, <=3", ("2.0.1", "3.0"), ("2.0", "3.0.1")),
+        ("~=1.4.2", ("1.4.2", "1.4.9"), ("1.4.1", "1.5.0")),
+        ("~=1.4", ("1.4", "1.9"), ("1.3", "2.0")),
+        ("==2.*", ("2.0", "2.9", "2.0rc1"), ("1.9", "3.0")),
+        (">=1,!=1.5", ("1.4", "1.6"), ("1.5", "0.9")),
+        ("!=1.*", ("1.2",), ()),  # never taken out: wider, never narrower
+    ],
+)
+def test_specifiers_are_ranges(
+    specifier: str, inside: tuple[str, ...], outside: tuple[str, ...]
+) -> None:
+    allowed = parse_specifier(specifier)
+    assert all(allowed.contains(v) for v in inside)
+    assert not any(allowed.contains(v) for v in outside)
+
+
+@pytest.mark.parametrize("specifier", ["~=1", ">=", "latest", "<<2"])
+def test_a_specifier_that_cannot_be_read_raises(specifier: str) -> None:
+    with pytest.raises(SpecifierError):
+        parse_specifier(specifier)
+
+
+def test_advisories_are_matched_against_a_range() -> None:
+    window = (("ECOSYSTEM", (("introduced", "1.0"), ("fixed", "1.2"))),)
+    last = (("ECOSYSTEM", (("introduced", "0"), ("last_affected", "0.9"))),)
+    hit, fixed, avoidable = range_affects(_entry(window), parse_specifier(">=1.1"))
+    assert (hit, fixed, avoidable) == (True, ["1.2"], True)  # 1.2 is allowed: avoidable
+    assert range_affects(_entry(window), parse_specifier("<1.1"))[0] is True
+    assert range_affects(_entry(window), parse_specifier(">=1.2"))[0] is False
+    assert range_affects(_entry(window), parse_specifier("<1.0"))[0] is False
+    assert range_affects(_entry(window), parse_specifier(">=1.1,<1.2"))[2] is False
+    assert range_affects(_entry(last), parse_specifier(">=0.9"))[0] is True
+    assert range_affects(_entry(last), parse_specifier(">0.9"))[0] is False
+    assert range_affects(_entry(versions=("1.5",)), parse_specifier(">=1,!=1.5"))[0] is False
+    assert range_affects(_entry(versions=("1.5",)), parse_specifier(""))[0] is True
+    point = (("ECOSYSTEM", (("introduced", "1.5"), ("last_affected", "1.5"))),)
+    assert range_affects(_entry(point), parse_specifier("!=1.5"))[0] is False
+    git_only = (("GIT", (("introduced", "abc"), ("fixed", "def"))),)
+    assert range_affects(_entry(git_only), parse_specifier(""))[0] is None
+    odd = (("ECOSYSTEM", (("introduced", "0"), ("fixed", "garbage"))),)
+    assert range_affects(_entry(odd), parse_specifier(">=2"))[0] is None
+    assert range_affects(_entry(window, ecosystem="npm"), parse_specifier(""))[0] is None
 
 
 def test_purls_name_their_osv_package() -> None:
@@ -226,6 +300,45 @@ def test_packages_are_matched_against_the_local_copy(tmp_path: Path) -> None:
     assert any("no crates.io advisories" in g for g in gaps)  # not in the copy: a gap
     [status] = [s for s in result.assessment.plugins if s.name == "osv"]
     assert status.present and status.pinned and status.data_age_seconds == 86400
+
+
+def test_a_requirement_with_no_exact_version_is_matched_against_its_range(
+    tmp_path: Path,
+) -> None:
+    """``TinyLib>=0.5`` can install 0.9 (PYSEC-2026-1, fixed in 1.0.1, which is allowed too) and
+    2.x (PYSEC-2026-2, never fixed); ``tinylib>=1.0.1,<2`` neither. Both are findings marked
+    ``version: range``, never a gap that hides them."""
+    policy = _copy(tmp_path / "osv")
+    root = write(
+        tmp_path / "d",
+        {
+            "a/requirements.txt": "TinyLib>=0.5  # wide\n",
+            "b/requirements.txt": "tinylib>=1.0.1,<2\n",
+            "c/requirements.txt": "tinylib @@ nonsense\nTinyLib ~= 1\n",
+        },
+    )
+    result = inspect(root, policy_yaml=policy, plugins=True)
+    found = findings_of(result).get("vuln.component.advisory", [])
+    wide = {
+        f.attributes["id"]: f
+        for f in found
+        if f.result is Result.FAIL and f.subject.display.startswith("a/")
+    }
+    assert set(wide) == {"PYSEC-2026-1", "PYSEC-2026-2"}
+    one, two = wide["PYSEC-2026-1"], wide["PYSEC-2026-2"]
+    assert one.attributes["version"] == "range" and one.detail["allowed"] == ">=0.5"
+    assert one.detail["version"] is None and one.attributes["fixedAllowed"] == "true"
+    assert two.attributes["fixedAllowed"] == "false"
+    assert not [f for f in found if f.result is Result.FAIL and f.subject.display.startswith("b/")]
+    gaps = {
+        f.subject.display: str(f.not_assessed_reason)
+        for f in found
+        if f.result is Result.NOT_ASSESSED
+    }
+    assert (
+        "OSV-2026-3" in gaps["a/requirements.txt#tinylib"]
+    )  # commit ranges only: still cannot tell
+    assert "~= needs two release parts" in gaps["c/requirements.txt#tinylib"]
 
 
 def test_an_ecosystem_is_covered_only_by_its_own_export(tmp_path: Path) -> None:

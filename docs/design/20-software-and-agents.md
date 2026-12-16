@@ -96,7 +96,7 @@ A `site-packages` without a lockfile forms an installed-environment unit instead
 
 **Offline resolvability.** The `node-environment` unit resolves each locked entry in this order: the installed package at its `node_modules/...` path with the locked version; a tarball whose integrity equals the lock's; a tarball with the same name and version. A tarball found by name whose integrity differs from the lock is **`node.environment.integrity-mismatch`**, final. Anything else is `node.environment.unresolvable`, low for optional entries (`fsevents` on Linux). Installed `node_modules` carry no integrity of their own, so installed packages are matched by path and version only.
 
-**Declared packages.** The `python-environment` and `node-environment` units list every package their lockfile or requirements file names, as purls in a `declared` attribute (a requirement with no exact version, or from a URL or VCS source, by name only). The SBOM lists what was delivered; `declared` is what the high side will install, and `plugins.osv` matches advisories against it ([21](21-scanners-and-basics.md)).
+**Declared packages.** The `python-environment` and `node-environment` units list every package their lockfile or requirements file names, as purls in a `declared` attribute (a requirement with no exact version, or from a URL or VCS source, by name only). Python environments also list, in `declaredRanges`, the specifier each requirement with no exact version allows (`""`: any), so advisories are matched against the whole range. The SBOM lists what was delivered; `declared` is what the high side will install, and `plugins.osv` matches advisories against it ([21](21-scanners-and-basics.md)).
 
 ## 20.5 Source
 

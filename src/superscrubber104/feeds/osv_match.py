@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from superscrubber104.archive import ARCHIVE_ERRORS
+from superscrubber104.feeds.specifiers import Allowed, Bound, overlaps
 from superscrubber104.feeds.versions import Unorderable, compare, sort_key
 
 MEMBER_LIMIT = 64 << 20  # one advisory record
@@ -384,6 +385,70 @@ def affects(entry: Entry, version: str) -> tuple[bool | None, list[str]]:
     if entry.versions and not listed_unknown:
         return False, fixed  # a complete list that does not name it
     return None, fixed  # only GIT ranges, or nothing this version can be placed against
+
+
+def range_affects(entry: Entry, allowed: Allowed) -> tuple[bool | None, list[str], bool]:
+    """Whether the entry covers any version in ``allowed`` (None: cannot tell), the fixed
+    versions it names, and whether one of them is itself allowed (a newer allowed version
+    avoids the advisory). PyPI only: specifiers are PEP 440."""
+    fixed = sorted({v for _, events in entry.ranges for k, v in events if k == "fixed"})
+    if kind_of(entry.ecosystem) != "pep440":
+        return None, fixed, False
+    unknown = False
+    hit = False
+    for listed in entry.versions:
+        try:
+            hit = hit or allowed.contains(listed)
+        except Unorderable:
+            unknown = True
+    for range_type, events in entry.ranges:
+        if range_type != "ECOSYSTEM":
+            continue
+        try:
+            for low, high in _intervals(events):
+                if overlaps(low, high, allowed.low, allowed.high) and not _only_excluded(
+                    low, high, allowed
+                ):
+                    hit = True
+        except Unorderable:
+            unknown = True
+    try:
+        fixed_allowed = any(allowed.contains(v) for v in fixed)
+    except Unorderable:
+        fixed_allowed = False
+    if hit:
+        return True, fixed, fixed_allowed
+    if unknown or (not any(t == "ECOSYSTEM" for t, _ in entry.ranges) and not entry.versions):
+        return None, fixed, fixed_allowed
+    return False, fixed, fixed_allowed
+
+
+def _intervals(events: tuple[tuple[str, str], ...]) -> list[tuple[Bound, Bound]]:
+    """The affected intervals a range's events describe, by the schema's rule."""
+    zero = [e for e in events if e == ("introduced", "0")]
+    rest = [e for e in events if e[0] != "limit" and e != ("introduced", "0")]
+    ordered = zero + sorted(rest, key=lambda e: sort_key("pep440")(e[1]))
+    found: list[tuple[Bound, Bound]] = []
+    open_ = False  # whether the versions at this point are affected
+    start: Bound = None
+    for kind, value in ordered:
+        if kind == "introduced" and not open_:
+            open_, start = True, None if value == "0" else (value, True)
+        elif kind in ("fixed", "last_affected") and open_:
+            found.append((start, (value, kind == "last_affected")))
+            open_ = False
+    if open_:
+        found.append((start, None))
+    return found
+
+
+def _only_excluded(low: Bound, high: Bound, allowed: Allowed) -> bool:
+    """An interval of one version that ``!=`` takes out."""
+    if low is None or high is None or not (low[1] and high[1]):
+        return False
+    if compare("pep440", low[0], high[0]) != 0:
+        return False
+    return any(compare("pep440", low[0], x) == 0 for x in allowed.excluded)
 
 
 def _in_range(kind: str, events: tuple[tuple[str, str], ...], version: str) -> bool:

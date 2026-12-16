@@ -12,9 +12,13 @@ network. Two kinds of package are matched:
 This is the offline source for the known-vulnerability lookup SkillSpector would make against
 OSV.dev (its SC4), for every package in the delivery, and a second source beside Trivy.
 
-What cannot be matched is a recorded gap, per package: no exact version, an ecosystem the copy
-does not hold, a distribution release the package does not name, or an advisory the version
-cannot be placed against.
+A PyPI requirement with no exact version is matched against the range its specifier allows
+(``>=2.0,<3``; none: any version): every advisory that covers a version in the range is a finding
+marked ``version: range``, with ``fixedAllowed`` saying whether a fixed version is itself allowed.
+
+What cannot be matched is a recorded gap, per package: no exact version (other ecosystems, or a
+range that cannot be read), an ecosystem the copy does not hold, a distribution release the
+package does not name, or an advisory the version cannot be placed against.
 """
 
 from collections.abc import Iterator, Sequence
@@ -41,8 +45,12 @@ from superscrubber104.feeds.osv_match import (
     in_scope,
     kind_of,
     package_of,
+    range_affects,
     read_copy,
 )
+from superscrubber104.feeds.specifiers import Allowed, SpecifierError
+from superscrubber104.feeds.specifiers import parse as parse_specifier
+from superscrubber104.feeds.versions import Unorderable
 from superscrubber104.scanners.base import DataInfo, Ready, ScanError, Target
 from superscrubber104.scanners.kev import KevFeed
 
@@ -66,6 +74,7 @@ class _Place:
     how: str  # "delivered" or "declared"
     also_in: tuple[str, ...] = ()
     releases: tuple[str, ...] = ()  # the OSV ecosystems the root filesystem around it names
+    allowed: tuple[str, ...] = ()  # with no exact version: the ranges its requirements allow
 
 
 # Where a root filesystem's package database or release file sits, below its root.
@@ -148,11 +157,19 @@ def _places(analysis: Analysis) -> Iterator[_Place]:
         yield _Place(component.purl, subject, "delivered", also, named)
     for unit in analysis.units:
         declared = unit.attributes.get("declared")
+        ranges: dict[str, list[str]] = {}
+        listed = unit.attributes.get("declaredRanges")
+        for item in listed if isinstance(listed, list) else []:
+            specifier = item.get("specifier") if isinstance(item, dict) else None
+            if isinstance(item, dict) and isinstance(specifier, str):
+                ranges.setdefault(str(item.get("purl")), []).append(specifier)
         for purl in declared if isinstance(declared, list) else []:
             if isinstance(purl, str) and in_scope(purl):
                 package = package_of(purl)
                 label = f"{package.name}@{package.version}" if package.version else package.name
-                yield _Place(purl, Subject.of_artifact(unit.root, locator=label), "declared")
+                subject = Subject.of_artifact(unit.root, locator=label)
+                allowed = tuple(sorted(set(ranges.get(purl, ())))) if not package.version else ()
+                yield _Place(purl, subject, "declared", allowed=allowed)
 
 
 def has_packages(analysis: Analysis) -> bool:
@@ -234,12 +251,14 @@ class OsvCopy:
         if package.ecosystem is None:
             self._gap(place, ctx, ready, package.why_not or "no OSV ecosystem")
             return 0
-        if not package.version:
-            self._gap(place, ctx, ready, "no exact version: advisories cannot be matched")
-            return 0
         if not copy.has(package.ecosystem):
             reason = f"the pinned OSV copy holds no {package.ecosystem} advisories"
             self._gap(place, ctx, ready, reason)
+            return 0
+        if not package.version and place.allowed and kind_of(package.ecosystem) == "pep440":
+            return self._match_range(place, package, copy, ready, ctx)
+        if not package.version:
+            self._gap(place, ctx, ready, "no exact version: advisories cannot be matched")
             return 0
         matched, unknown = 0, []
         for entry in copy.lookup(package.ecosystem, package.name):
@@ -261,15 +280,59 @@ class OsvCopy:
             )
         return 0 if matched or unknown else 1
 
+    def _match_range(
+        self, place: _Place, package: Package, copy: Copy, ready: Ready, ctx: Context
+    ) -> int:
+        """A requirement with no exact version: every advisory that covers a version one of its
+        ranges allows, marked ``version: range``. 1 when none does."""
+        ranges: list[Allowed] = []
+        for text in place.allowed:
+            try:
+                ranges.append(parse_specifier(text))
+            except (SpecifierError, Unorderable) as exc:
+                self._gap(place, ctx, ready, f"no exact version, and its range: {exc}")
+                return 0
+        allowed = " or ".join(t or "any version" for t in place.allowed)
+        matched, unknown = 0, []
+        for entry in copy.lookup(package.ecosystem or "", package.name):
+            hit: bool | None = False
+            fixed: list[str] = []
+            fixed_allowed = False
+            for one in ranges:
+                result, fixed, avoidable = range_affects(entry, one)
+                fixed_allowed = fixed_allowed or avoidable
+                if result:
+                    hit = True
+                elif result is None and hit is False:
+                    hit = None
+            if hit is None:
+                unknown.append(entry.id)
+            elif hit:
+                matched += 1
+                self._finding(
+                    place, package.name, None, entry, fixed, ctx, ready, allowed, fixed_allowed
+                )
+        if unknown:
+            self._gap(
+                place,
+                ctx,
+                ready,
+                f"no exact version, and its range ({allowed}) cannot be placed against "
+                f"{', '.join(sorted(set(unknown))[:20])}",
+            )
+        return 0 if matched or unknown else 1
+
     def _finding(
         self,
         place: _Place,
         name: str,
-        version: str,
+        version: str | None,
         entry: Entry,
         fixed: list[str],
         ctx: Context,
         ready: Ready,
+        allowed: str | None = None,
+        fixed_allowed: bool = False,
     ) -> None:
         malicious = entry.id.startswith("MAL-")
         ctx.recorder.fail(
@@ -282,6 +345,7 @@ class OsvCopy:
                 "package": name,
                 "ecosystem": entry.ecosystem,
                 "version": version,
+                "allowed": allowed,
                 "fixedVersions": fixed[:20] or None,
                 "severity": entry.severity,
                 "cvss": entry.cvss,
@@ -299,6 +363,8 @@ class OsvCopy:
                 "fixed": "true" if fixed else "false",
                 "malicious": "true" if malicious else "false",
                 "how": place.how,
+                "version": "exact" if version else "range",
+                "fixedAllowed": "true" if version is None and fixed_allowed else "false",
                 "kev": self.kev.mark(entry.id, *entry.aliases),
                 "scanner": self.name,
             },

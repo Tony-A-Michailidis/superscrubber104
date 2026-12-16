@@ -69,6 +69,24 @@ def _declared(ecosystem: str, requirements: Sequence[dict[str, JSON]], key: str)
     return list(sorted(purls))
 
 
+def _ranges(requirements: Sequence[dict[str, JSON]]) -> list[JSON]:
+    """The range each index requirement with no exact version allows, by its name-only purl
+    (``""``: any version), for matching advisories against the whole range. A name required
+    twice (under different markers, say) is listed once per range: the match takes the union,
+    wider than pip, never narrower."""
+    found = set()
+    for requirement in requirements:
+        specifier = requirement.get("specifier")
+        if requirement.get("source") != "index" or requirement.get("version"):
+            continue
+        if not isinstance(specifier, str):
+            continue
+        purl = declared_purl("python", str(requirement.get("displayName") or ""), None)
+        if purl:
+            found.add((purl, specifier))
+    return [{"purl": purl, "specifier": specifier} for purl, specifier in sorted(found)]
+
+
 def _subject(root: ArtifactRef) -> Subject:
     return Subject(SubjectKind.UNIT, unit=f"{UnitKind.PYTHON_ENVIRONMENT.value}:{root.display}")
 
@@ -148,6 +166,7 @@ class _Resolution:
             "pythonTags": list(sorted(self.pythons | self.abi3)),
             "localVersions": list(sorted(self.local_versions)),
             "declared": _declared("python", everything, "displayName"),
+            "declaredRanges": _ranges(everything),
         }
         bom_refs = {b for d in self.used if (b := as_str(d.facts.get("bomRef")))}
         unit = Unit(

@@ -463,7 +463,10 @@ def _requirement(
     source: str = "index",
     markers: str | None = None,
     url: str | None = None,
+    specifier: str | None = None,
 ) -> dict[str, Any]:
+    """One requirement. ``specifier`` is the range an index requirement with no exact version
+    allows (``""``: any version); None where it is not known."""
     return {
         "name": canon_name(name),
         "displayName": name,
@@ -473,6 +476,7 @@ def _requirement(
         "source": source,
         "markers": markers.strip() if markers else None,
         "url": url,
+        "specifier": specifier if version is None and source == "index" else None,
     }
 
 
@@ -551,6 +555,7 @@ def _requirements_txt(text: str) -> _Lock:
                 source=source,
                 markers=match["markers"],
                 url=url,
+                specifier=" ".join(spec.split()),
             )
         )
     return lock
@@ -646,6 +651,7 @@ def _pipfile_lock(text: str) -> _Lock:
                     source=kind,
                     markers=entry.get("markers"),
                     url=entry.get("git"),
+                    specifier="" if version in ("", "*") else version,
                 )
             )
     for source in (document.get("_meta") or {}).get("sources") or []:

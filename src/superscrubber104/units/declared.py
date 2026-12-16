@@ -3,7 +3,8 @@
 The SBOM lists what is delivered; a lockfile or requirements file also names what the high side
 will install, from a mirror or not at all. Those names go on the environment unit so that
 advisories can be matched against them (``plugins.osv``) even when no distribution crossed. A
-requirement with no exact version keeps its name without one: matching it is a recorded gap.
+requirement with no exact version keeps its name without one; a Python environment also lists the
+range it allows (``declaredRanges``), and the match covers the whole range.
 """
 
 from urllib.parse import quote
