@@ -1,6 +1,6 @@
 # 35. Zarf and Hauler
 
-> **Status: research done; Zarf packages are inspected (§35.5); Hauler hauls are inspected without verifying their cosign signatures (§35.6).** Facts below are from the projects' own documentation, release notes and source code, and from one real Zarf package examined offline (§35.2 and §35.5). Sources are in §35.8. Where a source was secondary or a fact could not be confirmed, that is said.
+> **Status: research done; Zarf packages are inspected (§35.5); Hauler hauls are inspected and their cosign signatures verified offline (§35.6).** Facts below are from the projects' own documentation, release notes and source code, and from one real Zarf package examined offline (§35.2 and §35.5). Sources are in §35.8. Where a source was secondary or a fact could not be confirmed, that is said.
 
 Zarf and Rancher Government Hauler are open-source tools for moving content into disconnected environments. They overlap with superscrubber104's transport side. Their job is to move content and deploy it. superscrubber104's job is to inspect content, decide by policy whether it may cross, and record evidence of why. This document records what they do as of November 2026, so that superscrubber104 can work with them rather than duplicate them, and describes how superscrubber104 inspects their packages.
 
@@ -143,7 +143,7 @@ Then, in order:
        zarf.package: signature
    ```
 
-   The package file itself carries the trust its chain establishes: signature level when the signature is verified and the checksum chain holds, checksum level when only the chain holds, none when either is broken or the package holds conflicting copies. A Hauler haul carries none, because its cosign signatures are not verified yet, so `hauler.haul: signature` fails every haul.
+   The package file itself carries the trust its chain establishes: signature level when the signature is verified and the checksum chain holds, checksum level when only the chain holds, none when either is broken or the package holds conflicting copies. A Hauler haul carries signature level only when every image in it has a verified cosign signature and it holds no charts or files, which no image signature covers (doc 20).
 4. **Trust levels.** `zarf.yaml` gets a signature-level verification when the signature verifies. Every file the chain binds also gets one: the aggregate binds `checksums.txt`, which binds the rest. An unsigned but consistent package gives those files checksum level. A broken chain gives nothing.
 5. **Images.** The container checks run over `images/`. Their findings and the `container-image` unit are rooted at `images/index.json`.
 
@@ -206,7 +206,7 @@ With an identity the policy does not accept, the signature is `untrusted` (not `
 
 `handlers/hauler.py`, kind `hauler.haul`, unit `hauler-haul`.
 
-**Recognised** by Hauler's default name (`haul*.tar`, `haul*.tar.gz`, `haul*.tar.zst`), with a tar, gzip or zstd header. It is treated as a haul only if `oci-layout` and `index.json` are at its root. A haul under another name is read as an OCI image archive when it is a plain tar, with every image check; compressed, nothing reads its layout, so its layout and signature rules are recorded as not assessed with the name to give it. Cosign signatures and attestations in any OCI layout (a haul, an image archive, a Zarf package's images) are recorded as not assessed, never as verified. A correctly named haul is not also read as a `docker save` archive by the container handler.
+**Recognised** by Hauler's default name (`haul*.tar`, `haul*.tar.gz`, `haul*.tar.zst`), with a tar, gzip or zstd header. It is treated as a haul only if `oci-layout` and `index.json` are at its root. A haul under another name is read as an OCI image archive when it is a plain tar, with every image check; compressed, nothing reads its layout, so its layout and signature rules are recorded as not assessed with the name to give it. Cosign signatures in any OCI layout (a haul, an image archive, a Zarf package's images) are verified offline (doc 20); attestations are recorded as not assessed. A correctly named haul is not also read as a `docker save` archive by the container handler.
 
 **One streaming pass**, decompressed through `archive.capped` within the archive limits: `maxRatio` (judged above `ratioMinBytes`) and `maxExpandedBytes`, the same rule as the archive walk. A package that would expand further is not assessed, hashes every member and keeps the small JSON documents (`containers.MemoryStore`). Then:
 
@@ -215,7 +215,7 @@ With an identity the policy does not accept, the signature is `untrusted` (not `
   * a blob that differs is `container.layer.digest-mismatch`, and one that is missing is `container.image.incomplete`, both existing rules; the mismatch is final;
   * images get the usual image checks.
 * **What each entry is.** Each manifest is classified from its media types and Hauler's `kind` annotation as an image, a Helm chart, a file (named from its layer's `org.opencontainers.image.title`), a signature, an attestation or an SBOM. Only images get image checks, so a chart or a signature is never reported as "runs as root". Content decides before labels: a manifest with an image config and any filesystem layer is an image, whatever its `kind` annotation or tag (`.sig`, `.att`) says, because nothing authenticates those. Labels only name manifests whose layers are all signatures, attestations, SBOMs, charts or files. This change is in the container handler and applies to any OCI layout (doc 20).
-* **Signatures.** When a haul carries cosign signatures or attestations, `upstream.signature.invalid` and `.untrusted` are recorded as **not assessed**. The reason says that superscrubber104 does not verify cosign signatures yet, and that Hauler verifies them when it saves and loads. The unit says `signaturesVerified: false`.
+* **Signatures.** Cosign signatures are verified offline by the container checks against `trust.upstream` keys with scope `container.image` (doc 20): `upstream.signature.invalid` (final) and `.untrusted` (policy). Pin the same key or keyless identity Hauler is given with `--key` or `--certificate-identity`. Attestations are recorded as **not assessed**. The unit counts `signaturesVerified` and `imagesSigned`, and each image's summary says whether a verified signature covers it.
 * **Contents.** The archive walk inspects every blob:
   * image layers, so models in images reach the model handlers;
   * chart archives;
@@ -228,12 +228,12 @@ No new rules were needed.
 * an image with a model in its layer;
 * a chart;
 * a file;
-* a cosign signature.
+* a cosign signature (a placeholder; real key and keyless signatures are in `tests/test_cosign.py`).
 
 It is checked as tar, gzip and, on 3.14, zstd; changed and missing blobs are also tested. Damaged and odd hauls are in the robustness tests. **Not validated on a real haul**: none was published to examine, and the owner chose not to build one with Hauler (§35.7, question 5). The layout follows Hauler's documentation and source constants. Check one real haul before relying on the classification of charts, files and signatures.
 
 **Not built:**
-* verifying cosign signatures, which are simple-signing payloads in OCI artifacts, a different format from Sigstore bundles;
+* verifying cosign attestations, and signatures kept as Sigstore bundles in OCI referrers;
 * chunked hauls (`haul.tar.zst.001`, …), which are walked as unrecognised files;
 * hauls under names other than Hauler's default.
 

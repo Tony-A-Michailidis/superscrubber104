@@ -1,5 +1,5 @@
-"""Hauler hauls: the OCI layout checked, contents listed, cosign signatures recorded as not
-assessed. Hauls are synthetic (``tests/hauler_fixtures.py``); none was published to check."""
+"""Hauler hauls: the OCI layout checked, contents listed, cosign signatures verified (in detail
+in ``test_cosign.py``). Hauls are synthetic (``tests/hauler_fixtures.py``); none was published to check."""
 
 from pathlib import Path
 from typing import Any
@@ -46,13 +46,13 @@ def test_haul_contents_are_listed_and_checked(tmp_path: Path, name: str, fmt: st
     assert unit["images"] == ["docker.io/example/model-server:2.1"]
     assert unit["charts"] == ["hauler/demo:1.0.0"]
     assert unit["files"] == ["install.sh"]
-    assert len(unit["signatures"]) == 1 and unit["signaturesVerified"] is False
+    assert len(unit["signatures"]) == 1 and unit["signaturesVerified"] == 0
     (images,) = [u for u in result.analysis.units if u.kind is UnitKind.CONTAINER_IMAGE]
     assert images.root.display == name
-    # The cosign signature is carried but not verified by superscrubber104: recorded, never dropped.
+    # The placeholder signature cannot be verified: recorded as such, never dropped.
     (finding,) = found["upstream.signature.untrusted"]
-    assert finding.result is Result.NOT_ASSESSED
-    assert "cosign" in str(finding.not_assessed_reason)
+    assert finding.result is Result.FAIL
+    assert finding.detail["signatures"][0]["status"] == "unverifiable"
     # Content is walked: the model in the image layer, the chart's templates.
     displays = {a.ref.display: a for a in result.analysis.artifacts}
     model = next(d for d in displays if d.endswith("models/tiny/model.safetensors"))
@@ -179,8 +179,10 @@ def test_a_compression_bomb_stops_at_the_ratio_not_at_500_gib(tmp_path: Path) ->
 @pytest.mark.parametrize(("name", "fmt"), [("export.tar", "tar"), ("export.tar.gz", "gzip")])
 def test_a_renamed_haul_is_never_silently_unchecked(tmp_path: Path, name: str, fmt: str) -> None:
     found = findings_of(_run(tmp_path, haul(), name, fmt))
-    # Its cosign signature is recorded as not verified, whatever reads the layout ...
-    assert [f.result for f in found["upstream.signature.untrusted"]] == [Result.NOT_ASSESSED]
+    # Its cosign signature is never silently unchecked: checked (here, not verified) when the
+    # layout is read, "not assessed" when nothing could read it ...
+    expected = Result.NOT_ASSESSED if fmt == "gzip" else Result.FAIL
+    assert [f.result for f in found["upstream.signature.untrusted"]] == [expected]
     if fmt == "gzip":  # ... and a layout nothing recognised says so, with how to fix it
         (gap,) = found["container.layer.digest-mismatch"]
         assert gap.result is Result.NOT_ASSESSED and "haul.tar.zst" in str(gap.not_assessed_reason)

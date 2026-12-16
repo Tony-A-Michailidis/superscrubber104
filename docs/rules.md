@@ -294,7 +294,7 @@ superscrubber104 records 216 rules. Each finding names its rule, so this is what
 |---|---|---|---|---|
 | `upstream.checksum-mismatch` | critical | refuse (final) | SI-7, SR-11 | **File differs from its publisher's checksum list.** The publisher's SHA256SUMS (or similar) lists a different hash for this file. |
 | `upstream.signature.invalid` | critical | refuse (final) | SI-7, SR-4, SR-11 | **Publisher's signature does not verify.** A detached signature or signed checksum list from a pinned key does not hold. |
-| `upstream.signature.untrusted` | medium | require-approval | SR-4 | **Publisher's signature is from a key the policy does not pin.** Pin the publisher's key under trust.upstream (scope file.signed or file.checksums). |
+| `upstream.signature.untrusted` | medium | require-approval | SR-4 | **Publisher's signature is from a key the policy does not pin.** Pin the publisher's key under trust.upstream, with the scope of what it signs (file.signed, file.checksums, zarf.package, container.image). |
 
 ## Python packages and environments
 

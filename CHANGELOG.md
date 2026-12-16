@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Cosign signatures on container images are verified offline, in any OCI layout: an image archive, a Hauler haul, a Zarf package's images. Pin the publisher's key, CA certificate or Sigstore trusted root and identities under `trust.upstream` with scope `container.image`. A signature that does not hold is `upstream.signature.invalid` (final); one from a key the policy does not pin is `upstream.signature.untrusted`. A signed image index covers the images it lists, and a haul or image archive whose images are all covered earns signature-level trust for `trust.minimum`. Checked on a real keyless signature from registry.k8s.io. Attestations, and signatures kept as Sigstore bundles in OCI referrers, are still recorded as not assessed.
 - Pictures of every interface screen, from one transfer of the demo delivery, in the README and `docs/ui.md`.
 
 ### Changed

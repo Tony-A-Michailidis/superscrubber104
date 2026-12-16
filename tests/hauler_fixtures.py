@@ -7,9 +7,13 @@ Helm's and Hauler's media types. No real haul was available, so these follow the
 source's constants, not a sample.
 """
 
+import base64
 import gzip
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 
 from tests.model_fixtures import safetensors_bytes
 from tests.zarf_fixtures import sha, tar
@@ -69,8 +73,55 @@ class Layout:
         }
 
 
-def haul(*, signatures: bool = True) -> dict[str, bytes]:
-    """An image (with a model in its layer), a chart, a file, and a signature for the image."""
+Signer = Callable[[bytes], bytes]  # a Zarf fixture signer: bytes -> a message-signature bundle
+
+
+def cosign_layer(digest: str, signer: Signer) -> tuple[bytes, Mapping[str, str]]:
+    """A cosign simple-signing payload for ``digest`` and the annotations ``cosign sign`` puts on
+    its layer, made from the Sigstore bundle a Zarf fixture signer writes."""
+    payload = json.dumps(
+        {
+            "critical": {
+                "identity": {"docker-reference": "docker.io/example/model-server"},
+                "image": {"docker-manifest-digest": digest},
+                "type": "cosign container image signature",
+            },
+            "optional": None,
+        }
+    ).encode()
+    bundle = json.loads(signer(payload))
+    material = bundle["verificationMaterial"]
+    notes = {"dev.cosignproject.cosign/signature": bundle["messageSignature"]["signature"]}
+    if "certificate" in material:
+        der = base64.b64decode(material["certificate"]["rawBytes"])
+        pem = x509.load_der_x509_certificate(der).public_bytes(serialization.Encoding.PEM)
+        notes["dev.sigstore.cosign/certificate"] = pem.decode()
+    for entry in material.get("tlogEntries", []):
+        notes["dev.sigstore.cosign/bundle"] = json.dumps(
+            {
+                "SignedEntryTimestamp": entry["inclusionPromise"]["signedEntryTimestamp"],
+                "Payload": {
+                    "body": entry["canonicalizedBody"],
+                    "integratedTime": int(entry["integratedTime"]),
+                    "logIndex": int(entry["logIndex"]),
+                    "logID": base64.b64decode(entry["logId"]["keyId"]).hex(),
+                },
+            }
+        )
+    return payload, notes
+
+
+def haul(
+    *,
+    signatures: bool = True,
+    signer: Signer | None = None,
+    signs: str | None = None,
+    extras: bool = True,
+) -> dict[str, bytes]:
+    """An image (with a model in its layer), a chart, a file, and a signature for the image.
+
+    The signature is a placeholder unless ``signer`` signs it; ``signs`` names another digest
+    for it to sign. Without ``extras`` the haul holds the image (and its signature) only."""
     layout = Layout()
     layer_tar = tar(
         {
@@ -92,6 +143,24 @@ def haul(*, signatures: bool = True) -> dict[str, bytes]:
         [(gzip.compress(layer_tar, mtime=0), "application/vnd.oci.image.layer.v1.tar+gzip", {})],
         kind="dev.hauler/image",
     )
+    if extras:
+        _extras(layout)
+    if signatures:
+        payload, notes = (
+            cosign_layer(signs or f"sha256:{image}", signer)
+            if signer
+            else (b'{"critical": {}}', {"dev.cosignproject.cosign/signature": "MEUCIQ"})
+        )
+        layout.add(
+            f"docker.io/example/model-server:sha256-{image}.sig",
+            (b'{"architecture": "", "os": ""}', "application/vnd.oci.image.config.v1+json"),
+            [(payload, "application/vnd.dev.cosign.simplesigning.v1+json", notes)],
+            kind="dev.hauler/sigs",
+        )
+    return layout.members()
+
+
+def _extras(layout: Layout) -> None:
     layout.add(
         "hauler/demo:1.0.0",
         (b'{"name": "demo", "version": "1.0.0"}', "application/vnd.cncf.helm.config.v1+json"),
@@ -114,20 +183,6 @@ def haul(*, signatures: bool = True) -> dict[str, bytes]:
             )
         ],
     )
-    if signatures:
-        layout.add(
-            f"docker.io/example/model-server:sha256-{image}.sig",
-            (b'{"architecture": "", "os": ""}', "application/vnd.oci.image.config.v1+json"),
-            [
-                (
-                    b'{"critical": {}}',
-                    "application/vnd.dev.cosign.simplesigning.v1+json",
-                    {"dev.cosignproject.cosign/signature": "MEUCIQ"},
-                )
-            ],
-            kind="dev.hauler/sigs",
-        )
-    return layout.members()
 
 
 def haul_bytes(members: Mapping[str, bytes], fmt: str = "tar") -> bytes:

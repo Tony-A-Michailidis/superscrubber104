@@ -279,7 +279,7 @@ Neither inspects what is inside the artifacts, applies a site's policy, or recor
 | | Zarf / Hauler | superscrubber104 |
 |---|---|---|
 | Package, transfer, deploy or serve | yes | carries any files; `stage` writes local repositories, never deploys |
-| Signatures and checksums of what they carry | yes | Zarf's checksums and signature verified again; Hauler's cosign signatures not yet (recorded as not assessed); plus its own bundle signature and replay ledger |
+| Signatures and checksums of what they carry | yes | Zarf's checksums and signature verified again; cosign signatures on images verified offline (attestations recorded as not assessed); plus its own bundle signature and replay ledger |
 | SBOM | Zarf generates (Syft); Hauler carries upstream SBOMs | generates (CycloneDX, ML-BOM) from what it inspected |
 | Inspection of content: models, pickles, prompts, secrets, offline readiness | not documented | yes |
 | Policy decision, approvals, evidence mapped to NIST 800-53 (or a site's own control profile) | not documented | yes |
@@ -291,7 +291,7 @@ superscrubber104 opens Zarf packages without running Zarf. It checks:
 
 Everything inside a Zarf package, including models in image layers, goes through the same handlers as any other delivery. zstd-compressed packages, Zarf's default, are read on Python 3.14, or on 3.11 to 3.13 with the optional extra: `pip install 'superscrubber104[zstd]'`.
 
-Hauler hauls are opened too: their image layout is checked and their images, charts and files are inspected. The cosign signatures they carry are recorded as "not assessed", because superscrubber104 does not verify cosign signatures yet. [Doc 35](docs/design/35-zarf-and-hauler.md) has the details, and records with sources what each tool does as of Zarf 1.0 and Hauler 2.1.
+Hauler hauls are opened too: their image layout is checked and their images, charts and files are inspected. The cosign signatures they carry, and those in any image layout, are verified offline against the keys or keyless identities the policy pins. [Doc 35](docs/design/35-zarf-and-hauler.md) has the details, and records with sources what each tool does as of Zarf 1.0 and Hauler 2.1.
 
 ## Status and limits
 

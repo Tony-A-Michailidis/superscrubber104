@@ -48,6 +48,15 @@ An OCI layout can hold more than images. Each manifest is classified from its co
 * they get no image checks (user, environment, start command);
 * they are listed under `artifacts` instead of `images`.
 
+**Cosign signatures** kept beside an image in a layout (a manifest tagged `sha256-<digest>.sig`, one *simple-signing* layer per signature) are verified offline (`formats/cosign.py`). The layer blob is a small JSON payload naming the signed manifest's digest; its annotations hold the signature, the signer's certificate and chain (PEM), and the Rekor log entry with its signed promise. Each layer becomes the same message-signature bundle Zarf's and the model signatures use ([24](24-signatures-and-eval.md)), and is checked against `trust.upstream` keys with scope `container.image`: a pinned public key, a certificate chain to a pinned CA, or keyless against a pinned Sigstore trusted root with the accepted identities and OIDC issuers.
+
+* A signature that does not hold is `upstream.signature.invalid` (final); one that holds for nothing the policy pins, or that cannot be read, is `upstream.signature.untrusted` (policy), with the status (`untrusted`, `unverifiable`) and reasons for each. With a bare key a failed signature cannot tell a changed payload from another key, so it is untrusted, as everywhere; the changed payload blob is a final digest mismatch anyway.
+* The payload names a manifest digest. A signed image index vouches for the manifests it lists, each hash-checked (registry.k8s.io signs the multi-platform index). A signature for a digest the layout does not hold covers nothing, and says so (`signedPresent: false`).
+* Each image's summary records `cosign`: verified with signer and anchor, or not. The layout as a whole (the image archive, or a haul) gets a signature-level verification for `trust.minimum` only when every image in it is covered and it holds nothing else a signature would have to vouch for (a chart or a file is not signed by an image signature); attestations and the signatures themselves don't count.
+* Cosign attestations, and signatures kept as Sigstore bundles in OCI referrers (newer cosign), are recorded as not assessed, with the reason.
+
+Checked on a real keyless signature of `registry.k8s.io/pause:3.10` against Sigstore's public trusted root: verified for `krel-trust@k8s-releng-prod.iam.gserviceaccount.com` (`https://accounts.google.com`), untrusted for another identity, invalid with one byte of the payload changed.
+
 The same checks run over layouts inside other archives: the Zarf and Hauler handlers ([35](35-zarf-and-hauler.md)) fill an in-memory store from one streaming pass.
 
 The image ID (config digest) is computed from the config content, never taken from a file name. Layers are archives, so the archive walk ([18](18-bundle-and-verification.md)) inspects their contents with every other handler: a model, a wheel or an MCP config inside a layer is found and checked.
@@ -133,7 +142,7 @@ New controls: **AC-6** (least privilege: permissions, root user, capabilities), 
 
 - **MCP capabilities** are found per file by pattern, for Python, JavaScript/TypeScript, Go, Java, Kotlin, C# and Rust servers. Helper modules are not followed; tool names fill part of that gap.
 - **Injection detection** is pattern-based. It catches the common forms and every invisible character; a paraphrased instruction passes. A finding is a prompt for review, not proof; no finding is not proof of safety.
-- **Container layers** are inspected as separate archives. Whiteouts are not applied, so a file deleted in a later layer is still inspected (the conservative choice). zstd-compressed layers are recognised and reported as not assessed (no zstd in the standard library). Image signatures (cosign, Notation) are not verified yet (phase 1d).
+- **Container layers** are inspected as separate archives. Whiteouts are not applied, so a file deleted in a later layer is still inspected (the conservative choice). zstd-compressed layers are recognised and reported as not assessed (no zstd in the standard library). Cosign's simple-signing image signatures are verified (above); cosign attestations, Sigstore-bundle referrers and Notation signatures are recorded, not verified.
 - **RPM databases** are recognised but not parsed: RHEL, AlmaLinux and Fedora images have no OS package components yet.
 - **Installed Python packages** are listed but their `RECORD` is not verified (installers rewrite it); only wheels are.
 - **Environment markers** are not evaluated against a target; conditional requirements are reported at the same severity, with the attribute `kind: conditional`. Runtime profiles ([23](23-offline-and-runtime.md)) now describe the target, but markers are not yet evaluated against them ([roadmap](../roadmap.md)).

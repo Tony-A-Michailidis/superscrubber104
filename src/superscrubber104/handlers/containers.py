@@ -11,6 +11,10 @@ manifests and configs), never by running a container engine:
   the containerd store writes it: the platforms present are checked in full and the others are
   recorded as not delivered.
 * **Configuration.** The image's user (root by default), and literal credentials in ``ENV``.
+* **Signatures.** Cosign signatures kept beside the images (``sha256-<digest>.sig``) are verified
+  offline against ``trust.upstream`` keys with scope ``container.image``: a key, a certificate
+  chain, or keyless Sigstore. The signed digest names an image manifest or an image index; an
+  index vouches for the manifests it lists. Attestations are recorded as not assessed.
 
 The layers themselves are tar archives, so the ordinary archive walk opens them and every file
 inside goes through the other handlers: models, packages, agent configurations and OS package
@@ -29,10 +33,22 @@ from typing import IO, Any, Protocol
 
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
-from superscrubber104.core.model import ArtifactRef, Subject, ToolRef, UnitKind
+from superscrubber104.core.model import (
+    ArtifactRef,
+    Result,
+    Subject,
+    ToolRef,
+    TrustLevel,
+    UnitKind,
+    Verification,
+)
+from superscrubber104.formats.cosign import parse_layer
+from superscrubber104.formats.sigstore import BundleError, Outcome
+from superscrubber104.handlers.ai.signature import verify_bundle
 from superscrubber104.handlers.common import is_literal_secret, make_claim, name_of
 
 TOOL = ToolRef("superscrubber104.containers", __version__)
+SCOPE = "container.image"  # what a trust.upstream key must name to vouch for image signatures
 _DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 _JSON_LIMIT = 16 << 20
 _INDEX_TYPES = (
@@ -55,6 +71,7 @@ _HAULER_KINDS = {
 # Layer media types that are not a filesystem: signatures, attestations, SBOMs, charts, files.
 _NOT_FILESYSTEM = (
     "cosign.simplesigning",
+    "dev.sigstore.bundle",
     "dsse.envelope",
     "in-toto",
     "spdx",
@@ -76,6 +93,10 @@ class _Store(Protocol):
     def sha256(self, path: str) -> str | None: ...
 
     def json(self, path: str) -> Any: ...
+
+    def data(self, path: str) -> bytes:
+        """A small document's bytes (at most a JSON document's limit)."""
+        ...
 
     def blobs(self) -> Iterator[str]:
         """Blobs to check even when nothing references them."""
@@ -132,10 +153,13 @@ class MemoryStore:
     def sha256(self, path: str) -> str | None:
         return self.digests.get(path)
 
-    def json(self, path: str) -> Any:
+    def data(self, path: str) -> bytes:
         if path not in self.documents:
             raise ValueError(f"{path} is missing or was too large to read")
-        return json.loads(self.documents[path])
+        return self.documents[path]
+
+    def json(self, path: str) -> Any:
+        return json.loads(self.data(path))
 
     def blobs(self) -> Iterator[str]:
         return (p for p in sorted(self.digests) if p.startswith("blobs/sha256/"))
@@ -173,11 +197,14 @@ class _TarStore:
             self._hashes[path] = digest.hexdigest()
         return self._hashes[path]
 
-    def json(self, path: str) -> Any:
-        if self.members[path].size > _JSON_LIMIT:
-            raise ValueError(f"{path} is too large")
+    def data(self, path: str) -> bytes:
+        if path not in self.members or self.members[path].size > _JSON_LIMIT:
+            raise ValueError(f"{path} is missing or too large")
         with self._open(path) as handle:
-            return json.loads(handle.read())
+            return handle.read()
+
+    def json(self, path: str) -> Any:
+        return json.loads(self.data(path))
 
     def blobs(self) -> Iterator[str]:
         return (p for p in self.members if p.startswith("blobs/sha256/"))
@@ -200,12 +227,15 @@ class _DirStore:
         view = self.index.resolve(path)
         return view.sha256 if view else None
 
-    def json(self, path: str) -> Any:
+    def data(self, path: str) -> bytes:
         view = self.index.resolve(path)
         if view is None or view.size > _JSON_LIMIT:
             raise ValueError(f"{path} is missing or too large")
         with view.open() as stream:
-            return json.loads(stream.read())
+            return stream.read(_JSON_LIMIT + 1)
+
+    def json(self, path: str) -> Any:
+        return json.loads(self.data(path))
 
     def blobs(self) -> Iterator[str]:
         return iter(())  # blobs are checked as they are referenced
@@ -222,6 +252,8 @@ class _Image:
     # image, or what else an OCI layout holds: helm-chart, file, signature, attestation, sbom...
     kind: str = "image"
     title: str | None = None  # a file's name, from its layer's annotations
+    # a cosign signature's simple-signing layers: (blob path, the layer's annotations)
+    signatures: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
 
 def _d(value: object) -> dict[str, Any]:
@@ -264,7 +296,11 @@ def _artifact_kind(annotations: dict[str, Any], document: Any) -> str:
         return "helm-chart"
     if any(m.startswith("application/vnd.content.hauler.file") for m in layers):
         return "file"
-    if any("cosign.simplesigning" in m for m in layers) or reference.endswith(".sig"):
+    if (
+        any("cosign.simplesigning" in m or "dev.sigstore.bundle" in m for m in layers)
+        or "dev.sigstore.bundle" in str(document.get("artifactType") or "")
+        or reference.endswith(".sig")
+    ):
         return "signature"
     if any("dsse.envelope" in m or "in-toto" in m for m in layers) or reference.endswith(".att"):
         return "attestation"
@@ -281,6 +317,30 @@ def _title(document: Any) -> str | None:
         if isinstance(annotations, dict) and annotations.get("org.opencontainers.image.title"):
             return str(annotations["org.opencontainers.image.title"])[:300]
     return None
+
+
+def _signature_layers(document: Any) -> list[tuple[str, dict[str, Any]]]:
+    """A cosign signature manifest's simple-signing layers, each one signature."""
+    found = []
+    for layer in _l(document.get("layers")) if isinstance(document, dict) else []:
+        if isinstance(layer, dict) and "cosign.simplesigning" in str(layer.get("mediaType")):
+            path = _blob(str(layer.get("digest", ""))) or f"<invalid digest {layer.get('digest')}>"
+            found.append((path, _d(layer.get("annotations"))))
+    return found
+
+
+def _sigstore_bundle(store: _Store, manifest: _Image) -> bool:
+    """Whether a signature manifest holds a Sigstore bundle (an OCI referrer) instead."""
+    path = _blob(str(manifest.manifest_digest))
+    try:
+        document = store.json(path) if path else None
+    except (ValueError, OSError, KeyError, tarfile.TarError, RecursionError):
+        return False
+    if not isinstance(document, dict):
+        return False
+    media = [str(document.get("artifactType") or "")]
+    media += [str(_d(layer).get("mediaType") or "") for layer in _l(document.get("layers"))]
+    return any("dev.sigstore.bundle" in m for m in media)
 
 
 def _platform(descriptor: dict[str, Any]) -> str:
@@ -309,6 +369,7 @@ class _Reader:
         self.mismatched: list[dict[str, object]] = []
         self.checked: set[str] = set()
         self.not_delivered: list[str] = []
+        self.indexes: dict[str, set[str]] = {}  # image index digest -> the manifests it lists
 
     def need(self, path: str | None, what: str) -> bool:
         if path is None or not self.store.exists(path):
@@ -385,6 +446,11 @@ class _Reader:
                 isinstance(document, dict) and "manifests" in document
             ):
                 if depth < 2:
+                    self.indexes[str(descriptor.get("digest"))] = {
+                        str(d.get("digest"))
+                        for d in _l(_d(document).get("manifests"))
+                        if isinstance(d, dict)
+                    }
                     images += self._oci(document, depth + 1)
                 continue
             annotations = _d(descriptor.get("annotations"))
@@ -412,6 +478,7 @@ class _Reader:
                     layers,
                     kind=kind,
                     title=_title(document) if kind == "file" else None,
+                    signatures=_signature_layers(document) if kind == "signature" else [],
                 )
             )
         if absent and depth > 0 and any(i.kind == "image" for i in images):
@@ -608,15 +675,46 @@ def inspect_store(
         for image in images
         if image.kind != "image"
     ]
-    signed = [o for o in others if o["kind"] in ("signature", "attestation")]
-    if signed:  # carried, never dropped, and never taken as verified
+    verifications: dict[ArtifactRef, tuple[Verification, ...]] = {}
+    if any(i.kind == "signature" for i in images):
+        covered, records = _verify_signatures(store, reader, images, ctx, subject)
+        metadata_signatures: list[dict[str, object]] | None = records
+        for image, summary in zip([i for i in images if i.kind == "image"], summaries, strict=True):
+            outcome = covered.get(str(image.manifest_digest))
+            summary["cosign"] = (
+                {"status": "verified", "signer": outcome.signer, "anchor": outcome.anchor}
+                if outcome
+                else {"status": "not signed by a verified signature"}
+            )
+        # The layout as a whole earns the signature only when every image in it is covered and
+        # it holds nothing else a signature would have to vouch for (attestations and the
+        # signatures themselves are about the images, not content that runs).
+        content = [i for i in images if i.kind not in ("signature", "attestation")]
+        outcomes = [covered.get(str(i.manifest_digest)) for i in content]
+        pairs = zip(content, outcomes, strict=True)
+        if content and all(o is not None and i.kind == "image" for i, o in pairs):
+            first = next(o for o in outcomes if o is not None)
+            verifications[view.ref] = (
+                Verification(
+                    "cosign",
+                    TrustLevel.SIGNATURE,
+                    Result.PASS,
+                    first.signer,
+                    first.anchor,
+                    {"images": len(content)},
+                ),
+            )
+    else:
+        metadata_signatures = None
+    attestations = [o for o in others if o["kind"] == "attestation"]
+    if attestations:  # carried, never dropped, and never taken as verified
         ctx.recorder.not_assessed(
             ("upstream.signature.invalid", "upstream.signature.untrusted"),
             subject,
             tool=TOOL,
-            reason=f"the layout carries {len(signed)} cosign signatures or attestations; "
-            "superscrubber104 does not verify cosign signatures yet (Hauler verifies them when "
-            "it saves and loads a haul)",
+            reason=f"the layout carries {len(attestations)} cosign attestations; superscrubber104 "
+            "does not verify cosign attestations yet (Hauler verifies them when it saves and "
+            "loads a haul)",
         )
     if root is None and isinstance(store, _TarStore):
         root = view.ref
@@ -627,10 +725,112 @@ def inspect_store(
     metadata: dict[str, object] = {"images": summaries, "blobsChecked": len(reader.checked)}
     if others:
         metadata["artifacts"] = others
+    if metadata_signatures is not None:
+        metadata["signatures"] = metadata_signatures
     if reader.not_delivered:
         counts = Counter(reader.not_delivered)
         metadata["notDelivered"] = {key: counts[key] for key in sorted(counts)}
-    return Inspection(kind=kind, metadata={"container": metadata}, claims=claims)
+    return Inspection(
+        kind=kind, metadata={"container": metadata}, claims=claims, verifications=verifications
+    )
+
+
+def _verify_signatures(
+    store: _Store, reader: _Reader, images: list[_Image], ctx: Context, subject: Subject
+) -> tuple[dict[str, Outcome], list[dict[str, object]]]:
+    """Verify every cosign signature in the layout against the policy's ``container.image``
+    pins. Returns the verified outcome for each image manifest a signature covers (directly, or
+    through an image index it signs) and a record of every signature."""
+    records: list[dict[str, object]] = []
+    signed: dict[str, Outcome] = {}
+    for manifest in (i for i in images if i.kind == "signature"):
+        layers = manifest.signatures or [("", {})]
+        for path, annotations in layers:
+            record: dict[str, object] = {"manifest": manifest.manifest_digest}
+            if not path and _sigstore_bundle(store, manifest):
+                # Newer cosign keeps a Sigstore bundle as an OCI referrer of the image instead.
+                record.update({"status": "not-assessed", "form": "sigstore-bundle referrer"})
+                records.append(record)
+                continue
+            if not path:
+                outcome = Outcome(
+                    "unverifiable",
+                    "unknown",
+                    reasons=["no simple-signing layer: not a cosign signature this tool reads"],
+                )
+            else:
+                record["layer"] = path
+                try:
+                    parsed = parse_layer(annotations, store.data(path))
+                except BundleError as exc:
+                    outcome = Outcome("unverifiable", "unknown", reasons=[str(exc)[:300]])
+                except (ValueError, OSError, tarfile.TarError) as exc:
+                    reason = f"the payload could not be read: {exc}"[:300]
+                    outcome = Outcome("unverifiable", "unknown", reasons=[reason])
+                else:
+                    outcome = verify_bundle(parsed.bundle, ctx, SCOPE, "container images")
+                    record["signs"] = parsed.digest
+                    if parsed.reference:
+                        record["reference"] = parsed.reference
+                    if outcome.status == "verified":
+                        signed.setdefault(parsed.digest, outcome)
+            record.update(
+                {
+                    "method": outcome.method,
+                    "status": outcome.status,
+                    "signer": outcome.signer,
+                    "anchor": outcome.anchor,
+                    "reasons": list(outcome.reasons),
+                }
+            )
+            records.append(record)
+    # A signed image index vouches for the manifests it lists (each one hash-checked).
+    covered = dict(signed)
+    for _ in range(3):
+        for index, listed in reader.indexes.items():
+            if index in covered:
+                for digest in listed:
+                    covered.setdefault(digest, covered[index])
+    present = {str(i.manifest_digest) for i in images} | set(reader.indexes)
+    for record in records:
+        if "signs" in record:
+            record["signedPresent"] = record["signs"] in present
+    recorder = ctx.recorder
+    unread = [r for r in records if r["status"] == "not-assessed"]
+    if unread:
+        recorder.not_assessed(
+            ("upstream.signature.invalid", "upstream.signature.untrusted"),
+            subject,
+            tool=TOOL,
+            reason=f"the layout carries {len(unread)} signatures as Sigstore bundles stored as OCI "
+            "referrers; superscrubber104 verifies cosign's simple-signing signatures, not that "
+            "form yet",
+        )
+        records = [r for r in records if r["status"] != "not-assessed"]
+        if not records:
+            return covered, unread
+    invalid = [r for r in records if r["status"] == "invalid"]
+    doubtful = [r for r in records if r["status"] in ("untrusted", "unverifiable")]
+    if invalid:
+        recorder.fail(
+            "upstream.signature.invalid",
+            subject,
+            tool=TOOL,
+            detail={"signatures": invalid[:50], "count": len(invalid)},
+        )
+    else:
+        recorder.passed("upstream.signature.invalid", len(records))
+    if doubtful:
+        recorder.fail(
+            "upstream.signature.untrusted",
+            subject,
+            tool=TOOL,
+            detail={"signatures": doubtful[:50], "count": len(doubtful)},
+            attributes={"status": str(doubtful[0]["status"]), "method": str(doubtful[0]["method"])},
+        )
+    elif signed:
+        recorder.passed("upstream.signature.untrusted", len(records))
+    return covered, [*records, *unread]
 
 
 _BLOB_PATH = re.compile(r"(?:^|/)blobs/sha256/[0-9a-f]{64}$")

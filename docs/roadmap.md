@@ -41,14 +41,14 @@ Everything below, in the order it will be taken up after the front end. Each ite
      * The offline checks read only the first 8 MiB of 3 large files: read them whole.
      * Content inside archives that is asked to be delivered unpacked (checksum lists, mirror metadata, Helm charts, agent skills and MCP servers for SkillSpector): check it from a temporary extraction. SkillSpector ran for 0.1 s on the real delivery because every skill and MCP server in it is inside an image or archive.
      * An image's RPM database in the SQLite format could not be read (1).
-     * Cosign signatures (6): item 2 below. Two signature timestamps need a certificate pinned (policy).
+     * ~~Cosign signatures (6)~~: done 2026-12-16 (item 2). Two signature timestamps need a certificate pinned (policy).
    * **Priority (owner, 2026-12-05): spread the slow single-core work over several cores.** The whole-delivery offline readiness check took 8 to 10 minutes on one core (about 150,000 files and archive members read for endpoints, downloads and hosts), and the analysis phase another 10. Profile first, then run independent per-file work in parallel processes, with the evidence identical to a single-core run (the same findings, in the same order). Bandit belongs here too: it has no option to use more than one core, so one process read every Python file in turn (9 minutes on the trial). Split its files into one share per core, run the shares side by side, and merge the results in a fixed order; files with identical content are scanned once and the result recorded for every copy (every file still appears in the evidence, scanned or not assessed).
    * ~~SciPy reported as AGPL-3.0~~: done 2026-12-04. Every licence in a text is reported (SciPy: BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1), and the GNU licences are told apart by their title lines.
    * The OSV copy (465,375 advisories, 14 ecosystems) takes minutes to load and most of 13 GB of memory: load only the ecosystems the delivery holds, or an on-disk index.
    * ~~Semgrep's 458 batches~~: done 2026-12-04, one run per folder of up to 20,000 files (six times faster on a sample), default ignores and the 1 MB limit off, skipped files recorded as gaps. Still open: identical archives scanned once and reported everywhere they occur.
    * ~~Trivy wrote into its pinned cache~~: done 2026-12-04, each run gets a checked private copy; the Java database is fetched and pinned ([scanners.md](scanners.md)).
    * ~~ClamAV's limits~~: done 2026-12-04, every limit lifted that can be; archives scanned part by part; files over 2 GiB in slices and by hash (`malware.scan.partial`).
-2. **Cosign verification** for signed container images and Hauler hauls. The real delivery's image carries one cosign signature, recorded as not assessed.
+2. ~~**Cosign verification** for signed container images and Hauler hauls~~: done 2026-12-16, offline against `trust.upstream` scope `container.image` (key, certificate or keyless). Attestations and Sigstore-bundle referrers are still recorded as not assessed.
 3. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
 4. **A trust-model walkthrough** in the documentation: who signs what, what each signature proves, and where the trust is pinned.
 5. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
@@ -64,7 +64,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 
 | Item | Today | Where |
 |---|---|---|
-| Cosign verification for Hauler hauls and signed container images | signatures recorded as not assessed | [35](design/35-zarf-and-hauler.md) |
+| Cosign attestations, and signatures kept as Sigstore bundles in OCI referrers | recorded as not assessed (simple-signing signatures are verified) | [20](design/20-software-and-agents.md) |
 | Signatures still only recorded: OVA certificates over the manifest, JetBrains Marketplace plugins | recorded, not verified (jar, NuGet and VS Code Marketplace signatures, timestamps and countersignatures are verified) | [31](design/31-ide-extensions.md), [32](design/32-vm-images.md) |
 | Authenticode, codesign and ELF signatures on any executable, and Authenticode results feeding `trust.minimum` | recorded as present or absent; Authenticode verified for Windows updates only, as findings | [21](design/21-scanners-and-basics.md), [33](design/33-patching-and-feeds.md) |
 | Sigstore: RFC 3161 timestamps, certificate transparency entries, Rekor inclusion proofs against a checkpoint, Rekor v2 | the signed entry timestamp from a pinned Rekor key is verified | [24](design/24-signatures-and-eval.md) |

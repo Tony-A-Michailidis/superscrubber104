@@ -10,9 +10,11 @@ One streaming pass hashes every member and keeps the small JSON documents. Then:
   every referenced blob be present (both final), and images get the usual image checks.
 * **Contents.** Images, charts and files are listed on a ``hauler-haul`` unit, with which of
   them carry signatures, attestations or SBOMs.
-* **Signatures.** Hauler verifies cosign signatures when it saves and loads a haul. superscrubber104
-  does not verify cosign signatures yet, so when a haul carries them that is recorded as "not
-  assessed", never as verified.
+* **Signatures.** The cosign signatures a haul carries are verified offline by the container
+  checks, against ``trust.upstream`` keys with scope ``container.image``. The haul earns a
+  signature-level verification only when every image in it is covered and it holds nothing else
+  (charts and files are not signed by an image signature). Attestations are recorded as "not
+  assessed".
 
 Everything inside (chart archives, files, image layers and the models in them) goes through the
 ordinary archive walk. Not validated on a real haul: none was published to examine (doc 35).
@@ -127,7 +129,8 @@ class HaulHandler:
         for entry in others:
             label = entry.get("title") or entry.get("name") or entry.get("manifestDigest")
             by_kind.setdefault(str(entry.get("kind")), []).append(str(label))
-        # Carried cosign signatures are recorded as not assessed by inspect_store.
+        # Carried cosign signatures are verified by inspect_store.
+        records = [r for r in container.get("signatures") or [] if isinstance(r, dict)]
         summary: dict[str, object] = {
             "images": [i.get("name") for i in images],
             "charts": by_kind.get("helm-chart", []),
@@ -137,7 +140,8 @@ class HaulHandler:
             "sboms": by_kind.get("sbom", []),
             "other": by_kind.get("artifact", []) + by_kind.get("referrer", []),
             "blobs": len(list(store.blobs())),
-            "signaturesVerified": False,
+            "signaturesVerified": sum(1 for r in records if r.get("status") == "verified"),
+            "imagesSigned": sum(1 for i in images if _status(i.get("cosign")) == "verified"),
         }
         claim = UnitClaim(
             UnitKind.HAULER_HAUL,
@@ -151,4 +155,9 @@ class HaulHandler:
             kind=KIND,
             metadata={**layout.metadata, "hauler": summary},
             claims=(claim, *layout.claims),
+            verifications=layout.verifications,
         )
+
+
+def _status(value: object) -> object:
+    return value.get("status") if isinstance(value, dict) else None

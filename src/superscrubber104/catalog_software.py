@@ -335,7 +335,8 @@ UPSTREAM = (
         "Publisher's signature is from a key the policy does not pin",
         M,
         ("SR-4",),
-        "Pin the publisher's key under trust.upstream (scope file.signed or file.checksums).",
+        "Pin the publisher's key under trust.upstream, with the scope of what it signs "
+        "(file.signed, file.checksums, zarf.package, container.image).",
     ),
 )
 
