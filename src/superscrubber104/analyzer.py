@@ -208,7 +208,11 @@ class _Neighbours:
             self._archive = archive
             for info in archive.infolist():
                 mode = info.external_attr >> 16 if info.create_system == 3 else 0
-                if info.is_dir() or info.flag_bits & 0x1 or (mode and not stat.S_ISREG(mode)):
+                if (
+                    info.is_dir()
+                    or info.flag_bits & 0x1
+                    or (stat.S_IFMT(mode) and not stat.S_ISREG(mode))
+                ):
                     continue
                 self._add(index, info.orig_filename, info.file_size,
                           functools.partial(archive.open, info))  # fmt: skip
