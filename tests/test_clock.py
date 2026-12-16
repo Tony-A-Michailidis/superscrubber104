@@ -151,8 +151,9 @@ def test_adjust_clock_command(site: Site, tmp_path: Path) -> None:
     assert code == 2
     assert "reason is required" in output
 
+    policy = _policy_file(site)
     code, output = run(
-        "ledger", "adjust-clock", "--state", state, "--key", key,
+        "ledger", "adjust-clock", "--state", state, "--policy", policy, "--key", key,
         "--reason", "clock was a month fast; corrected against the site time source",
     )  # fmt: skip
     assert code == 0, output
@@ -163,7 +164,55 @@ def test_adjust_clock_command(site: Site, tmp_path: Path) -> None:
     assert "site time source" in str(events.events[-1].data["reason"])
 
     # Nothing to do when the clock is not behind the ledger.
-    code, output = run("ledger", "adjust-clock", "--state", state, "--reason", "again")
+    code, output = run(
+        "ledger", "adjust-clock", "--state", state, "--policy", policy, "--key", key,
+        "--reason", "again",
+    )  # fmt: skip
     assert code == 0
     assert "nothing recorded" in output
     assert len(Ledger(state).path.read_bytes().splitlines()) == 2
+
+
+def _policy_file(site: Site) -> Path:
+    site.policy()  # writes the receiving side's policy file
+    [path] = site.root.glob("policy-*.yaml")
+    return path
+
+
+def test_adjust_clock_is_signed_only_by_a_pinned_receipt_key(site: Site, tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    bundle = bundle_at(site, tmp_path, "bundle", NOW)
+    check(site, bundle, state, datetime.now(NOW.tzinfo) + 30 * DAY)
+    before = (state / Ledger.FILE).read_bytes()
+    policy = _policy_file(site)
+    pack_key = tmp_path / "pack.key"
+    pack_key.write_bytes(site.pack_key.pem())
+    receipt_key = tmp_path / "receipt.key"
+    receipt_key.write_bytes(site.receipt_key.pem())
+
+    def run(*args: object) -> tuple[int, str]:
+        result = CliRunner().invoke(
+            main, ["ledger", "adjust-clock", "--state", str(state), "--reason", "fast clock"]
+            + [str(a) for a in args],
+        )  # fmt: skip
+        return result.exit_code, result.output
+
+    # a pinned key without the receipt role, no key at all, or no policy to check against
+    for args, says in [
+        (("--policy", policy, "--key", pack_key), "cannot sign the ledger"),
+        (("--policy", policy), "give --key"),
+        (("--key", receipt_key), "pins no receipt key"),
+    ]:
+        code, output = run(*args)
+        assert code == 2, output
+        assert says in output
+    # a ledger signed by a key this policy does not pin as the receipt key
+    other = make_site(tmp_path / "other")
+    other_key = tmp_path / "other.key"
+    other_key.write_bytes(other.receipt_key.pem())
+    code, output = run("--policy", _policy_file(other), "--key", other_key)
+    assert code == 2 and "does not pin" in output
+    assert (state / Ledger.FILE).read_bytes() == before  # nothing written by any of them
+
+    code, output = run("--policy", policy, "--key", receipt_key)
+    assert code == 0 and "recorded clock adjustment" in output, output

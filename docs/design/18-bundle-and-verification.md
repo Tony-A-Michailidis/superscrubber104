@@ -131,11 +131,12 @@ To recover:
 - **If the clock was wrong earlier** (it ran fast, imports were recorded with future times, and it has since been corrected), record that:
 
   ```console
-  $ superscrubber104 ledger adjust-clock --state /var/lib/superscrubber104 --key keys/receipt.key \
+  $ superscrubber104 ledger adjust-clock --state /var/lib/superscrubber104 \
+      --policy policy.yaml --key keys/receipt.key \
       --reason "RTC battery replaced; clock ran 3 days fast from 2026-11-01"
   ```
 
-  This appends a signed, hash-chained `clock-adjusted` event holding the reason, the previous high-water mark and the new clock reading, and restarts the mark from there. It never happens implicitly, it cannot be done without leaving that record, and the next import lists it as `replay.clock.adjusted` so the adjustment and its reason appear in that import's evidence. The command does nothing if the clock is not behind the ledger.
+  This appends a signed, hash-chained `clock-adjusted` event holding the reason, the previous high-water mark and the new clock reading, and restarts the mark from there. It never happens implicitly, it cannot be done without leaving that record, and the next import lists it as `replay.clock.adjusted` so the adjustment and its reason appear in that import's evidence. The command does nothing if the clock is not behind the ledger. It checks the ledger as verify does, with the receipt keys the site's `--policy` pins, and its own entry must be signed by one of them (unsigned only when the policy pins none): a pack or approve key, an unpinned key, or a ledger this policy cannot vouch for is refused (exit 2) before anything is written.
 
 The adjustment does not relax anything else: bundles are still checked for age, replay and ordering against the corrected clock.
 

@@ -32,7 +32,7 @@ from superscrubber104.core.signing import (
 from superscrubber104.core.yamlio import parse_size
 from superscrubber104.eval_run import run_eval, write_results
 from superscrubber104.feeds.readers import load_feeds
-from superscrubber104.ledger import Ledger
+from superscrubber104.ledger import Ledger, check_ledger_signer, receipt_keys
 from superscrubber104.model_inspect import inspect_paths
 from superscrubber104.model_summary import render_packages
 from superscrubber104.offline_report import (
@@ -423,31 +423,41 @@ def ledger() -> None:
     "--state", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path)
 )
 @click.option("--reason", required=True, help="Why the clock was set back. Recorded and signed.")
-@click.option("--key", type=_FILE, help="Private key for signing the ledger entry.")
+@click.option("--policy", type=_FILE, help="This side's policy (default: built-in defaults).")
+@click.option("--key", type=_FILE, help="The receipt key the policy pins, to sign the entry.")
 @_PASSPHRASE
 @_reports_errors
-def adjust_clock(state: Path, reason: str, key: Path | None, passphrase_env: str | None) -> None:
+def adjust_clock(
+    state: Path, reason: str, policy: Path | None, key: Path | None, passphrase_env: str | None
+) -> None:
     """Record that this system's clock was deliberately set back.
 
     'superscrubber104 verify' refuses imports while the clock is earlier than the ledger's latest
     entry, because age and ordering checks would be meaningless. If the clock was wrong earlier and
     has now been corrected, this records the correction as a signed ledger entry and lets imports
     resume. The adjustment and its reason are listed in the next import's assessment.
+
+    The ledger is checked as verify checks it, with the receipt keys this side's policy pins,
+    and the entry must be signed by one of them (or unsigned when none is pinned).
     """
     if not reason.strip():
         raise ConfigError("a reason is required")
+    site = _policy(policy)
+    signer = _key(key, passphrase_env)
+    now = utc_now()
+    check_ledger_signer(site, signer, now.date())
     book = Ledger(state)
-    problems = book.load(lambda _key_id: None, require_signed=False)
-    damage = [p for p in problems if "untrusted key" not in p]
-    if damage:
+    pinned = receipt_keys(site)
+    problems = book.load(pinned, require_signed=bool(site.signers_with_role(KeyRole.RECEIPT)))
+    if problems:
         raise ConfigError(
-            "the ledger is damaged; restore it before adjusting: " + "; ".join(damage)
+            "the ledger is damaged or signed by a key this policy does not pin; restore it "
+            "before adjusting: " + "; ".join(problems)
         )
-    now, mark = utc_now(), book.high_water
+    mark = book.high_water
     if mark is None or now >= mark:
         click.echo(f"the clock ({now.isoformat()}) is not behind the ledger; nothing recorded")
         return
-    signer = _key(key, passphrase_env)
     book.adjust_clock(now=now, reason=reason.strip(), signer=signer)
     click.echo(f"ledger high-water mark was {mark.isoformat()}")
     click.echo(
