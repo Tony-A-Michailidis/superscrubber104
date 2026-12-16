@@ -201,6 +201,9 @@ def policy(name: str, signer: str = "") -> str:
             else ""
         )
         + "licences:\n  allow: [Apache-2.0, MIT]\n"
+        # The demo installs no scanners. The built-in default asks a reviewer to sign for
+        # every check that could not run; this demo decides to show those gaps as warnings.
+        + "defaults:\n  notAssessed: warn  # no scanners in this demo\n"
     )
 
 

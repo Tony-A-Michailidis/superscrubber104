@@ -46,8 +46,10 @@ def test_keygen_pack_verify_and_exit_codes(tmp_path: Path) -> None:
     assert "refusing to overwrite" in output
 
     code, output = run("pack", delivery, "-o", bundle, "--key", keys / "pack.key")
-    assert code == 0, output
-    assert "verdict: PASSED" in output
+    # No scanners and the built-in policy: what could not be checked waits for a reviewer.
+    assert code == 1, output
+    assert "NEEDS APPROVAL  not assessed: malware.detected" in output
+    assert "verdict: NEEDS-APPROVAL" in output
     assert "signed by ed25519:" in output
 
     code, output = run("verify", bundle)
@@ -84,7 +86,8 @@ def test_encrypted_key_and_pinned_policy(tmp_path: Path, monkeypatch: pytest.Mon
         "pack", delivery, "-o", bundle, "--key", keys / "signing.key",
         "--passphrase-env", "SUPERSCRUBBER104_TEST_PASSPHRASE",
     )  # fmt: skip
-    assert code == 0, output
+    assert code == 1, output  # signed; what no scanner checked waits for a reviewer
+    assert "signed by ed25519:" in output
 
     # The snippet keygen prints is a working trust section.
     policy = keys / "policy.yaml"
@@ -127,12 +130,12 @@ def test_approve_command_clears_a_finding(tmp_path: Path) -> None:
     policy = keys / "policy.yaml"
     policy.write_text(
         'apiVersion: superscrubber104/v1alpha1\nkind: Policy\nmetadata: {name: cli, version: "1"}\n'
-        "trust:\n  signers:\n" + signers + "rules:\n"
+        "trust:\n  signers:\n" + signers + "defaults: {notAssessed: warn}\nrules:\n"
         '  - {rule: inventory.artifact.unclassified, paths: ["docs/**"],'
         " disposition: require-approval}\n",
         encoding="utf-8",
     )
-    assert run("pack", delivery, "-o", bundle, "--key", keys / "pack.key")[0] == 0
+    assert run("pack", delivery, "-o", bundle, "--key", keys / "pack.key")[0] == 1
 
     code, output = run("verify", bundle, "--policy", policy, "--out", out)
     assert code == 1

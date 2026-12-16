@@ -188,7 +188,7 @@ trust:
 
 defaults:
   severity: { critical: block, high: block, medium: require-approval, low: warn, info: allow }
-  notAssessed: warn
+  notAssessed: require-approval  # a check that could not run proved nothing
   error: require-approval
   approvals: 1                    # distinct approvers to clear a require-approval finding
   overrideApprovals: 2            # distinct approvers to override a blocker

@@ -156,7 +156,7 @@ DEFAULTS = Defaults(
         Severity.LOW: Disposition.WARN,
         Severity.INFO: Disposition.ALLOW,
     },
-    not_assessed=Disposition.WARN,
+    not_assessed=Disposition.REQUIRE_APPROVAL,
     error=Disposition.REQUIRE_APPROVAL,
     approvals=1,
     override_approvals=2,

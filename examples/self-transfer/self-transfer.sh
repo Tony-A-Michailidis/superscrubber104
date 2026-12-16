@@ -100,7 +100,12 @@ rules:
   - rule: secret.detected
     paths: ["wheels/cryptography-*.whl!/cryptography/hazmat/primitives/serialization/ssh.py"]
     where: {looksLike: "private-key header without a key body", origin: "third-party package"}
-    disposition: warn'
+    disposition: warn
+  # this example installs no scanners: their checks are not assessed, and the built-in policy
+  # would ask a reviewer to sign for each. A real site installs them (docs/scanners.md).
+  - {rule: malware.detected, notAssessed: warn}
+  - {rule: "vuln.*", notAssessed: warn}
+  - {rule: sast.finding, notAssessed: warn}'
 cat > low/policy.yaml <<EOF
 apiVersion: superscrubber104/v1alpha1
 kind: Policy

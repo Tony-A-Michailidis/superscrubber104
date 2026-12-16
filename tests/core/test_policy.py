@@ -97,7 +97,7 @@ def test_example_policy_loads() -> None:
 def test_default_policy_is_safe() -> None:
     policy = Policy.default()
     assert policy.defaults.severity[Severity.CRITICAL] is Disposition.BLOCK
-    assert policy.defaults.not_assessed is Disposition.WARN
+    assert policy.defaults.not_assessed is Disposition.REQUIRE_APPROVAL
     assert policy.licences.unknown is Disposition.REQUIRE_APPROVAL
     assert policy.limits.archive.max_depth == 5
     assert policy.signers == ()
@@ -440,7 +440,8 @@ def test_integrity_failures_cannot_be_waived_lowered_or_overridden(
     # "Could not check" is not a refusal, but it needs a reviewer's signed decision: no
     # default, rule or waiver lets an unchecked integrity rule through on its own.
     skipped = findings("integrity.hash.mismatch", PT, Result.NOT_ASSESSED, tool=TOOL, reason="r")
-    [decision] = evaluate(policy, registry, [skipped], today=TODAY)
+    relaxed = replace(policy, defaults=replace(policy.defaults, not_assessed=Disposition.WARN))
+    [decision] = evaluate(relaxed, registry, [skipped], today=TODAY)
     assert decision.disposition is Disposition.REQUIRE_APPROVAL
     assert decision.clearable and not decision.final and decision.waiver is None
     assert decision.approvals_required == policy.defaults.approvals

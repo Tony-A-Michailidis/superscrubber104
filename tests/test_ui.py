@@ -86,7 +86,7 @@ def test_a_run_reports_its_progress(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         main, ["model", "inspect", str(delivery), "--progress", str(events_file)]
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output  # no scanners: the gaps wait for a reviewer
     events = read_events(events_file)
     assert events[0]["event"] == "start" and events[-1] == {**events[-1], "event": "done"}
     phases = [e["name"] for e in events if e["event"] == "phase"]
@@ -109,7 +109,7 @@ def test_a_run_reports_its_progress(tmp_path: Path) -> None:
     assert "Deciding every finding under the policy" in labels
     summary = summarise(events[: events.index(analysed[-1]) + 1])
     assert (summary["phase"], summary["total"], summary["index"]) == ("analyse", 2, 2)
-    assert summarise(events)["done"] == {"verdict": "passed", "exit": 0}
+    assert summarise(events)["done"] == {"verdict": "needs-approval", "exit": 1}
 
 
 def test_progress_never_changes_the_evidence(tmp_path: Path) -> None:
@@ -364,11 +364,12 @@ def test_a_real_job_runs_the_command_and_its_evidence_opens(tmp_path: Path) -> N
             break
         time.sleep(0.1)
     view = jobs.view(jobs.get(job.id))
-    assert view["status"] == "finished" and view["exit"] == 0, view["output"]
-    assert view["progress"]["done"] == {"verdict": "passed", "exit": 0}
+    # No scanners here: what they would have checked waits for a reviewer.
+    assert view["status"] == "finished" and view["exit"] == 1, view["output"]
+    assert view["progress"]["done"] == {"verdict": "needs-approval", "exit": 1}
     assert view["assessmentReady"]
     opened = _get(app, f"/api/jobs/{job.id}/assessment")
-    assert json.loads(opened.body)["head"]["summary"]["verdict"] == "passed"
+    assert json.loads(opened.body)["head"]["summary"]["verdict"] == "needs-approval"
 
 
 def test_a_large_assessment_is_answered_in_parts(tmp_path: Path) -> None:

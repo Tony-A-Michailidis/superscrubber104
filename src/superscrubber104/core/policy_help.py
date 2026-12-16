@@ -74,7 +74,8 @@ POLICY_HELP: Mapping[str, str] = {
     "defaults.severity": "The decision for a failed check, by its severity.",
     "defaults.severity.*": "block, require-approval, warn or allow.",
     "defaults.notAssessed": "The decision when a check could not run (a scanner missing, a file "
-    "that could not be read). Never dropped: at least recorded. A check on the transfer itself "
+    "that could not be read). Never dropped: at least recorded. Default require-approval: "
+    "a check that could not run proved nothing. A check on the transfer itself "
     "(replay, destination, age, a delta's base) that could not run always needs approval.",
     "defaults.error": "The decision when a check crashed. Never lower than require-approval "
     "unless a waiver applies.",

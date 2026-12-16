@@ -11,6 +11,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - The OSV match covers PyPI requirements with no exact version (`torch>=2.0`, a bare `pyyaml`): every advisory that covers a version the requirement allows is a finding, marked `version: range`, with `fixedAllowed` saying whether a fixed version is allowed too. Until now each was a recorded gap (23 on the real delivery).
 - A Maven index (`plugins.maven-index`): jars that carry no Maven identity of their own (no `pom.properties`, or shaded) are named by their SHA-1 from a pinned copy of Trivy's Java database, read offline, before any other plugin runs. Each becomes a component (`superscrubber104:identified-by: sha1`), so the SBOM lists it, Trivy scans it and the OSV copy matches it. With no `maven-index` section, the Java database `plugins.trivy` already pins is the index, so a site that scans Java with Trivy needs no new configuration. On the real delivery it named 20 of the 22 jars that did not name themselves.
 
+### Changed
+
+- Every check that could not run needs a reviewer's approval by default (`defaults.notAssessed: require-approval`; it was `warn`). A check that could not run proved nothing either way, so a bundle no longer passes on its own with a missing scanner, an unreadable file or a part of a file that was not read. A site may still decide otherwise, in writing and as narrowly as it likes (per rule, per path); the example policy, the demo and the self-transfer example say so where they do.
+
 ### Fixed
 
 - The offline-readiness checks read every byte of every file, at any size, as a stream: until now a file was read only to 8 MiB (the rest recorded as not assessed), and a line longer than 4096 characters was skipped without a record, so most of a minified JavaScript bundle was never searched for endpoints, downloads or telemetry. Long lines are searched in overlapping pieces, and the patterns that span lines over overlapping windows.

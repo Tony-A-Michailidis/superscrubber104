@@ -99,8 +99,22 @@ class Site:
         signer_extra: str = "",
         approver_extra: str = "",
         enclave: str = ENCLAVE,
+        not_assessed: str | None = "warn",
     ) -> Policy:
-        """The receiving side's policy, pinning every key. ``extra`` is appended YAML."""
+        """The receiving side's policy, pinning every key. ``extra`` is appended YAML.
+
+        Tests run with no scanners, so their checks are not assessed; the product's default
+        asks a reviewer to sign for that. ``not_assessed`` states the test's choice instead
+        (``None`` keeps the product default), merged into a block ``defaults:`` in ``extra``.
+        A test that writes ``defaults: {...}`` on one line decides for itself."""
+        extra = textwrap.dedent(extra)
+        padded = f"\n{extra}"
+        if not_assessed is not None and "\ndefaults: {" not in padded:
+            line = f"  notAssessed: {not_assessed}\n"
+            if "\ndefaults:\n" in padded:
+                extra = padded.replace("\ndefaults:\n", f"\ndefaults:\n{line}", 1)[1:]
+            else:
+                extra = f"{extra}defaults:\n{line}"
         keys = self.root / "keys"
         keys.mkdir(exist_ok=True)
         entries = []
@@ -127,7 +141,7 @@ class Site:
             'metadata: {name: test-import, version: "1"}\n'
             f"identity: {{enclave: {enclave}, acceptSources: [{SOURCE}]}}\n"
             "transfer: {maxBundleAge: 30d}\n"
-            "trust:\n  signers:\n" + "".join(entries) + textwrap.dedent(extra)
+            "trust:\n  signers:\n" + "".join(entries) + extra
         )
         path = self.root / f"policy-{hashlib.sha256(text.encode()).hexdigest()[:8]}.yaml"
         path.write_text(text, encoding="utf-8")
