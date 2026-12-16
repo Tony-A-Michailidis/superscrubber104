@@ -568,3 +568,33 @@ def test_skillspector_finds_the_package_root_of_other_languages(tmp_path: Path) 
     }
     roots, _ = skill_roots(inspect(write(tmp_path / "p", files)).analysis)
     assert roots == ["dotnet/notes", "go/files", "rust/tool"]
+
+
+def test_an_mcp_server_bundled_past_the_first_64_kib_is_found(tmp_path: Path) -> None:
+    """Detection reads a source file's first 64 KiB. A bundle (the SDK inlined into one large
+    dist/index.js) names the SDK far past that: the whole file is searched, and it gets the MCP
+    server's checks. A large file that never names the SDK stays plain source."""
+    filler = "".join(f"function helper{i}() {{ return {i}; }}\n" for i in range(8000))
+    assert len(filler) > 200_000
+    write(
+        tmp_path / "p",
+        {
+            "dist/index.js": filler + TS_SERVER,
+            "dist/plain.js": filler,
+            "big/server.py": "# "
+            + "x" * 100
+            + "\n" * 1
+            + ("# filler\n" * 9000)
+            + "from mcp.server.fastmcp import FastMCP\nmcp = FastMCP('x')\n",
+        },
+    )
+    result = inspect(tmp_path / "p")
+    assert artifact(result, "dist/index.js").kinds[0] == "agent.mcp-server"
+    assert artifact(result, "dist/index.js").metadata["mcpServer"]["tools"] == ["shell", "write"]
+    capabilities = {
+        (f.subject.artifact.path, f.attributes["capability"])
+        for f in findings_of(result)["mcp.server.capability"]
+    }
+    assert ("dist/index.js", "shell") in capabilities
+    assert artifact(result, "big/server.py").kinds[0] == "agent.mcp-server"
+    assert artifact(result, "dist/plain.js").kinds[0] == "source.javascript"

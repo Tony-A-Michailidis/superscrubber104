@@ -18,6 +18,7 @@ capability, setting) so the same evidence can drive agent-configuration review (
 MCP gateway policy (phase 3).
 """
 
+import codecs
 import posixpath
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -193,6 +194,68 @@ def _python_mcp_role(text: str) -> str | None:
 _MCP_CLIENT_JS = re.compile(
     _JS_IMPORT + r"""["']@modelcontextprotocol/(?:sdk/client|client)\b""", re.M
 )
+_MCP_SOURCE = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
+_HEAD = 65536  # what detection reads of a source file
+_SCAN_BLOCK = 1 << 20
+_SCAN_OVERLAP = 64 << 10
+
+
+def _mcp_role(lowered: str, found: Callable[[re.Pattern[str]], bool]) -> str | None:
+    """'server', 'client' or None for a source file, from which SDK patterns it holds; when in
+    doubt, 'server' (the stricter checks). The same answer for its head or for every byte."""
+    if other := _other_language(lowered):
+        any_sdk, server, client = _OTHER_SDKS[other]
+        if not found(any_sdk):
+            return None
+        return "client" if found(client) and not found(server) else "server"
+    if not lowered.endswith(_MCP_SOURCE):
+        return None
+    role = None
+    if lowered.endswith(".py"):
+        if found(_MCP_PY):
+            role = "server"
+        elif found(_MCP_CLIENT_PY):
+            role = "client" if found(_CLIENT_EVIDENCE_PY) else "server"
+    if role == "server" or (role is None and found(_MCP_JS_MENTION)):
+        return "server"
+    if role == "client" or (role is None and found(_MCP_CLIENT_JS)):
+        return "client"
+    return None
+
+
+def _mcp_patterns(lowered: str) -> tuple[re.Pattern[str], ...]:
+    if other := _other_language(lowered):
+        return _OTHER_SDKS[other]
+    return (_MCP_PY, _MCP_CLIENT_PY, _CLIENT_EVIDENCE_PY, _MCP_JS_MENTION, _MCP_CLIENT_JS)
+
+
+def mcp_in_source(view: ArtifactView, ctx: Context) -> Inspection | None:
+    """Detection reads a source file's first 64 KiB, so an MCP server bundled into one large file
+    (the SDK inlined deep inside a ``dist/index.js``) looks like plain source there. A larger
+    source file is searched here for the same SDK markers, in every byte, in overlapping
+    windows; if it holds them it gets the MCP server's or client's checks. None otherwise."""
+    lowered = name_of(view.ref).lower()
+    if view.size <= _HEAD or not (_other_language(lowered) or lowered.endswith(_MCP_SOURCE)):
+        return None
+    wanted = _mcp_patterns(lowered)
+    found: set[re.Pattern[str]] = set()
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    tail = ""
+    with view.open() as stream:
+        while block := stream.read(_SCAN_BLOCK):
+            text = tail + decoder.decode(block)
+            found.update(p for p in wanted if p not in found and p.search(text))
+            tail = text[-_SCAN_OVERLAP:]
+    role = _mcp_role(lowered, found.__contains__)
+    if role is None:
+        return None
+    try:
+        return _mcp_server(view, ctx) if role == "server" else _mcp_client(view, ctx)
+    except TooLarge as exc:
+        unreadable(ctx, view, TOOL, ("agent.", "mcp."), f"an MCP {role}: {exc}")
+        return Inspection(kind=f"agent.mcp-{role}", metadata={"agents": {"skipped": str(exc)}})
+
+
 # How a client reaches its servers, by the SDK names it uses (Python and TypeScript)
 _TRANSPORTS = {
     "stdio": re.compile(r"\b(?:stdio_client|StdioServerParameters|StdioClientTransport)\b"),
@@ -1201,18 +1264,14 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
         or ("/hooks/" in path and "/.claude/" in path)
     ):
         return _script
-    if other := _other_language(lowered):
-        role = _other_mcp_role(other, view.head(65536).decode("utf-8", "replace"))
+    if _other_language(lowered) or lowered.endswith(_MCP_SOURCE):
+        # Only the head here: detection stays cheap. A larger file is searched whole by the
+        # source handler (mcp_in_source).
+        head = view.head(_HEAD).decode("utf-8", "replace")
+        role = _mcp_role(lowered, lambda pattern: pattern.search(head) is not None)
         if role == "server":
             return _mcp_server
         if role == "client":
-            return _mcp_client
-    if lowered.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".mts")):
-        head = view.head(65536).decode("utf-8", "replace")
-        role = _python_mcp_role(head) if lowered.endswith(".py") else None
-        if role == "server" or (role is None and _MCP_JS_MENTION.search(head)):
-            return _mcp_server
-        if role == "client" or (role is None and _MCP_CLIENT_JS.search(head)):
             return _mcp_client
     return None
 

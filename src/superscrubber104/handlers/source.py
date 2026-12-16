@@ -8,6 +8,7 @@ reviewed. Git bundles are recognised so their history can be scanned for secrets
 from superscrubber104 import __version__
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject, ToolRef
+from superscrubber104.handlers.agents import mcp_in_source
 from superscrubber104.handlers.common import name_of
 
 TOOL = ToolRef("superscrubber104.source", __version__)
@@ -78,7 +79,8 @@ class SourceHandler:
     name = "source"
     version = "1"
     kinds = frozenset(
-        {f"source.{language}" for language in LANGUAGES.values()} | {"source.git-bundle"}
+        {f"source.{language}" for language in LANGUAGES.values()}
+        | {"source.git-bundle", "agent.mcp-server", "agent.mcp-client"}
     )
 
     @staticmethod
@@ -118,6 +120,9 @@ class SourceHandler:
                 detail={"averageLineLength": int(len(head) / lines)},
                 attributes={"language": language},
             )
+        mcp = mcp_in_source(artifact, ctx)  # past the head detection saw
+        if mcp is not None and mcp.kind != "unclassified":
+            return mcp
         return Inspection(
             kind=f"source.{language}", media_type=None, metadata={"source": {"language": language}}
         )
