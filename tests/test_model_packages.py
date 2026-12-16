@@ -68,6 +68,31 @@ def test_complete_package_record(tmp_path: Path) -> None:
     assert shard.verifications[0].level is TrustLevel.CHECKSUM
 
 
+def test_download_records_inside_an_archive_are_checked(tmp_path: Path) -> None:
+    """Each record is compared with the file beside it in the same archive."""
+    root = hf_package(tmp_path / "tiny")
+    good = _zipped(root)
+    shard = root / "model-00002-of-00002.safetensors"
+    shard.write_bytes(shard.read_bytes()[:-1] + b"\x01")
+    write(tmp_path / "d", {"good.zip": good, "bad.zip": _zipped(root)})
+    result = inspect(tmp_path / "d", licences=True)
+    [mismatch] = findings_of(result)["model.provenance.checksum-mismatch"]
+    assert mismatch.subject.display == "bad.zip!/model-00002-of-00002.safetensors"
+    verified = artifact(result, "good.zip!/model-00001-of-00002.safetensors")
+    assert [v.type for v in verified.verifications] == ["huggingface-download-record"]
+
+
+def test_a_modelfile_inside_an_archive_looks_for_its_weights_there(tmp_path: Path) -> None:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("a/Modelfile", "FROM ./tiny.gguf\n")
+        archive.writestr("a/tiny.gguf", tiny_gguf())
+        archive.writestr("b/Modelfile", "FROM ./absent.gguf\n")
+    found = findings_of(inspect(write(tmp_path / "d", {"m.zip": out.getvalue()})))
+    [missing] = found["model.package.file-missing"]
+    assert missing.subject.display == "m.zip!/b/Modelfile#FROM"
+
+
 def test_a_readme_and_licence_alone_are_not_a_package(tmp_path: Path) -> None:
     write(
         tmp_path, {"app/README.md": "# App\n", "app/LICENSE": APACHE, "app/main.py": "print(1)\n"}
@@ -404,6 +429,32 @@ def test_ollama_store_damage(tmp_path: Path) -> None:
     dropped = inspect(ollama_store(tmp_path / "d", drop="application/vnd.ollama.image.license"))
     [missing] = findings_of(dropped)["model.package.file-missing"]
     assert missing.detail["role"] == "licence"
+
+
+def _zipped(root: Path) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(root).as_posix())
+    return out.getvalue()
+
+
+def test_ollama_store_inside_an_archive(tmp_path: Path) -> None:
+    """The blobs are read from the same archive as the manifest and checked as on disk."""
+    good = _zipped(ollama_store(tmp_path / "good"))
+    tampered = _zipped(ollama_store(tmp_path / "bad", tamper=True))
+    dropped = _zipped(ollama_store(tmp_path / "gone", drop="application/vnd.ollama.image.license"))
+    write(tmp_path / "d", {"good.zip": good, "bad.zip": tampered, "gone.zip": dropped})
+    result = inspect(tmp_path / "d")
+    found = findings_of(result)
+    [mismatch] = found["model.provenance.checksum-mismatch"]
+    assert mismatch.subject.display.startswith("bad.zip!/")
+    [missing] = found["model.package.file-missing"]
+    assert missing.subject.display.startswith("gone.zip!/") and missing.detail["role"] == "licence"
+    unit = package(result, "good.zip!/manifests/registry.ollama.ai/library/tiny/latest")
+    assert "weights" in {m.role for m in unit.members}
+    assert unit.attributes["identity"]["architecture"] == "llama"
 
 
 @pytest.mark.parametrize(

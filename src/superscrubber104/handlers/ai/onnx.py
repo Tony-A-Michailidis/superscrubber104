@@ -21,6 +21,7 @@ from superscrubber104.core.model import Subject, UnitClaim
 from superscrubber104.core.paths import is_bundle_path
 from superscrubber104.formats.protobuf import LEN, Message, ProtobufError
 from superscrubber104.handlers.ai.common import TOOL, claim, name_of
+from superscrubber104.walker import member_target
 
 STANDARD_DOMAINS = frozenset(
     {"", "ai.onnx", "ai.onnx.ml", "ai.onnx.training", "ai.onnx.preview.training"}
@@ -214,14 +215,16 @@ class ONNXHandler:
                 )
                 continue
             if location not in sizes:
-                target = artifact.resolve(location)
+                # inside an archive, the data is looked for in the same archive
+                target = artifact.nearby(location)
                 if target is None:
-                    if artifact.ref.nested:
+                    if artifact.ref.nested and member_target(artifact.ref, location) is None:
                         ctx.recorder.not_assessed(
                             ("model.package.file-missing",),
-                            subject,
+                            Subject.of_artifact(artifact.ref, locator=location),
                             tool=TOOL,
-                            reason="external data of a model inside an archive is not resolved",
+                            reason=f"the external data {location} would be outside the archive "
+                            "the model is in",
                         )
                     else:
                         ctx.recorder.fail(

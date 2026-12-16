@@ -36,7 +36,7 @@ Without vendoring, go.sum can list more modules than one build needs, so `unreso
 
 * **`Cargo.lock`** (v1 to v4): registry and git packages are requirements. Registry packages carry the sha256 of the `.crate` (`checksum`, or `[metadata]` in v1). Path packages are local source and are skipped.
 * **`.crate`** files (a local registry or a directory of downloads) are hashed. Their `Cargo.toml` is read for `build` and `lib.proc-macro`, and a top-level `build.rs` is noted.
-* **`cargo vendor` directories**: `.cargo-checksum.json` records every file's sha256 and the original crate's. Modified or missing files are `package.checksum-mismatch`, since cargo itself would refuse them. The recorded crate hash is matched against `Cargo.lock`.
+* **`cargo vendor` directories**: `.cargo-checksum.json` records every file's sha256 and the original crate's. Modified or missing files are `package.checksum-mismatch`, since cargo itself would refuse them. The recorded crate hash is matched against `Cargo.lock`. Inside an archive the crate's files are read from the same archive (until 2026-12-16 a vendored crate in an archive was not recognised at all); a listed file that cannot be read there is recorded as not assessed.
 
 Checked against `itoa 1.0.11` (its `.crate` sha256 equals the crates.io index `cksum`) and `serde_derive 1.0.200` (reported as a procedural macro). Components: `pkg:cargo/<name>@<version>`, with the licence from the manifest.
 

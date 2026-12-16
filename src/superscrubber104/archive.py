@@ -139,6 +139,44 @@ def capped(stream: IO[bytes], limit: int) -> IO[bytes]:
     return cast(IO[bytes], io.BufferedReader(_Capped(stream, limit)))
 
 
+class _Forward(io.RawIOBase):
+    def __init__(self, stream: IO[bytes]) -> None:
+        self._stream, self._at = stream, 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        data = self._stream.read(len(buffer))
+        buffer[: len(data)] = data
+        self._at += len(data)
+        return len(data)
+
+    def tell(self) -> int:
+        return self._at
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        target = offset if whence == io.SEEK_SET else self._at + offset
+        if whence not in (io.SEEK_SET, io.SEEK_CUR) or target < self._at:
+            raise OSError("this stream only moves forward")
+        while self._at < target:
+            if not self.read(min(target - self._at, 1 << 20)):
+                break  # past the end, as a file's seek would be; the next read returns nothing
+        return self._at
+
+    def close(self) -> None:
+        self._stream.close()
+        super().close()
+
+
+def forward_only(stream: IO[bytes]) -> IO[bytes]:
+    """``stream`` with ``tell`` and forward ``seek`` (by reading), for header parsers that skip
+    ahead, when it cannot seek itself (an archive member read again through ``capped``)."""
+    if stream.seekable():
+        return stream
+    return cast(IO[bytes], _Forward(stream))
+
+
 def decompress(fmt: str, stream: IO[bytes]) -> IO[bytes]:
     if fmt == "gzip":
         return cast(IO[bytes], gzip.GzipFile(fileobj=stream, mode="rb"))

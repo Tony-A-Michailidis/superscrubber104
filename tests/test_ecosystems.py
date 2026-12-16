@@ -172,6 +172,33 @@ def _crate(name: str, version: str, *, build: bool = False) -> bytes:
     return _tgz(files)
 
 
+def test_cargo_vendored_crates_inside_an_archive(tmp_path: Path) -> None:
+    """A vendored crate's checksum record is compared with the files beside it in the same
+    archive: it was not recognised there at all."""
+    lib = b"pub fn v() {}\n"
+    record = {"files": {"src/lib.rs": _sha256(b"original"), "build.rs": _sha256(b"x")}}
+    honest = {"files": {"src/lib.rs": _sha256(lib)}}
+    toml = '[package]\nname = "vend"\nversion = "3.0.0"\n'
+    archive = _zip(
+        {
+            "vendor/vend/Cargo.toml": toml.encode(),
+            "vendor/vend/src/lib.rs": lib,
+            "vendor/vend/.cargo-checksum.json": json.dumps(record).encode(),
+            "vendor/fine/Cargo.toml": toml.replace("vend", "fine").encode(),
+            "vendor/fine/src/lib.rs": lib,
+            "vendor/fine/.cargo-checksum.json": json.dumps(honest).encode(),
+        }
+    )
+    result = inspect(write(tmp_path / "d", {"src.zip": archive}))
+    [vendored] = findings_of(result)["package.checksum-mismatch"]
+    assert vendored.subject.display == "src.zip!/vendor/vend/.cargo-checksum.json"
+    assert (vendored.detail["modified"], vendored.detail["missing"]) == (
+        ["src/lib.rs"],
+        ["build.rs"],
+    )
+    assert any(c.purl == "pkg:cargo/fine@3.0.0" for c in result.analysis.components)
+
+
 def test_cargo_lock_crates_and_vendored(tmp_path: Path) -> None:
     good, built = _crate("good", "1.0.0"), _crate("built", "0.2.0", build=True)
     lock = "\n".join(

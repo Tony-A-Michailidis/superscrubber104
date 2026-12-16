@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import ArtifactRef, Subject, UnitClaim
 from superscrubber104.core.paths import is_bundle_path
@@ -34,6 +35,7 @@ from superscrubber104.handlers.ai.common import (
 from superscrubber104.handlers.common import read_prefix, unreadable
 from superscrubber104.handlers.datasets import is_dataset_card
 from superscrubber104.licences import identify_text
+from superscrubber104.walker import member_target
 
 _REMOTE_CODE = re.compile(
     r"^(modeling|configuration|tokenization|processing|image_processing|feature_extraction"
@@ -424,7 +426,14 @@ def _modelfile_reference(view: ArtifactView, ctx: Context, reference: str, key: 
         return "escape"
     if not has_suffix:
         return "directory"
-    if view.resolve(relative) is None and not view.ref.nested:
+    if view.ref.nested and member_target(view.ref, relative) is None:
+        ctx.recorder.not_assessed(
+            ("model.package.file-missing",),
+            subject,
+            tool=TOOL,
+            reason=f"{reference} would be outside the archive the Modelfile is in",
+        )
+    elif view.nearby(relative) is None:  # inside an archive, looked for in the same archive
         ctx.recorder.fail(
             "model.package.file-missing",
             subject,
@@ -461,26 +470,37 @@ def _hf_metadata(view: ArtifactView, ctx: Context) -> Result:
         "_root": root,
     }
     result: Result = ("model.hf-download-metadata", "hf-download-metadata", facts, {})
-    if view.ref.member:
-        return result  # files inside archives cannot be resolved; recorded, not verified
-    target = view.resolve(
+    # inside an archive, the downloaded file is read from the same archive
+    target = view.nearby(
         posixpath.relpath(posixpath.join(model_dir, relative), posixpath.dirname(full))
     )
     if target is None:
         facts["verified"] = "file-absent"
         return result
     facts["targetPath"] = target.ref.path
-    if re.fullmatch(r"[0-9a-f]{64}", etag):
-        method, actual = "sha256", target.sha256
-    elif re.fullmatch(r"[0-9a-f]{40}", etag):
-        # git's blob hash, streamed: any size is checked, nothing is held in memory
-        method = "git-blob-sha1"
-        digest = hashlib.sha1(b"blob %d\0" % target.size, usedforsecurity=False)
-        with target.open() as stream:
-            for block in iter(lambda: stream.read(1 << 20), b""):
-                digest.update(block)
-        actual = digest.hexdigest()
-    else:
+    if target.ref.member:
+        facts["targetMember"] = list(target.ref.member)
+    try:
+        if re.fullmatch(r"[0-9a-f]{64}", etag):
+            method, actual = "sha256", target.sha256
+        elif re.fullmatch(r"[0-9a-f]{40}", etag):
+            # git's blob hash, streamed: any size is checked, nothing is held in memory
+            method = "git-blob-sha1"
+            digest = hashlib.sha1(b"blob %d\0" % target.size, usedforsecurity=False)
+            with target.open() as stream:
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(block)
+            actual = digest.hexdigest()
+        else:
+            return result
+    except ARCHIVE_ERRORS as exc:
+        facts["verified"] = "unreadable"
+        ctx.recorder.not_assessed(
+            ("model.provenance.checksum-mismatch",),
+            Subject.of_artifact(target.ref),
+            tool=TOOL,
+            reason=f"the file could not be read to compare with {view.ref.display}: {exc}"[:300],
+        )
         return result
     if actual == etag:
         facts["verified"] = method

@@ -66,7 +66,7 @@ def _kind(view: ArtifactView) -> str | None:
     name = name_of(view.ref)
     if name == "Cargo.lock":
         return "cargo.lockfile"
-    if name == ".cargo-checksum.json" and not view.ref.nested:
+    if name == ".cargo-checksum.json":
         return "cargo.vendored"
     if _CRATE.match(name) and view.head(2) == b"\x1f\x8b":
         return "cargo.crate"
@@ -174,7 +174,7 @@ class CargoHandler:
     def _vendored(self, view: ArtifactView, ctx: Context) -> Inspection:
         try:
             checksums = mapping(read_json(view, 64 << 20))
-        except (TooLarge, ValueError) as exc:
+        except ARCHIVE_ERRORS as exc:  # TooLarge and malformed JSON included
             unreadable(
                 ctx,
                 view,
@@ -185,24 +185,38 @@ class CargoHandler:
             return Inspection(
                 kind="cargo.vendored", metadata={"vendoredCrate": {"error": str(exc)[:300]}}
             )
-        manifest_view = view.resolve("Cargo.toml")
+        # inside an archive, the crate's files are read from the same archive
+        manifest_view = view.nearby("Cargo.toml")
         manifest: dict[str, Any] = {}
         if manifest_view is not None:
             try:
                 manifest = tomllib.loads(read_text(manifest_view, _MANIFEST_LIMIT))
-            except (tomllib.TOMLDecodeError, TooLarge):
+            except (tomllib.TOMLDecodeError, *ARCHIVE_ERRORS):
                 manifest = {}
         package = mapping(manifest.get("package"))
         name, version = str(package.get("name", "")), str(package.get("version", ""))
         files = mapping(checksums.get("files"))
-        modified, missing = [], []
+        modified, missing, unread = [], [], []
         for path, expected in sorted(files.items()):
-            target = view.resolve(path)
+            target = view.nearby(path)
+            try:
+                actual = target.sha256 if target is not None else None
+            except ARCHIVE_ERRORS:
+                unread.append(path)
+                continue
             if target is None:
                 missing.append(path)
-            elif target.sha256 != str(expected).lower():
+            elif actual != str(expected).lower():
                 modified.append(path)
         subject = Subject.of_artifact(view.ref)
+        if unread:
+            ctx.recorder.not_assessed(
+                ("package.checksum-mismatch",),
+                Subject.of_artifact(view.ref, locator="unread files"),
+                tool=TOOL,
+                reason=f"{len(unread)} listed files could not be read from the archive, e.g. "
+                f"{unread[0]}"[:300],
+            )
         if modified or missing:
             ctx.recorder.fail(
                 "package.checksum-mismatch",
@@ -214,7 +228,7 @@ class CargoHandler:
                     "missing": missing[:100],
                 },
             )
-        elif files:
+        elif files and not unread:
             ctx.recorder.passed("package.checksum-mismatch")
         hooks = _hooks(manifest, "build.rs" in files)
         build_hooks(view, ctx, TOOL, hooks)

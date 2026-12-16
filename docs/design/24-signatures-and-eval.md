@@ -6,7 +6,7 @@ Two ways to know that the model on the high side is the model its publisher rele
 
 ## 24.1 Model signatures
 
-[OpenSSF model signing](https://github.com/sigstore/model-transparency) writes a `model.sig` Sigstore bundle next to the model. Its DSSE envelope holds an in-toto statement (`predicateType: https://model_signing/signature/v1.0`) that lists every file with its sha256, plus the paths the signer ignored. `superscrubber104/formats/sigstore.py` verifies it **offline**, using only what the policy pins under `trust.upstream` with a scope matching `model.signature`:
+[OpenSSF model signing](https://github.com/sigstore/model-transparency) writes a `model.sig` Sigstore bundle next to the model. Inside an archive, the files it lists are read from the same archive. Its DSSE envelope holds an in-toto statement (`predicateType: https://model_signing/signature/v1.0`) that lists every file with its sha256, plus the paths the signer ignored. `superscrubber104/formats/sigstore.py` verifies it **offline**, using only what the policy pins under `trust.upstream` with a scope matching `model.signature`:
 
 | Method | Bundle carries | Policy pins | Verified |
 |---|---|---|---|

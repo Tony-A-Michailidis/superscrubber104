@@ -684,7 +684,8 @@ class _Checks:
                         Result.PASS,
                         detail=detail,
                     )
-                    p.verifications.setdefault(ArtifactRef(target), []).append(check)
+                    members = tuple(str(m) for m in _list(r.facts.get("targetMember")))
+                    p.verifications.setdefault(ArtifactRef(target, members), []).append(check)
                     verified += 1
         else:
             repository = _str(p.gguf().get("repository"))

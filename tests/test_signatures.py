@@ -7,7 +7,9 @@ checked against the model-signing project's published test signatures (all three
 
 import base64
 import hashlib
+import io
 import json
+import zipfile
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -181,6 +183,28 @@ def test_untrusted_key_unsigned_file_and_tampering(tmp_path: Path) -> None:
     assert result.assessment.summary.verdict is Verdict.REFUSED
     [incomplete] = _signature(result, "model.signature.incomplete")
     assert "vocab.txt" in incomplete.detail["unsigned"]
+
+
+def test_a_signed_model_inside_an_archive_is_compared_file_by_file(tmp_path: Path) -> None:
+    """The signed files are read from the same archive as the signature."""
+    key = _key()
+    files = dict(MODEL)
+    files["model/model.sig"] = _bundle(_statement(MODEL), key, {"publicKey": {"hint": "x"}})
+    files["model/vocab.txt"] = "tampered\n"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    policy = _policy([("publisher", "x509", _pem(key.public_key()), "")], tmp_path / "keys")
+    result = inspect(write(tmp_path / "d", {"m.zip": out.getvalue()}), policy_yaml=policy)
+    [mismatch] = _signature(result, "model.signature.digest-mismatch")
+    assert mismatch.result is Result.FAIL
+    assert mismatch.subject.display == "m.zip!/model/vocab.txt"
+    weights = next(
+        a for a in result.analysis.artifacts if a.ref.display == "m.zip!/model/model.safetensors"
+    )
+    [check] = [v for v in weights.verifications if v.type == "model-signing"]
+    assert (check.level, check.anchor) == (TrustLevel.SIGNATURE, "publisher")
 
 
 # --- certificate --------------------------------------------------------------------------------

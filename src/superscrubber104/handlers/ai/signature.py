@@ -16,6 +16,7 @@ matter. The verified files are reported to the model-package assembler, which re
 import hashlib
 from fnmatch import fnmatchcase
 
+from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject
 from superscrubber104.core.policy import UpstreamKey, UpstreamKeyType
@@ -133,18 +134,24 @@ class ModelSignatureHandler:
         mismatched: list[str] = []
         unchecked: list[str] = []
         resources = bundle.resources()
-        reachable = artifact.resolve(name_of(artifact.ref)) is not None
+        # inside an archive, the signed files are read from the same archive
+        reachable = artifact.nearby(name_of(artifact.ref)) is not None
         for name, (algorithm, digest) in sorted(resources.items()):
-            target = artifact.resolve(name)
+            target = artifact.nearby(name)
+            try:
+                actual = _digest(target, algorithm) if target is not None else None
+                problem = f"signed with {algorithm[:40]}, which this tool cannot compute"
+            except ARCHIVE_ERRORS as exc:
+                actual, problem = None, f"the file could not be read: {exc}"[:300]
             if target is None:
                 missing.append(name)
-            elif (actual := _digest(target, algorithm)) is None:
+            elif actual is None:
                 unchecked.append(name)
                 recorder.not_assessed(
                     ("model.signature.digest-mismatch",),
                     Subject.of_artifact(target.ref),
                     tool=TOOL,
-                    reason=f"signed with {algorithm[:40]}, which this tool cannot compute",
+                    reason=problem,
                 )
             elif actual != digest.lower():
                 mismatched.append(name)
@@ -161,12 +168,13 @@ class ModelSignatureHandler:
                 )
             else:
                 covered.append(name)
-        if not reachable:
+        if not reachable:  # a name the archive holds twice cannot be told apart
             recorder.not_assessed(
                 ("model.signature.digest-mismatch",),
                 subject,
                 tool=TOOL,
-                reason="the signature is inside an archive; its files cannot be compared",
+                reason="the signature's own name cannot be found again in its archive, so its "
+                "files were not compared",
             )
         elif not mismatched:
             recorder.passed("model.signature.digest-mismatch", max(len(covered), 1))

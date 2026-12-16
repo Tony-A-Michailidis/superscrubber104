@@ -50,16 +50,13 @@ def _sigzip(view: ArtifactView) -> ArtifactView | None:
     name = name_of(view.ref)
     stem = name[: -len(".vsix")] if name.lower().endswith(".vsix") else name
     for candidate in (f"{stem}.sigzip", f"{name}.sigzip"):
-        if (found := view.resolve(candidate)) is not None:
+        if (found := view.nearby(candidate)) is not None:  # the same archive, inside one
             return found
     return None
 
 
 def verify_vsix(view: ArtifactView, ctx: Context) -> Outcome:
     outcome = Outcome()
-    if view.ref.member:
-        outcome.gaps.append("a .vsix inside an archive: its .sigzip beside it cannot be resolved")
-        return outcome
     sigzip = _sigzip(view)
     if sigzip is None:
         outcome.missing = "no Marketplace signature (.sigzip) is delivered beside it"

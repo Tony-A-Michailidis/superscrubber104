@@ -237,6 +237,31 @@ def test_an_altered_extension_and_a_missing_signature(tmp_path: Path) -> None:
     assert missing.subject.display == "b/pub.other-1.0.0.vsix"
 
 
+def test_extensions_inside_an_archive_are_verified_with_the_sigzip_beside_them(
+    tmp_path: Path,
+) -> None:
+    good, good_sig = _vsix_and_sigzip()
+    altered, altered_sig = _vsix_and_sigzip(alter=True)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as bundle:
+        bundle.writestr("ext/pub.ext-1.0.0.vsix", good)
+        bundle.writestr("ext/pub.ext-1.0.0.sigzip", good_sig)
+        bundle.writestr("bad/pub.ext-1.0.0.vsix", altered)
+        bundle.writestr("bad/pub.ext-1.0.0.sigzip", altered_sig)
+        bundle.writestr("none/pub.other-1.0.0.vsix", good)
+    result = inspect(
+        write(tmp_path / "d", {"extensions.zip": out.getvalue()}),
+        policy_yaml=_pins(tmp_path / "k", {"ide.vsix": AUTHOR[1]}),
+    )
+    [check] = artifact(result, "extensions.zip!/ext/pub.ext-1.0.0.vsix").verifications
+    assert (check.type, check.level) == ("vsix-signature", TrustLevel.SIGNATURE)
+    found = findings_of(result)
+    [invalid] = found["package.signature.invalid"]
+    assert invalid.subject.display == "extensions.zip!/bad/pub.ext-1.0.0.vsix"
+    [missing] = found["package.signature.missing"]
+    assert missing.subject.display == "extensions.zip!/none/pub.other-1.0.0.vsix"
+
+
 def _vsix_signature(result) -> dict[str, list]:  # type: ignore[no-untyped-def,type-arg]
     return {k: v for k, v in findings_of(result).items() if k.startswith("package.signature")}
 

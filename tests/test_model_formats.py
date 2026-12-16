@@ -415,6 +415,25 @@ def test_onnx(tmp_path: Path) -> None:
     assert {m.role for m in unit.members} == {"onnx", "external-data"}
 
 
+def test_onnx_external_data_inside_an_archive(tmp_path: Path) -> None:
+    """External data is looked for beside the model in the same archive."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("m/external.onnx", onnx_bytes(external=[("weights.bin", 0, 64)]))
+        archive.writestr("m/weights.bin", bytes(64))
+        archive.writestr("m/short.onnx", onnx_bytes(external=[("weights.bin", 32, 64)]))
+        archive.writestr("m/missing.onnx", onnx_bytes(external=[("absent.bin", 0, 4)]))
+    result = inspect(write(tmp_path, {"models.zip": out.getvalue()}))
+    found = findings_of(result)
+    [missing] = found["model.package.file-missing"]
+    assert missing.result is Result.FAIL
+    assert missing.subject.display == "models.zip!/m/missing.onnx"
+    [short] = found["model.weights.malformed"]
+    assert short.subject.display == "models.zip!/m/short.onnx#tensor w0"
+    unit = next(u for u in result.analysis.units if u.root.display == "models.zip!/m/external.onnx")
+    assert {m.role for m in unit.members} == {"onnx", "external-data"}
+
+
 def test_opaque_and_executable_models(tmp_path: Path) -> None:
     result = inspect(
         write(

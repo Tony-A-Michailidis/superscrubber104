@@ -13,6 +13,7 @@ import json
 import posixpath
 import re
 
+from superscrubber104.archive import ARCHIVE_ERRORS, forward_only
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject, UnitClaim
 from superscrubber104.formats import gguf
@@ -106,13 +107,6 @@ class OllamaManifestHandler:
         registry, namespace, model, tag = ["", "", "", "", *parts][-4:]
         reference = "/".join(p for p in (registry, namespace, model) if p)
         subject = Subject.of_artifact(artifact.ref)
-        if artifact.ref.nested:
-            ctx.recorder.not_assessed(
-                _STORE_RULES,
-                subject,
-                tool=TOOL,
-                reason="the blobs of a model store inside an archive are not resolved",
-            )
 
         claims: list[UnitClaim] = []
         summary_layers = []
@@ -127,10 +121,21 @@ class OllamaManifestHandler:
             match = _DIGEST.match(str(layer.get("digest", "")))
             size = layer.get("size")
             summary_layers.append({"role": role, "digest": layer.get("digest"), "size": size})
-            if match is None or artifact.ref.nested:
+            if match is None:
                 continue
             blob_path = posixpath.join(store, "blobs", f"sha256-{match[1]}")
-            blob = artifact.resolve(posixpath.relpath(blob_path, posixpath.dirname(full)))
+            # inside an archive, the blob is read from the same archive
+            blob = artifact.nearby(posixpath.relpath(blob_path, posixpath.dirname(full)))
+            try:
+                actual = blob.sha256 if blob is not None else None
+            except ARCHIVE_ERRORS as exc:
+                ctx.recorder.not_assessed(
+                    _STORE_RULES,
+                    Subject.of_artifact(artifact.ref, locator=blob_path),
+                    tool=TOOL,
+                    reason=f"the blob could not be read: {exc}"[:300],
+                )
+                continue
             if blob is None:
                 ctx.recorder.fail(
                     "model.package.file-missing",
@@ -141,7 +146,7 @@ class OllamaManifestHandler:
                 )
                 continue
             ctx.recorder.passed("model.package.file-missing")
-            if blob.sha256 != match[1] or (type(size) is int and blob.size != size):
+            if actual != match[1] or (type(size) is int and blob.size != size):
                 ctx.recorder.fail(
                     "model.provenance.checksum-mismatch",
                     Subject.of_artifact(blob.ref),
@@ -150,14 +155,18 @@ class OllamaManifestHandler:
                         "source": "ollama manifest",
                         "manifest": artifact.ref.display,
                         "expected": match[1],
-                        "actual": blob.sha256,
+                        "actual": actual,
                         "expectedSize": size,
                         "actualSize": blob.size,
                     },
                 )
                 continue
             ctx.recorder.passed("model.provenance.checksum-mismatch")
-            layer_facts = self._layer_facts(role, blob, ctx)
+            try:
+                layer_facts = self._layer_facts(role, blob, ctx)
+            except ARCHIVE_ERRORS as exc:  # read again from an archive: never raise out
+                unreadable(ctx, blob, TOOL, ("model.",), f"the {role} layer: {exc}")
+                layer_facts = {}
             blob_facts: dict[str, object] = {"layer": media_type}
             if role == "licence":
                 blob_facts["identifier"] = layer_facts.pop("licenceIdentifier", None)
@@ -185,9 +194,9 @@ class OllamaManifestHandler:
     def _layer_facts(role: str, blob: ArtifactView, ctx: Context) -> dict[str, object]:
         if role == "weights":
             try:
-                with blob.open() as stream:
+                with forward_only(blob.open()) as stream:
                     return {"gguf": summarise(gguf.parse(stream, blob.size))}
-            except (gguf.GGUFError, OSError):
+            except (gguf.GGUFError, *ARCHIVE_ERRORS):
                 return {}  # the GGUF handler reports the blob as malformed
         if role in ("chat-template", "licence", "system-prompt"):
             # read whatever the size; past the limit the rest is a recorded gap, never skipped
