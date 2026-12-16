@@ -164,6 +164,24 @@ PACKAGES = (
         final=True,
     ),
     _rule(
+        "python.bytecode.mismatch",
+        "Python bytecode is not what its source compiles to",
+        H,
+        ("SI-7", "SI-3", "SR-10"),
+        "The interpreter runs a .pyc instead of its source when the header matches (an "
+        "unchecked-hash .pyc always): code that differs from the reviewed source runs unseen. "
+        "The attribute stale says whether the header still matches the source.",
+    ),
+    _rule(
+        "python.bytecode.no-source",
+        "Python bytecode is delivered without its source",
+        M,
+        ("CM-7", "SR-4", "SR-10"),
+        "Code no one can review from its source. A .pyc beside where its module would be is "
+        "imported without any source (attribute importedWithoutSource: yes); one in "
+        "__pycache__ is used only once a source appears.",
+    ),
+    _rule(
         "python.requirements.unpinned",
         "Requirement is not pinned to an exact version",
         M,

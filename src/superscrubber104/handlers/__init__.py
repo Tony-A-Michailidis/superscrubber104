@@ -17,6 +17,7 @@ from superscrubber104.handlers.knowledge import KnowledgeBaseHandler
 from superscrubber104.handlers.mirrors import MirrorHandler
 from superscrubber104.handlers.notebooks import NotebookHandler
 from superscrubber104.handlers.offline import OfflineHandler
+from superscrubber104.handlers.packages.bytecode import BytecodeHandler
 from superscrubber104.handlers.packages.cargo import CargoHandler
 from superscrubber104.handlers.packages.golang import GoHandler
 from superscrubber104.handlers.packages.jvm import JvmHandler
@@ -53,6 +54,7 @@ def default_handlers() -> tuple[Handler, ...]:
         MirrorHandler(),
         OSPackageHandler(),
         PythonPackageHandler(),
+        BytecodeHandler(),
         NodePackageHandler(),
         KnowledgeBaseHandler(),
         CorpusHandler(),

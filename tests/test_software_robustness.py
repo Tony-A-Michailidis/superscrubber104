@@ -16,6 +16,7 @@ from tests.software_fixtures import (
     npm_tarball,
     oci_blobs,
     package_lock,
+    pyc_bytes,
     sri,
     tar_bytes,
     wheel_bytes,
@@ -31,6 +32,7 @@ SAMPLES: dict[str, bytes] = {
     "package-lock.json": package_lock({"node_modules/a": {"version": "1.0.0"}}).encode(),
     "yarn.lock": b'"a@^1":\n  version "1.0.0"\n  integrity sha512-abc\n',
     "pnpm-lock.yaml": b"lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n",
+    "mod.pyc": pyc_bytes("def f():\n    return [1, {2: (3,)}, 4.5j]\n", "mod.py"),
     "requirements.txt": b"a==1.0 --hash=sha256:" + b"0" * 64 + b"\n-e .\n",
     "uv.lock": b'version = 1\n[[package]]\nname = "a"\nversion = "1"\n',
     ".mcp.json": json.dumps(

@@ -3,8 +3,11 @@
 import base64
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
+import marshal
+import struct
 import tarfile
 import zipfile
 from collections.abc import Mapping
@@ -240,3 +243,23 @@ def write(root: Path, files: Mapping[str, bytes | str]) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data.encode() if isinstance(data, str) else data)
     return root
+
+
+def pyc_bytes(
+    source: str,
+    filename: str,
+    *,
+    optimize: int = 0,
+    unchecked_hash_of: str | None = None,
+    magic: bytes | None = None,
+) -> bytes:
+    """A .pyc of ``source`` as ``py_compile`` writes it: a timestamp header (time 0), or with
+    ``unchecked_hash_of`` an unchecked-hash header carrying the hash of *that* text, which need
+    not be ``source`` (bytecode that differs from what its header claims)."""
+    code = compile(source, filename, "exec", dont_inherit=True, optimize=optimize)
+    raw = source.encode()
+    if unchecked_hash_of is None:
+        head = struct.pack("<III", 0, 0, len(raw))
+    else:
+        head = struct.pack("<I", 1) + importlib.util.source_hash(unchecked_hash_of.encode())
+    return (magic or importlib.util.MAGIC_NUMBER) + head + marshal.dumps(code)

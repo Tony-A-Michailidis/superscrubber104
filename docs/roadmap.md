@@ -51,7 +51,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 2. ~~**Cosign verification** for signed container images and Hauler hauls~~: done 2026-12-16, offline against `trust.upstream` scope `container.image` (key, certificate or keyless). Attestations and Sigstore-bundle referrers are still recorded as not assessed.
 3. **Deliveries of millions of files** (the inventory spilled to disk): needed before a real large transfer.
 4. ~~**A trust-model walkthrough**~~: done 2026-12-16, [trust-model.md](trust-model.md).
-5. **Gaps the real delivery left**: Semgrep rule timeouts, SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
+5. **Gaps the real delivery left**: ~~Semgrep rule timeouts~~ (done 2026-12-16), SkillSpector's unfinished files, and the OSV match for Alpine, Red Hat, Fedora and SUSE packages and for CVSS v4.
 6. **Upkeep**: the real delivery's report regenerated; the scanners added to the pinned AI trial.
 7. **Zarf split packages and chunked hauls.**
 8. **VM guests inspected with libguestfs**, in a sandboxed plugin.
@@ -89,7 +89,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 | 7z and RAR contents | inventoried, contents not inspected | [18](design/18-bundle-and-verification.md) |
 | zip archives behind a prefix (self-extracting executables, llamafile-style polyglots) | detection reads leading bytes; not opened | [18](design/18-bundle-and-verification.md) |
 | zstd without the optional extra before Python 3.14 | not assessed, with advice to install `superscrubber104[zstd]` | [18](design/18-bundle-and-verification.md) |
-| RPM databases in container images (OS packages of RHEL-family images, into the SBOM and the vulnerability scan) | recognised, not parsed | [20](design/20-software-and-agents.md) |
+| Python bytecode for another Python version compared with its source (a pinned interpreter per version, pre-flighted like a scanner) | not assessed: only bytecode for the running Python is compared | [20](design/20-software-and-agents.md) |
 | zstd-compressed container layers | recognised, not assessed | [20](design/20-software-and-agents.md) |
 | An optional mode that applies layer whiteouts, to inspect the image as it runs | every layer inspected separately, deleted files included (the conservative default) | [20](design/20-software-and-agents.md) |
 
