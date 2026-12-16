@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
 ### Added
 
 - Cosign signatures on container images are verified offline, in any OCI layout: an image archive, a Hauler haul, a Zarf package's images. Pin the publisher's key, CA certificate or Sigstore trusted root and identities under `trust.upstream` with scope `container.image`. A signature that does not hold is `upstream.signature.invalid` (final); one from a key the policy does not pin is `upstream.signature.untrusted`. A signed image index covers the images it lists, and a haul or image archive whose images are all covered earns signature-level trust for `trust.minimum`. Checked on a real keyless signature from registry.k8s.io. Attestations, and signatures kept as Sigstore bundles in OCI referrers, are still recorded as not assessed.
@@ -163,7 +165,8 @@ The first release. superscrubber104 is pre-alpha: every command works end to end
 - Measured at scale ([examples/scale/](examples/scale/README.md)): a 16 GiB file needs the same memory as a 1 GiB one (146 MiB); memory grows by about 5 KiB per file or archive member.
 - Releases carry SHA256SUMS and are reproducible in content: rebuilding the tag gives the same files, which anyone can check ([RELEASING.md](RELEASING.md)).
 
-[Unreleased]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Tony-A-Michailidis/superscrubber104/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Tony-A-Michailidis/superscrubber104/releases/tag/v0.1.0
