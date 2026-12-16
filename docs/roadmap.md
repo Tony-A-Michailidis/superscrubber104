@@ -35,7 +35,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
    * **First (owner, 2026-12-09): close the coverage gaps the real run left; speed is secondary.** The pack of 2026-12-09 recorded 303 checks as not assessed, each with its reason. To close in code:
      * Semgrep's per-rule timeout (5 s) gave up on about 105 file-and-rule pairs; it also makes results vary between runs (21 real findings appeared on 2026-12-09 that a timeout hid on 2026-12-05). Lift it, so every rule runs on every file to the end.
-     * Joblib model files: the pickle stream after the first array is not analysed (88). Read past the array data.
+     * ~~Joblib model files: the pickle stream after the first array is not analysed (88)~~: done 2026-12-16, the walk skips each array's data by its recorded size and goes on.
      * OSV could not place 25 versions (no exact version; local labels such as `2.13.0+cpu`).
      * 20 Java jars with no Maven identity: identify them from their other metadata, or by hash.
      * The offline checks read only the first 8 MiB of 3 large files: read them whole.
@@ -100,7 +100,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 | The Hugging Face cache layout (`models--org--name/snapshots/…` with symlinks into `blobs/`) | links recorded, not followed; use `local_dir` downloads | [19](design/19-model-packages.md) |
 | TensorFlow SavedModel and TFLite custom operators | reported as not inspected | [19](design/19-model-packages.md) |
 | A real HDF5 reader for Keras `.h5` (layer names, Lambda layers by name) | searched by marker | [19](design/19-model-packages.md) |
-| Compressed joblib; the rest of an uncompressed joblib stream after its first array | not assessed | [19](design/19-model-packages.md) |
+| Compressed joblib | not assessed (uncompressed joblib is walked to the end since 2026-12-16) | [19](design/19-model-packages.md) |
 | GGUF tensor sizes for every quantisation type | common fixed-layout types checked; others listed | [19](design/19-model-packages.md) |
 | Multimodal models: `mmproj` projectors linked to their model, and whether an architecture needs one | projectors recorded and form their own packages | [19](design/19-model-packages.md) |
 | Conversion history beyond what safetensors `__metadata__` records | limited to that metadata | [19](design/19-model-packages.md) |

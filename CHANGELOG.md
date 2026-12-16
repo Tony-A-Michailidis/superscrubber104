@@ -37,6 +37,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A VS Code Marketplace signature whose manifest gave no SHA-256 for the whole package still earned the extension a signature verification, though entries the manifest did not list were never checked; they are now `package.signature.missing`. A manifest without the package size was reported as tampering, and one whose `package` or `entries` was not an object stopped the handler; they are now a gap.
 - An OpenSSF model signature's files signed with an algorithm other than sha256 (model-signing's `blake2`) were never compared, and were then reported as unsigned. They are now hashed with the algorithm the signature names, so an altered file is caught; one signed with an algorithm this tool cannot compute is a recorded gap.
 - `ledger adjust-clock` took no policy, so any key could sign the clock adjustment (or none), and entries signed by unknown keys were not questioned. It now takes `--policy` and checks the ledger and its own signer as verify does: only a pinned receipt key may sign it.
+- A joblib file (scikit-learn models are saved this way) was analysed only up to its first array: joblib writes array data inside the pickle stream, and the walk stopped there, leaving the rest not assessed (88 files in the real delivery). The walk now reads each array's layout from its wrapper, skips the data by that size and goes on to the end; an array of objects is walked as the pickle it is. A payload placed after the arrays is now found.
 
 ## [0.3.0] - 2026-12-11
 

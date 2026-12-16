@@ -143,6 +143,65 @@ def obfuscated_pickle() -> bytes:
     )
 
 
+def _p2_str(text: str) -> bytes:
+    data = text.encode()
+    return b"X" + struct.pack("<I", len(data)) + data
+
+
+def _p2_int(value: int) -> bytes:
+    if 0 <= value < 256:
+        return b"K" + bytes([value])
+    if -(1 << 31) <= value < 1 << 31:
+        return b"J" + struct.pack("<i", value)
+    raw = value.to_bytes((value.bit_length() + 8) // 8, "little", signed=True)
+    return b"\x8a" + bytes([len(raw)]) + raw  # LONG1
+
+
+def joblib_bytes(
+    arrays: Sequence[tuple[str, tuple[int, ...], int]],
+    *,
+    after: bytes = b"",
+    nested: bytes = b"",
+    aligned: bool = True,
+    data: bool = True,
+) -> bytes:
+    """A joblib file as joblib (1.x) writes one, built by hand: a list of NumpyArrayWrapper
+    objects, each followed in the stream by its raw array data (after one padding-length byte
+    and the padding, when ``aligned``). ``arrays``: (dtype code as numpy pickles it, shape, item
+    size); the code ``"O8"`` is an object array, followed by ``nested`` (a whole pickle) instead.
+    ``after``: opcodes appended to the list once the arrays are done; ``data`` False leaves out
+    the arrays' data, as a truncated file would. Flexible types (``U``, ``S``, ``V``) record their
+    item size in the dtype's state, as numpy does; the others leave it at -1."""
+    out = bytearray(b"\x80\x02]q\x00(")
+    for code, shape, itemsize in arrays:
+        objects = code.startswith("O")
+        out += b"cjoblib.numpy_pickle\nNumpyArrayWrapper\n)\x81}("
+        out += _p2_str("shape") + b"(" + b"".join(_p2_int(n) for n in shape) + b"t"
+        out += _p2_str("order") + _p2_str("C") + _p2_str("dtype")
+        out += b"cnumpy\ndtype\n" + _p2_str(code) + b"\x89\x88\x87R"
+        elsize = itemsize if code[:1] in ("U", "S", "V") else -1
+        out += b"(" + _p2_int(3) + _p2_str("<") + b"NNN" + _p2_int(elsize) + _p2_int(-1)
+        out += _p2_int(63 if objects else 0) + b"tb"
+        out += _p2_str("allow_mmap") + b"\x88"
+        if aligned and not objects:
+            out += _p2_str("numpy_array_alignment_bytes") + _p2_int(16)
+        out += b"ub"
+        if objects:
+            out += nested
+            continue
+        if aligned:
+            padding = 16 - (len(out) + 1) % 16
+            out += bytes([padding]) + b"\xff" * padding
+        count = 1
+        for n in shape:
+            count *= n
+        if not data:
+            continue
+        out += bytes(range(256)) * (count * itemsize // 256) + bytes(count * itemsize % 256)
+    out += b"e" + after + b"."
+    return bytes(out)
+
+
 def torch_pickle(extra_global: tuple[str, str] | None = None) -> bytes:
     """What a PyTorch state dict's data.pkl imports, plus optionally one more global."""
     out = b"\x80\x02ccollections\nOrderedDict\nq\x00)Rq\x01"

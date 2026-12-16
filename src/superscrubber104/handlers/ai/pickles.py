@@ -116,8 +116,8 @@ def scan_and_report(
                 _IMPORT_RULES,
                 Subject.of_artifact(view.ref, locator=f"offset {result.error_offset}"),
                 tool=TOOL,
-                reason="joblib stores array data inside the pickle stream; the stream after "
-                "the first array was not analysed",
+                reason=f"joblib stores array data inside the pickle stream, and the stream could "
+                f"not be followed past it ({result.error}): the rest was not analysed"[:300],
             )
         else:
             ctx.recorder.fail(

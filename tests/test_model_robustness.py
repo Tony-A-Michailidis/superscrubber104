@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.model_fixtures import (
+    joblib_bytes,
     keras_zip,
     npy_object_array,
     obfuscated_pickle,
@@ -23,6 +24,9 @@ SAMPLES = {
     "m.gguf": tiny_gguf(),
     "p.pkl": os_system_pickle(),
     "o.pkl": obfuscated_pickle(),
+    "m.joblib": joblib_bytes(
+        [("f8", (4,), 8), ("O8", (1,), 8), ("V6", (3,), 6)], nested=os_system_pickle()
+    ),
     "model.pt": torch_zip(),
     "a.npy": npy_object_array(os_system_pickle()),
     "k.keras": keras_zip(lambda_layer=True),

@@ -13,6 +13,7 @@ from superscrubber104.core.model import Result, Severity
 from superscrubber104.formats import gguf, safetensors
 from superscrubber104.formats.pickle_scan import classify, scan
 from tests.model_fixtures import (
+    joblib_bytes,
     keras_zip,
     npy_float_array,
     npy_object_array,
@@ -463,3 +464,50 @@ def test_ordinary_templates_are_not_flagged(tmp_path: Path) -> None:
     found = findings_of(inspect(tmp_path))
     assert "model.template.suspicious" not in found
     assert "model.template.hidden-characters" not in found
+
+
+# joblib writes each array's data inside the pickle stream, right after the array's wrapper:
+# the scan skips it by its recorded size and goes on, so nothing after the first array is missed.
+JOBLIB_ARRAYS = [("f8", (5,), 8), ("i4", (3, 2), 4), ("U3", (2,), 12), ("V6", (300,), 6)]
+
+
+@pytest.mark.parametrize("aligned", [True, False], ids=["aligned", "unaligned"])
+def test_a_joblib_file_is_scanned_past_its_arrays(tmp_path: Path, aligned: bool) -> None:
+    benign = joblib_bytes(JOBLIB_ARRAYS, aligned=aligned)
+    with io.BytesIO(benign) as stream:
+        scanned = scan(stream, size=len(benign))
+    assert scanned.complete and scanned.arrays == 4
+
+    # the payload sits after the arrays, where the scan used to stop
+    hostile = joblib_bytes(JOBLIB_ARRAYS, after=os_system_pickle()[2:-1] + b"a", aligned=aligned)
+    result = inspect(write(tmp_path, {"model.joblib": hostile}))
+    found = findings_of(result)
+    [dangerous] = found["model.pickle.dangerous-import"]
+    assert dangerous.result is Result.FAIL and "os.system" in dangerous.detail["imports"]
+    assert "model.pickle.malformed" not in found
+    assert artifact(result, "model.joblib").metadata["pickle"]["complete"] is True
+
+
+def test_an_object_array_in_a_joblib_file_is_scanned_as_the_pickle_it_is(tmp_path: Path) -> None:
+    hostile = joblib_bytes([("f8", (2,), 8), ("O8", (1,), 8)], nested=os_system_pickle())
+    result = inspect(write(tmp_path, {"model.joblib": hostile}))
+    [dangerous] = findings_of(result)["model.pickle.dangerous-import"]
+    assert "os.system" in dangerous.detail["imports"]
+
+
+@pytest.mark.parametrize(
+    ("arrays", "says"),
+    [
+        ([("f8", (1 << 40,), 8)], "past the end"),  # more data than the file holds
+        ([("Q9z", (2,), 8)], "item size is unknown"),
+    ],
+    ids=["too-large", "unknown-dtype"],
+)
+def test_a_joblib_array_that_cannot_be_skipped_is_a_gap(
+    tmp_path: Path, arrays: list[tuple[str, tuple[int, ...], int]], says: str
+) -> None:
+    result = inspect(write(tmp_path, {"model.joblib": joblib_bytes(arrays, data=False)}))
+    found = findings_of(result)
+    assert "model.pickle.malformed" not in found  # unreadable is not altered
+    [gap] = found["model.pickle.dangerous-import"]
+    assert gap.result is Result.NOT_ASSESSED and says in str(gap.not_assessed_reason)
