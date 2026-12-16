@@ -248,7 +248,8 @@ def notebook(cells: Sequence[tuple[str, str, bool]]) -> str:
 def office_zip(files: Mapping[str, str | bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
+        if "[Content_Types].xml" not in files:
+            archive.writestr("[Content_Types].xml", "<Types/>")
         if "word/document.xml" not in files:
             archive.writestr("word/document.xml", "<w:document/>")
         for name, content in files.items():

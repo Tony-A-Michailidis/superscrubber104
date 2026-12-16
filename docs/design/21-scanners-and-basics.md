@@ -37,13 +37,13 @@ ELF, PE and Mach-O binaries (including universal binaries, told apart from Java 
 
 | Format | What is found | Severity |
 |---|---|---|
-| Office Open XML (`.docx`, `.xlsm`, `.pptx`, ...) | VBA projects; ActiveX; embedded objects; relationships to **external** templates, OLE objects, frames or sub-documents (remote template injection) | medium; external targets high |
-| Legacy Office (OLE2) | `_VBA_PROJECT` / `Macros` storage; `\x01Ole10Native` packages; object pools | medium; packages high |
-| PDF | `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/RichMedia`, `/XFA`, `/SubmitForm`, `/ImportData`, `/GoToE`. Names are decoded (`/J#61vaScript`) and compressed object streams (`/ObjStm`, where modern PDFs keep their dictionaries) are inflated, within bounds | JavaScript and launch high; others medium |
-| RTF | `\objdata`, `\objemb` and other embedded-object control words | high |
-| SVG | `<script>`, event-handler attributes, `javascript:` URLs | medium |
+| Office Open XML (`.docx`, `.xlsm`, `.pptx`, ...) | VBA projects; Excel 4.0 macro sheets (`xl/macrosheets/`); ActiveX; embedded objects, each by part name and by the content type `[Content_Types].xml` declares for it (a renamed VBA project is still declared as one for Office to load it); DDE fields in Word parts (`DDEAUTO` in field instructions) and DDE links in Excel's external links; relationships to **external** templates, OLE objects, frames or sub-documents (remote template injection) | medium; Excel 4.0 macros, DDE and external targets high |
+| Legacy Office (OLE2) | `_VBA_PROJECT` / `Macros` storage; `\x01Ole10Native` packages; object pools; Excel 4.0 macro sheets (a `BOUNDSHEET` record of type 1, its length checked against its name); DDE fields (a field code starting `DDE` or `DDEAUTO`, single-byte or UTF-16) | medium; packages, Excel 4.0 macros and DDE high |
+| PDF | `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/RichMedia`, `/XFA`, `/SubmitForm`, `/ImportData`, `/GoToE`. Names are decoded (`/J#61vaScript`) and searched for in dictionaries, not inside streams (binary data there spells `/JS` by chance: a real 6 MB public PDF did). Compressed object streams (`/ObjStm`, where modern PDFs keep their dictionaries) are decoded and searched: Flate, ASCIIHex, ASCII85, LZW and RunLength, chained; an object stream is known by its `/ObjStm` name (escapes decoded) anywhere between its object's start and its `stream` keyword, and read by its direct `/Length` or to its `endstream` | JavaScript and launch high; others medium |
+| RTF | `\objdata`, `\objemb`, `\objocx`, `\objhtml` and other embedded-object control words | high |
+| SVG | `<script>`, event-handler attributes, `javascript:` URLs; embedded HTML content (`<iframe>`, `<embed>`, `<object>`) | medium |
 
-Rule: `document.active-content`. A document that cannot be read is not assessed.
+Rule: `document.active-content`. Every byte of every document is read, at any size; compressed parts are decoded within the policy's archive expansion allowance for the file. A document that cannot be read is not assessed, and so is any part of one that was not read, with the reason (on the subject `#unread parts`), even when something was found in the rest: an encrypted PDF's object streams, a filter or predictor this tool does not decode, a stream that cannot be decoded, a dictionary longer than 4 KiB in front of an object stream, object streams or Office parts past the allowance, an object stream decoded whole (a filter other than Flate alone) past 256 MiB.
 
 ## 21.2 Scanner plugins
 
@@ -183,7 +183,7 @@ If no malware scanner ran, `malware.detected` is not assessed for the bundle, wi
 - **Trivy's own release signature** (a Sigstore bundle over its checksums file) is checked by the operator with `cosign` on the connected side, as [docs/scanners.md](../scanners.md#trivy) describes; superscrubber104 pins the binary's hash but does not verify that signature.
 - **Secrets** are found by shape. A credential with no recognisable shape, assigned to an innocuous name, is missed; so is one split across lines or encoded. Git history inside git bundles is not searched (packfiles are compressed objects), and binaries are not searched.
 - **Executables:** Authenticode, codesign and ELF signatures are recorded as present or absent, not verified.
-- **PDF:** streams other than object streams are not inflated, and encrypted PDFs are not decrypted; obfuscated JavaScript inside an ordinary content stream would be missed by the keyword search (ClamAV covers known samples).
+- **PDF:** streams other than object streams are not decoded (JavaScript code is in streams, but the `/JS` or `/JavaScript` key that runs it is in a dictionary, which is read), and encrypted PDFs are not decrypted: their object streams are recorded as not assessed. Image predictors on object streams are not undone (not assessed).
 - **ClamAV** reports the archive that contains a detection, not the member, unless the archive went part by part. A file over 2 GiB that is not an archive cannot have its whole format parsed by ClamAV (`malware.scan.partial` says so).
 - **Trivy:** lockfile entries without a distribution in the delivery are not scanned by Trivy (they are reported as unresolvable); the OSV match covers them as declared packages. Grype and OSV-Scanner are not wrapped yet; the `Scanner` protocol is where they would go.
 - **OSV:** Alpine packages (no apk version ordering yet) and Red Hat, Fedora or SUSE rpms (no ecosystem mapping yet) are recorded gaps; Trivy matches them inside images and root filesystems. CVSS v4 vectors are not scored; their advisory's own rating is used when there is one.
