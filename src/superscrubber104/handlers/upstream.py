@@ -14,8 +14,8 @@ sidecar (``file.iso.sha256``, ``lib.jar.sha1``), or with a detached ``.asc``/``.
 
 A signature can only add trust. One that does not verify with a pinned key is final
 (``upstream.signature.invalid``); one that cannot be read, or is from a key nobody pinned, is
-``upstream.signature.untrusted``. Lists and signatures inside archives cannot look up the files
-beside them: that is recorded as not assessed.
+``upstream.signature.untrusted``. Lists and signatures inside an archive are checked against the
+files beside them in the same archive, read again from it (``ArtifactView.nearby``).
 
 Repository metadata signatures (``repomd.xml.asc``, ``Release.gpg``, ``InRelease``) are checked by
 the mirror handler against repository keys, not here.
@@ -26,6 +26,7 @@ import re
 from collections.abc import Iterable, Iterator
 
 from superscrubber104 import __version__
+from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import (
     ArtifactRef,
@@ -114,6 +115,9 @@ def _kind(view: ArtifactView) -> str | None:
     lower = name.lower()
     if lower in _REPO_SIGNATURES:
         return None
+    at_root = bool(view.ref.member) and "/" not in view.ref.member[-1]
+    if lower == "checksums.txt" and at_root and view.nearby("zarf.yaml"):
+        return None  # a Zarf package's own chain: the Zarf handler checks it, bound to zarf.yaml
     if _LIST_NAMES.match(name) and b"\0" not in view.head(4096):
         # The text check keeps out binaries with the same names (coreutils' sha256sum).
         return "upstream.checksum-list"
@@ -186,21 +190,6 @@ class UpstreamHandler:
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         kind = _kind(artifact) or "upstream.signature"
-        if artifact.ref.nested:
-            # Inside an archive there is no way to reach the files beside this one.
-            rules = (
-                ("upstream.checksum-mismatch",)
-                if kind == "upstream.checksum-list"
-                else ("upstream.signature.invalid", "upstream.signature.untrusted")
-            )
-            ctx.recorder.not_assessed(
-                rules,
-                Subject.of_artifact(artifact.ref),
-                tool=TOOL,
-                reason="inside an archive: the files it covers cannot be looked up; deliver it "
-                "unpacked to have it checked",
-            )
-            return Inspection(kind=kind, metadata={"upstream": {"assessed": False}})
         if kind == "upstream.checksum-list":
             return self._checksums(artifact, ctx)
         return self._detached(artifact, ctx)
@@ -224,7 +213,7 @@ class UpstreamHandler:
             )
         text = data.decode("utf-8", "replace")
         for suffix in _SIGNATURE_SUFFIXES:
-            sibling = view.resolve(name_of(view.ref) + suffix)
+            sibling = view.nearby(name_of(view.ref) + suffix)
             if sibling is None:
                 continue
             try:
@@ -260,10 +249,19 @@ class UpstreamHandler:
         verifications: dict[ArtifactRef, tuple[Verification, ...]] = {}
         for algorithm, expected, name in _entries(text, sidecar[0] if sidecar else None):
             listed += 1
-            target = view.resolve(name)
+            target = view.nearby(name)
             if target is None or target.ref == view.ref:
                 continue
-            actual = _digest(target, algorithm)
+            try:
+                actual = _digest(target, algorithm)
+            except ARCHIVE_ERRORS as exc:  # a member that cannot be read again is not altered
+                ctx.recorder.not_assessed(
+                    ("upstream.checksum-mismatch",),
+                    Subject.of_artifact(target.ref),
+                    tool=TOOL,
+                    reason=f"the file could not be read to compare: {exc}"[:300],
+                )
+                continue
             if actual is None:
                 continue
             checked += 1
@@ -307,7 +305,7 @@ class UpstreamHandler:
         )
 
     def _detached(self, view: ArtifactView, ctx: Context) -> Inspection:
-        target = view.resolve(name_of(view.ref).rsplit(".", 1)[0])
+        target = view.nearby(name_of(view.ref).rsplit(".", 1)[0])
         if target is None:
             ctx.recorder.not_assessed(
                 ("upstream.signature.invalid", "upstream.signature.untrusted"),
@@ -344,6 +342,14 @@ class UpstreamHandler:
             result, anchor = best
         except (openpgp.OpenPGPError, TooLarge) as exc:
             result, anchor = _unreadable(exc), None
+        except ARCHIVE_ERRORS as exc:  # the signed file could not be read again
+            ctx.recorder.not_assessed(
+                ("upstream.signature.invalid", "upstream.signature.untrusted"),
+                Subject.of_artifact(view.ref),
+                tool=TOOL,
+                reason=f"the signed file could not be read: {exc}"[:300],
+            )
+            return Inspection(kind="upstream.signature", metadata={"signature": {"read": False}})
         verification = _record_signature(view, result, anchor, ctx)
         summary = {"target": name_of(target.ref), "issuer": issuer, "verified": result.valid}
         return Inspection(

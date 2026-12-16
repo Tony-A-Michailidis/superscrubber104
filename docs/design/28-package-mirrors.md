@@ -19,7 +19,7 @@ The mirror handler (`superscrubber104/handlers/mirrors.py`) checks every link wh
 * **Metadata.** The signature is checked against keys pinned for `repo.dnf` or `repo.apt` ([27.1](27-vendor-trust.md)). The outcome is one of verified, `repo.metadata.signature.invalid` (a pinned key that does not hold: final), `repo.metadata.signature.untrusted` (a key nobody pinned) or `repo.metadata.unsigned`. Every index it lists that is in the delivery is hashed and compared: `repo.metadata.digest-mismatch` is final. `Valid-Until` in the past is `repo.metadata.expired`.
 * **Index.** Every package it lists that is in the delivery is compared with the listed hash: `repo.content.digest-mismatch` is final. Large indexes are streamed (AlmaLinux AppStream's `primary.xml` is about 400 MB uncompressed). When `Packages` is shipped in several compressions, one is read; the others are recorded as `sameAs`. Each still has to match `Release`.
 * **Helm provenance.** A `.prov` file is a clear-signed statement of a chart's sha256, verified against keys pinned for `chart.helm`. It reuses the `upstream.*` rules ([27.5](27-vendor-trust.md)).
-* **Inside an archive** (a mirror delivered as a tarball) an index cannot reach the packages it lists. The chain is recorded as **not assessed** for that metadata, with the advice to deliver the mirror as a directory. Nothing is skipped silently.
+* **Inside an archive** (a mirror delivered as a tarball, compressed or not) the chain is checked the same way: each index reaches the packages it lists in the same archive (doc 18, `nearby`), and packages no index lists are reported. Each listed package is read again from the archive to be hashed, so a mirror in a tarball takes about twice the reading of an unpacked one.
 * **MD5-only indexes.** A listed MD5 can show that a package differs, but a match earns no verification.
 * **Limits.** Indexes are decompressed through a cap (8 GiB expanded). Metadata that does not parse is `repo.metadata.malformed`; the index beside it is then on its own and is reported as `repo.metadata.unlisted`.
 
@@ -65,7 +65,7 @@ Checked against the real AlmaLinux 9 repository (`repomd.xml` and its signature,
 * `Release` with `Release.gpg`;
 * expiry, staleness, missing, unlisted and external entries;
 * rollback across two imports with a ledger;
-* a mirror inside an archive, a mirror inside a mirror, and metadata that does not parse.
+* a signed dnf mirror inside a tar and a tar.gz, checked as a chain; a mirror inside a mirror; metadata that does not parse.
 
 ## 28.5 Limits
 

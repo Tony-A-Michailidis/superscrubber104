@@ -158,7 +158,7 @@ class _Index:
             if entry.external:
                 self.external += 1
                 continue
-            target = self.view.resolve(posixpath.join(base, entry.href))
+            target = self.view.nearby(posixpath.join(base, entry.href))
             if target is None:
                 if len(self.missing) < _SAMPLE:
                     self.missing.append(entry.href)
@@ -278,7 +278,7 @@ def _detached(
     view: ArtifactView, data: bytes, name: str, ctx: Context, scope: str
 ) -> tuple[openpgp.Result | None, str | None]:
     """(result, anchor) for a sibling detached signature, or (None, None) if there is none."""
-    sibling = view.resolve(name)
+    sibling = view.nearby(name)
     if sibling is None:
         return None, None
     try:
@@ -339,17 +339,6 @@ class MirrorHandler:
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         kind = _kind(artifact)
         assert kind is not None  # noqa: S101 - only called after detect()
-        if artifact.ref.nested:
-            # A mirror packed into an archive: the files an index lists cannot be reached from
-            # inside it, so the chain is not checked, and that is said rather than skipped.
-            ctx.recorder.not_assessed(
-                ("repo.metadata.digest-mismatch", "repo.content.digest-mismatch"),
-                Subject.of_artifact(artifact.ref),
-                tool=TOOL,
-                reason="repository metadata inside an archive: deliver the mirror as a directory "
-                "to have it checked against its packages",
-            )
-            return Inspection(kind=kind, metadata={"repoIndex": {"assessed": False}})
         root = _root_of(kind, artifact.ref)
         readers = {
             "repo.dnf.repomd": self._dnf_repomd,
@@ -452,7 +441,7 @@ class MirrorHandler:
     ) -> Inspection:
         index = _Index(view, ctx, "apt", root)
         name = name_of(view.ref)
-        preferred = next((n for n in _PACKAGES_ORDER if view.resolve(n) is not None), name)
+        preferred = next((n for n in _PACKAGES_ORDER if view.nearby(n) is not None), name)
         if preferred != name:  # the same index in another compression: read it once
             return index.inspection(kind, sameAs=preferred)
         depth = (relative_to(view.ref, root) or "").count("/")
@@ -502,7 +491,7 @@ class MirrorHandler:
     def _helm_provenance(
         self, view: ArtifactView, ctx: Context, kind: str, root: ArtifactRef
     ) -> Inspection:
-        chart = view.resolve(name_of(view.ref).removesuffix(".prov"))
+        chart = view.nearby(name_of(view.ref).removesuffix(".prov"))
         data = read_bytes(view, 1 << 20)
         pinned = gpg_keys(ctx, "chart.helm")
         result, body = openpgp.verify_clearsigned(data, [k for _, ks in pinned for k in ks])

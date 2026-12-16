@@ -228,21 +228,94 @@ def test_without_the_plugin_skills_are_a_recorded_gap(tmp_path: Path) -> None:
     assert "skill.finding" not in findings_of(inspect(plain, plugins=True))
 
 
-def test_skills_in_an_archive_are_not_assessed(
+class Listing(Stand):
+    """Also records, for each scan, the files the folder held while it was scanned."""
+
+    def __init__(self, answers: dict[str, tuple[int, str]]) -> None:
+        super().__init__(answers)
+        self.seen: dict[str, list[str]] = {}
+
+    def __call__(self, args: Sequence[str]) -> Completed:
+        if args and args[0] == "scan":
+            folder = Path(args[1])
+            self.seen[folder.name] = sorted(
+                p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
+            )
+        return super().__call__(args)
+
+
+def _zip(files: dict[str, str | bytes], twice: str | None = None) -> bytes:
+    import warnings
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive, warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # "Duplicate name": what a hostile zip has
+        for name, data in files.items():
+            archive.writestr(name, data)
+        if twice:
+            archive.writestr(twice, "the second copy")
+    return out.getvalue()
+
+
+def test_skills_and_servers_in_archives_are_copied_out_and_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.zarf_fixtures import tar
+
     tools = FakeTools(monkeypatch)
-    tools.handlers["skillspector"] = Stand({})
-    zipped = io.BytesIO()
-    with zipfile.ZipFile(zipped, "w") as archive:
-        archive.writestr("notes-sync/SKILL.md", SKILL)
-    root = write(tmp_path / "d", {"downloads/skill.zip": zipped.getvalue()})
-    [gap] = findings_of(inspect(root, policy_yaml=_policy(tmp_path / "tools"), plugins=True))[
-        "skill.finding"
+    stand = Listing(
+        {
+            "notes-sync": (1, _report([_issue("E1", "scripts/sync_it.sh", 2, "HIGH", 0.9)])),
+            "files": (1, _report([_issue("E2", "src/files/server.py", 1, "MEDIUM", 0.8)])),
+        }
+    )
+    tools.handlers["skillspector"] = stand
+    skill = _zip(
+        {
+            "notes-sync/SKILL.md": SKILL,
+            "notes-sync/scripts/sync it.sh": "#!/bin/sh\n" + MATCHED + "\n",  # a space
+            "notes-sync/twice.txt": "first",
+        },
+        twice="notes-sync/twice.txt",
+    )
+    server = _zip(
+        {
+            "files/pyproject.toml": "[project]\nname = 'files'\n",
+            "files/src/files/server.py": SERVER,
+        }
+    )
+    root = write(
+        tmp_path / "d",
+        {"downloads/skill.zip": skill, "images/layer.tar": tar({"opt/server.zip": server})},
+    )
+    result = inspect(root, policy_yaml=_policy(tmp_path / "tools"), plugins=True)
+    found = findings_of(result)["skill.finding"]
+    failing = sorted(f.subject.display for f in found if f.result is Result.FAIL)
+    assert failing == [
+        "downloads/skill.zip!/notes-sync/scripts/sync it.sh#line 2",
+        "images/layer.tar!/opt/server.zip!/files/src/files/server.py#line 1",
     ]
-    assert gap.subject.display == "downloads/skill.zip"
-    assert "inside an archive" in str(gap.not_assessed_reason)
-    assert [c for c in tools.commands("skillspector") if c[0] == "scan"] == []
+    # copied with safe names, the doubled name left out; nothing else on disk
+    assert stand.seen["notes-sync"] == ["SKILL.md", "scripts/sync_it.sh"]
+    assert stand.seen["files"] == ["pyproject.toml", "src/files/server.py"]
+    gaps = {
+        f.subject.display: str(f.not_assessed_reason)
+        for f in found
+        if f.result is Result.NOT_ASSESSED
+    }
+    assert "more than once" in gaps["downloads/skill.zip!/notes-sync/twice.txt"]
+    assert MATCHED not in json.dumps([f.detail for f in found])
+    scans = [c for c in tools.commands("skillspector") if c[0] == "scan"]
+    assert len(scans) == 2 and all(c[-1] == "--no-llm" for c in scans)
+    assert not any(Path(c[1]).exists() for c in scans)  # each copy is removed after its scan
+
+
+def test_a_member_name_is_made_safe_on_any_system(tmp_path: Path) -> None:
+    from superscrubber104.scanners.skillspector import _safe_part
+
+    assert _safe_part("con") == "_con" and _safe_part("NUL.txt") == "_NUL.txt"
+    assert _safe_part("a b:c*") == "a_b_c_" and _safe_part("trailing.") == "trailing"
+    assert _safe_part("...") == "_"
 
 
 def test_a_folder_inside_another_is_scanned_once(tmp_path: Path) -> None:

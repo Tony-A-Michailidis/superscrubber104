@@ -4,6 +4,7 @@ Links are recorded and never followed. Names that cannot be bundle paths are rep
 escaped form and never descended into.
 """
 
+import hashlib
 import io
 import os
 import posixpath
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from superscrubber104.core.errors import ConfigError
+from superscrubber104.core.interfaces import ArtifactView
 from superscrubber104.core.model import ArtifactRef, EntryType
 from superscrubber104.core.paths import escape_name, is_bundle_path
 
@@ -93,6 +95,19 @@ def measure(planned: Sequence[tuple[str, Path]]) -> tuple[int, int]:
 
 _HEAD_CACHE = 65536
 
+Neighbours = Callable[[str], "ArtifactView | None"]  # a member of the same archive, by name
+
+
+def member_target(ref: ArtifactRef, relative: str) -> str | None:
+    """The name, inside the innermost archive, of ``relative`` taken from ``ref``'s directory
+    there; None if it would leave the archive."""
+    if not ref.member:
+        return None
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(ref.member[-1]), relative))
+    if target.startswith(("../", "/")) or target in ("..", "."):
+        return None
+    return target
+
 
 class FileView:
     """An on-disk file as handlers see it."""
@@ -104,12 +119,14 @@ class FileView:
         size: int,
         sha256: str | None,
         lookup: Callable[[str], "FileView | None"] | None = None,
+        neighbours: Neighbours | None = None,
     ) -> None:
         self.ref = ref
         self.size = size
         self.sha256 = sha256
         self._location = location
         self._lookup = lookup
+        self._neighbours = neighbours
         self._head: bytes | None = None
 
     @property
@@ -138,15 +155,36 @@ class FileView:
             return None
         return self._lookup(target)
 
+    def nearby(self, relative: str) -> "ArtifactView | None":
+        return (
+            _nearby(self.ref, relative, self._neighbours)
+            if self.ref.nested
+            else self.resolve(relative)
+        )
+
+
+def _nearby(
+    ref: ArtifactRef, relative: str, neighbours: Neighbours | None
+) -> "ArtifactView | None":
+    target = member_target(ref, relative)
+    return neighbours(target) if neighbours is not None and target is not None else None
+
 
 class BytesView:
     """A small archive member held in memory: no scratch file to write, scan and delete."""
 
-    def __init__(self, ref: ArtifactRef, data: bytes, sha256: str | None) -> None:
+    def __init__(
+        self,
+        ref: ArtifactRef,
+        data: bytes,
+        sha256: str | None,
+        neighbours: Neighbours | None = None,
+    ) -> None:
         self.ref = ref
         self.size = len(data)
         self.sha256 = sha256
         self._data = data
+        self._neighbours = neighbours
 
     def head(self, n: int = 65536) -> bytes:
         return self._data[:n]
@@ -157,15 +195,26 @@ class BytesView:
     def resolve(self, relative: str) -> None:
         return None
 
+    def nearby(self, relative: str) -> "ArtifactView | None":
+        return _nearby(self.ref, relative, self._neighbours)
+
 
 class HeadView:
     """A view of content that was streamed but not kept: only its first bytes are available."""
 
-    def __init__(self, ref: ArtifactRef, head: bytes, size: int, sha256: str | None) -> None:
+    def __init__(
+        self,
+        ref: ArtifactRef,
+        head: bytes,
+        size: int,
+        sha256: str | None,
+        neighbours: Neighbours | None = None,
+    ) -> None:
         self.ref = ref
         self.size = size
         self.sha256 = sha256
         self._head = head
+        self._neighbours = neighbours
 
     def head(self, n: int = 65536) -> bytes:
         return self._head[:n]
@@ -175,3 +224,58 @@ class HeadView:
 
     def resolve(self, relative: str) -> None:
         return None
+
+    def nearby(self, relative: str) -> "ArtifactView | None":
+        return _nearby(self.ref, relative, self._neighbours)
+
+
+class MemberView:
+    """An archive member reached from a neighbour (``nearby``): read again from the archive
+    each time it is opened, never written out under its name. Its hash is computed on first
+    use; every read is capped, so a member cannot expand without limit."""
+
+    def __init__(
+        self,
+        ref: ArtifactRef,
+        opener: Callable[[], BinaryIO],
+        size: int,
+        neighbours: Neighbours | None = None,
+    ) -> None:
+        self.ref = ref
+        self.size = size
+        self._opener = opener
+        self._neighbours = neighbours
+        self._sha256: str | None = None
+        self._head: bytes | None = None
+
+    @property
+    def sha256(self) -> str | None:
+        if self._sha256 is None:
+            digest = hashlib.sha256()
+            with self.open() as stream:
+                while block := stream.read(1 << 20):
+                    digest.update(block)
+            self._sha256 = digest.hexdigest()
+        return self._sha256
+
+    @sha256.setter
+    def sha256(self, value: str | None) -> None:
+        self._sha256 = value
+
+    def head(self, n: int = 65536) -> bytes:
+        if n > _HEAD_CACHE:
+            with self.open() as stream:
+                return stream.read(n)
+        if self._head is None:
+            with self.open() as stream:
+                self._head = stream.read(_HEAD_CACHE)
+        return self._head[:n]
+
+    def open(self) -> BinaryIO:
+        return self._opener()
+
+    def resolve(self, relative: str) -> None:
+        return None
+
+    def nearby(self, relative: str) -> "ArtifactView | None":
+        return _nearby(self.ref, relative, self._neighbours)

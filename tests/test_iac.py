@@ -278,11 +278,14 @@ def _archive(files: dict[str, bytes]) -> bytes:
 
 
 def test_manifests_inside_archives_are_checked(tmp_path: Path) -> None:
-    """Deployment files usually arrive zipped. Their posture is checked there too; what needs the
-    files beside them (vendored dependencies) is said to be not assessed."""
+    """Deployment files usually arrive zipped. Their posture is checked there too, and so are
+    their vendored dependencies, against the files beside them in the same archive."""
     chart = b"apiVersion: v2\nname: a\nversion: 1.0.0\ndependencies:\n  - {name: r, version: 1.0.0, repository: 'https://x'}\n"
     files: dict[str, bytes | str] = {
         "deploy.zip": _archive({"k8s/app.yaml": DEPLOYMENT.encode(), "chart/Chart.yaml": chart}),
+        "vendored.zip": _archive(
+            {"chart/Chart.yaml": chart, "chart/charts/r-1.0.0.tgz": b"\x1f\x8b"}
+        ),
         # what is installed as a dependency is checked too: no hiding place
         "site/node_modules/pkg/deploy.yaml": DEPLOYMENT,
     }
@@ -292,13 +295,9 @@ def test_manifests_inside_archives_are_checked(tmp_path: Path) -> None:
         "deploy.zip!/k8s/app.yaml#Deployment/web",
         "site/node_modules/pkg/deploy.yaml#Deployment/web",
     ]
-    gaps = [
-        f.subject.display
-        for f in result.assessment.findings
-        if f.rule == "iac.dependency.unresolvable" and f.result is Result.NOT_ASSESSED
-    ]
-    assert gaps == ["deploy.zip!/chart/Chart.yaml"]
-    assert "iac.dependency.unresolvable" not in _failing_rules(result)
+    unresolvable = _failing(result, "iac.dependency.unresolvable")
+    assert sorted(unresolvable) == ["deploy.zip!/chart/Chart.yaml"]  # vendored.zip has it
+    assert unresolvable["deploy.zip!/chart/Chart.yaml"]["missing"][0]["chart"] == "r"
 
 
 def _failing_rules(result) -> set[str]:  # type: ignore[no-untyped-def]

@@ -9,8 +9,15 @@ What is scanned, as directories: every agent skill (a folder with a ``SKILL.md``
 package root of every MCP server and MCP client (the nearest folder above the code with a
 ``package.json`` or ``pyproject.toml``). Each finding says what its folder was scanned as
 (attribute ``target``: ``skill``, ``mcp-server`` or ``mcp-client``), so a policy can weigh an
-application that calls MCP servers differently from a server or a skill. Skills inside an archive
-are recorded as not assessed.
+application that calls MCP servers differently from a server or a skill.
+
+Skills, servers and clients inside an archive (a zip, a package, an image layer, at any depth)
+are found the same way among the archive's members. Each such folder is copied into the plugin's
+private working directory and scanned there, and its findings name the archive members. The copy
+never uses a member's name as given: each name must be a safe bundle path, and every part of it
+is rebuilt from letters, digits, ``.``, ``_`` and ``-`` (Windows device names prefixed). A member
+that cannot be copied (an unsafe or colliding name, a name the archive holds twice, one larger
+than the copy limit, an unreadable one) is recorded as not assessed, never left out.
 
 Three rules hold whatever the policy's ``args`` say:
 
@@ -27,13 +34,16 @@ Three rules hold whatever the policy's ``args`` say:
 import json
 import posixpath
 import re
+import shutil
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
+from superscrubber104.archive import ARCHIVE_ERRORS, Spool, capped, iter_members
 from superscrubber104.core.interfaces import Context
-from superscrubber104.core.model import Analysis, ArtifactRef, Severity, Subject
+from superscrubber104.core.model import Analysis, ArtifactRef, EntryType, Severity, Subject
+from superscrubber104.core.paths import check_member_name
 from superscrubber104.core.policy import PluginPolicy
 from superscrubber104.handlers.common import (
     TEST_CONTEXT,
@@ -62,6 +72,10 @@ _SEVERITY = {
 _TEXT = 300  # explanation and remediation are kept, truncated; the matched text never is
 # Issues that say an analysis was incomplete (AE1: "Incomplete referenced artifact analysis")
 _INCOMPLETE = frozenset({"AE1"})
+_MEMBER_LIMIT = 64 << 20  # one file of a skill or server, copied out of its archive to be scanned
+_NESTED_LIMIT = 64 << 30  # one nested archive (an image layer), written out to reach inside
+_UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+_DEVICES = re.compile(r"(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)")
 
 
 def _is_skill(kinds: Sequence[str]) -> bool:
@@ -119,15 +133,34 @@ def skill_roots(analysis: Analysis) -> tuple[list[str], list[str]]:
 
 def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
     """({directory to scan: what it is scanned as}, top-level archives that hold skills)."""
-    top = [a for a in analysis.artifacts if not a.ref.member]
-    paths = {a.ref.path for a in top}
+    chosen = _choose({a.ref.path: a.kinds for a in analysis.artifacts if not a.ref.member})
+    archived = sorted({a.ref.path for a in analysis.artifacts if a.ref.member and _target(a.kinds)})
+    return chosen, archived
+
+
+def archived_targets(
+    analysis: Analysis,
+) -> dict[tuple[str, tuple[str, ...]], dict[str, str]]:
+    """For every archive that holds skills, servers or clients, at any depth:
+    {(top-level path, member chain to the archive): {folder inside it: scanned as}}."""
+    trees: dict[tuple[str, tuple[str, ...]], dict[str, Sequence[str]]] = {}
+    for artifact in analysis.artifacts:
+        ref = artifact.ref
+        if ref.member and not ref.unsafe and artifact.entry_type is EntryType.FILE:
+            trees.setdefault((ref.path, ref.member[:-1]), {})[ref.member[-1]] = artifact.kinds
+    return {holder: roots for holder, files in sorted(trees.items()) if (roots := _choose(files))}
+
+
+def _choose(files: Mapping[str, Sequence[str]]) -> dict[str, str]:
+    """{directory to scan: what it is scanned as} for one tree of files (path: kinds)."""
+    paths = set(files)
     roots: dict[str, set[str]] = {}
-    for artifact in top:  # installed packages included: what is installed is what runs
-        target = _target(artifact.kinds)
+    for path, kinds in files.items():  # installed packages included: what is installed runs
+        target = _target(kinds)
         if target == "skill":
-            roots.setdefault(_parent(artifact.ref.path), set()).add(target)
+            roots.setdefault(_parent(path), set()).add(target)
         elif target is not None:
-            directory = _parent(artifact.ref.path)
+            directory = _parent(path)
             found = directory
             while True:  # the server's package root, if it has one
                 if (
@@ -148,8 +181,65 @@ def skill_targets(analysis: Analysis) -> tuple[dict[str, str], list[str]]:
             continue
         held = set().union(*(t for r, t in roots.items() if _inside(r, root)))
         chosen[root] = next(t for t in _PRECEDENCE if t in held)
-    archived = sorted({a.ref.path for a in analysis.artifacts if a.ref.member and _target(a.kinds)})
-    return chosen, archived
+    return chosen
+
+
+def _safe_part(part: str) -> str:
+    """One part of a member's name, as a harmless file name on any system."""
+    safe = _UNSAFE_CHARS.sub("_", part).rstrip(".") or "_"
+    return "_" + safe if _DEVICES.match(safe) else safe
+
+
+def copy_out(
+    archive: Path, root: str, names: Sequence[str], folder: Path
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Copy the members ``names`` (below ``root`` in ``archive``) into ``folder``, keeping the
+    folder structure with every name rebuilt by ``_safe_part``. Returns ({copied path, relative
+    to ``folder``: member name}, [(member name, why it was not copied)]). Members are matched by
+    the name the analyzer gives them and read through a size cap; nothing is run."""
+    wanted = set(names)
+    copied: dict[str, str] = {}
+    taken: set[str] = set()
+    seen: set[str] = set()
+    twice: set[str] = set()
+    gaps: list[tuple[str, str]] = []
+    for member in iter_members(archive):
+        name, issue = check_member_name(member.name)
+        if name is None or name not in wanted or issue is not None:
+            continue
+        if name in seen:
+            twice.add(name)
+            continue
+        seen.add(name)
+        below = name if root == "." else name[len(root) + 1 :]
+        relative = "/".join(_safe_part(part) for part in below.split("/"))
+        if relative.lower() in taken:
+            gaps.append((name, "its name collides with another's once made safe to copy"))
+            continue
+        if member.open is None:
+            gaps.append((name, "the member cannot be read (encrypted, or not a file)"))
+            continue
+        destination = folder / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with member.open() as source, destination.open("wb") as sink:
+                bounded = capped(source, _MEMBER_LIMIT)
+                while block := bounded.read(1 << 20):
+                    sink.write(block)
+        except ARCHIVE_ERRORS as exc:
+            destination.unlink(missing_ok=True)
+            gaps.append((name, f"not copied out to be scanned: {exc}"[:300]))
+            continue
+        taken.add(relative.lower())
+        copied[relative] = name
+    for doubled in sorted(twice):  # which copy is the real one cannot be told: neither is used
+        made = next((r for r, n in copied.items() if n == doubled), None)
+        if made is not None:
+            (folder / made).unlink(missing_ok=True)
+            del copied[made]
+        gaps.append((doubled, "the archive holds this name more than once"))
+    gaps += [(n, "not found in the archive") for n in sorted(wanted - seen)]
+    return copied, gaps
 
 
 def _on_disk(directory: str, targets: Sequence[Target]) -> Path | None:
@@ -213,61 +303,156 @@ class SkillSpector:
     def scan(
         self, ready: Ready, targets: Sequence[Target], analysis: Analysis, ctx: Context
     ) -> None:
-        roots, archived = skill_targets(analysis)
-        for path in archived:
-            ctx.recorder.not_assessed(
-                self.rules,
-                Subject.of_path(path),
-                tool=ready.tool,
-                reason="agent skills, MCP servers or MCP clients inside an archive are not "
-                "scanned by SkillSpector; deliver them unpacked",
-            )
+        roots, _ = skill_targets(analysis)
         known = {a.ref.path for a in analysis.artifacts if not a.ref.member}
-        failures = 0
-        for step, root in enumerate(roots, 1):
-            ctx.progress.emit("step", scanner=self.name, index=step, total=len(roots), label=root)
+        archived = archived_targets(analysis)
+        total = len(roots) + sum(len(r) for r in archived.values())
+        runs = failures = 0
+        for root, target in roots.items():
+            runs += 1
+            ctx.progress.emit("step", scanner=self.name, index=runs, total=total, label=root)
             location = _on_disk(root, targets)
-            subject = Subject.of_path(root)
             if location is None:
                 continue
-            try:
-                completed = ready.run(self.command(ready, location), ok=(0, 1))
-                report = json.loads(completed.stdout)
-                if not isinstance(report, dict):
-                    raise ScanError("the report is not a JSON object")
-                _offline(report)
-            except (ScanError, ValueError) as exc:
-                failures += 1
-                ctx.recorder.error(
-                    "plugin.scan.error", subject, tool=ready.tool, error=f"{root}: {exc}"[:500]
-                )
-                ctx.recorder.not_assessed(
-                    self.rules, subject, tool=ready.tool, reason="SkillSpector did not complete"
-                )
-                continue
-            self._record(report, root, roots[root], known, ctx, ready)
-        if roots and failures == len(roots):
+            scope = {p for p in known if _inside(p, root)}
+
+            def locate(file: object, root: str = root) -> ArtifactRef | None:
+                name = _str(file)
+                if name is None:
+                    return None
+                path = posixpath.normpath(name if root == "." else f"{root}/{name}")
+                return ArtifactRef(path) if path in known else None
+
+            failures += not self._run(
+                ready, ctx, location, Subject.of_path(root), root, target, locate, len(scope)
+            )
+        failures += self._archived(ready, ctx, targets, analysis, archived, runs, total)
+        if total and failures == total:
             raise ScanError("every SkillSpector run failed")
+
+    def _archived(
+        self,
+        ready: Ready,
+        ctx: Context,
+        targets: Sequence[Target],
+        analysis: Analysis,
+        archived: Mapping[tuple[str, tuple[str, ...]], Mapping[str, str]],
+        runs: int,
+        total: int,
+    ) -> int:
+        """Scan the skills, servers and clients inside archives, each copied out; returns how
+        many runs failed."""
+        on_disk = {t.ref.path: t for t in targets}
+        files: dict[tuple[str, tuple[str, ...]], list[ArtifactRef]] = {}
+        for artifact in analysis.artifacts:
+            ref = artifact.ref
+            if ref.member and artifact.entry_type is EntryType.FILE:
+                files.setdefault((ref.path, ref.member[:-1]), []).append(ref)
+        spool = Spool(ready.workdir / "skill-spool", _NESTED_LIMIT)
+        failures = 0
+        for number, ((path, chain), roots) in enumerate(archived.items()):
+            holder = ArtifactRef(path, chain)
+            for root, target in roots.items():
+                runs += 1
+                label = f"{holder.display}!/{root}"
+                ctx.progress.emit("step", scanner=self.name, index=runs, total=total, label=label)
+                where = ArtifactRef(path, (*chain, root)) if root != "." else holder
+                subject = Subject.of_artifact(where)
+                below = [r for r in files.get((path, chain), []) if _inside(r.member[-1], root)]
+                for ref in (r for r in below if r.unsafe):
+                    ctx.recorder.not_assessed(
+                        self.rules,
+                        Subject.of_artifact(ref),
+                        tool=ready.tool,
+                        reason="its name is not safe to copy out of the archive to be scanned",
+                    )
+                names = [r.member[-1] for r in below if not r.unsafe]
+                top = on_disk.get(path)
+                folder = (
+                    ready.workdir
+                    / "archived-skills"
+                    / str(number)
+                    / _safe_part(posixpath.basename(root) if root != "." else "root")
+                )
+                try:
+                    if top is None:
+                        raise ValueError("the archive is not on disk")
+                    copied, gaps = copy_out(spool.archive(top.location, chain), root, names, folder)
+                except ARCHIVE_ERRORS as exc:
+                    ctx.recorder.not_assessed(
+                        self.rules,
+                        subject,
+                        tool=ready.tool,
+                        reason=f"could not be copied out of its archive to be scanned: {exc}"[:300],
+                    )
+                    failures += 1
+                    continue
+                for name, reason in gaps:
+                    ctx.recorder.not_assessed(
+                        self.rules,
+                        Subject.of_artifact(ArtifactRef(path, (*chain, name))),
+                        tool=ready.tool,
+                        reason=reason,
+                    )
+
+                def locate(
+                    file: object, copied: Mapping[str, str] = copied, holder: ArtifactRef = holder
+                ) -> ArtifactRef | None:
+                    name = _str(file)
+                    member = copied.get(posixpath.normpath(name)) if name else None
+                    return holder.child(member) if member else None
+
+                try:
+                    failures += not self._run(
+                        ready, ctx, folder, subject, label, target, locate, len(copied)
+                    )
+                finally:
+                    shutil.rmtree(folder.parent, ignore_errors=True)
+        return failures
+
+    def _run(
+        self,
+        ready: Ready,
+        ctx: Context,
+        location: Path,
+        subject: Subject,
+        label: str,
+        target: str,
+        locate: Callable[[object], ArtifactRef | None],
+        files: int,
+    ) -> bool:
+        """One SkillSpector run over one folder; whether it completed."""
+        try:
+            completed = ready.run(self.command(ready, location), ok=(0, 1))
+            report = json.loads(completed.stdout)
+            if not isinstance(report, dict):
+                raise ScanError("the report is not a JSON object")
+            _offline(report)
+        except (ScanError, ValueError) as exc:
+            ctx.recorder.error(
+                "plugin.scan.error", subject, tool=ready.tool, error=f"{label}: {exc}"[:500]
+            )
+            ctx.recorder.not_assessed(
+                self.rules, subject, tool=ready.tool, reason="SkillSpector did not complete"
+            )
+            return False
+        self._record(report, subject, label, target, locate, files, ctx, ready)
+        return True
 
     def _record(
         self,
         report: dict[str, object],
-        root: str,
+        root_subject: Subject,
+        label: str,
         target: str,
-        known: set[str],
+        locate: Callable[[object], ArtifactRef | None],
+        files: int,
         ctx: Context,
         ready: Ready,
     ) -> None:
         recorder = ctx.recorder
-
-        def where(file: object) -> str | None:
-            name = _str(file)
-            if name is None:
-                return None
-            path = posixpath.normpath(name if root == "." else f"{root}/{name}")
-            return path if path in known else None
-
-        flagged: set[str] = set()
+        root_ref = root_subject.artifact or ArtifactRef(label)
+        flagged: set[ArtifactRef] = set()
         seen: Counter[str] = Counter()
         issues = report.get("issues")
         for issue in issues if isinstance(issues, list) else []:
@@ -275,7 +460,7 @@ class SkillSpector:
                 continue
             location = issue.get("location") if isinstance(issue.get("location"), dict) else {}
             assert isinstance(location, dict)  # noqa: S101
-            path = where(location.get("file"))
+            ref = locate(location.get("file"))
             line = (
                 location.get("start_line") if isinstance(location.get("start_line"), int) else None
             )
@@ -283,7 +468,7 @@ class SkillSpector:
             if rule in _INCOMPLETE:  # "not proof of malicious evasion", SkillSpector says: a gap
                 recorder.not_assessed(
                     self.rules,
-                    Subject.of_artifact(ArtifactRef(path)) if path else Subject.of_path(root),
+                    Subject.of_artifact(ref) if ref else root_subject,
                     tool=ready.tool,
                     reason="SkillSpector did not finish: "
                     + (_str(issue.get("explanation")) or "a referenced artifact")[:_TEXT],
@@ -294,15 +479,13 @@ class SkillSpector:
             severity = _SEVERITY.get(str(issue.get("severity", "")).upper(), Severity.MEDIUM)
             confidence = issue.get("confidence")
             low_confidence = isinstance(confidence, int | float) and confidence < 0.5
-            test_path = path is not None and bool(TEST_PATH.search(path))
-            if path is not None:
-                flagged.add(path)
-                subject = Subject.of_artifact(
-                    ArtifactRef(path), locator=f"line {line}" if line else None
-                )
+            test_path = ref is not None and bool(TEST_PATH.search(ref.display))
+            if ref is not None:
+                flagged.add(ref)
+                subject = Subject.of_artifact(ref, locator=f"line {line}" if line else None)
             else:  # outside the delivery's files (a virtual member): the folder itself
-                subject = Subject.of_path(root)
-            key = f"{rule}:{path or root}:{line}"
+                subject = root_subject
+            key = f"{rule}:{(ref or root_ref).display}:{line}"
             seen[key] += 1
             recorder.fail(
                 "skill.finding",
@@ -315,7 +498,7 @@ class SkillSpector:
                     "explanation": (_str(issue.get("explanation")) or "")[:_TEXT] or None,
                     "remediation": (_str(issue.get("remediation")) or "")[:_TEXT] or None,
                     "confidence": str(confidence) if confidence is not None else None,
-                    "scanned": root,
+                    "scanned": label,
                     "target": target,
                     "context": TEST_CONTEXT if test_path else None,
                 },
@@ -326,11 +509,7 @@ class SkillSpector:
                     "target": target,
                     **({"confidence": "low"} if low_confidence else {}),
                     **({"context": TEST_CONTEXT} if test_path else {}),
-                    **(
-                        {"origin": THIRD_PARTY_ORIGIN}
-                        if third_party(ArtifactRef(path or root))
-                        else {}
-                    ),
+                    **({"origin": THIRD_PARTY_ORIGIN} if third_party(ref or root_ref) else {}),
                 },
                 severity=severity,
                 discriminator=f"{key}:{seen[key]}",
@@ -340,7 +519,7 @@ class SkillSpector:
         for entry in exceptions if isinstance(exceptions, list) else []:
             if not isinstance(entry, dict):
                 continue
-            path = where(entry.get("path"))
+            ref = locate(entry.get("path"))
             analyzers = " ".join(str(a) for a in entry.get("analyzers") or [])
             if (
                 "supply_chain_dependencies" in analyzers
@@ -357,9 +536,8 @@ class SkillSpector:
                 reason = f"SkillSpector did not finish: {message}"[:300]
             recorder.not_assessed(
                 self.rules,
-                Subject.of_artifact(ArtifactRef(path)) if path else Subject.of_path(root),
+                Subject.of_artifact(ref) if ref else root_subject,
                 tool=ready.tool,
                 reason=reason,
             )
-        clean = sum(1 for p in known if _inside(p, root) and p not in flagged)
-        recorder.passed("skill.finding", max(clean, 1))
+        recorder.passed("skill.finding", max(files - len(flagged), 1))

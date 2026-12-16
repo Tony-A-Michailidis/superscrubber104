@@ -44,7 +44,16 @@ class ArtifactView(Protocol):
 
     def resolve(self, relative: str) -> "ArtifactView | None":
         """Another artifact by path relative to this one's directory (``tokenizer.json``,
-        ``onnx/model.onnx_data``). Never leaves the delivery; None if absent."""
+        ``onnx/model.onnx_data``). Never leaves the delivery; None if absent, and always None
+        inside an archive."""
+        ...
+
+    def nearby(self, relative: str) -> "ArtifactView | None":
+        """Like ``resolve``, and inside an archive a member of the same archive, read again from
+        the archive (never leaving it, never written out under its name). For checks that
+        compare a file with what lies beside it: checksum lists, signatures, vendored
+        dependencies. A member reached this way is also analysed in its own right by the
+        archive walk; a check must not report it twice."""
         ...
 
 

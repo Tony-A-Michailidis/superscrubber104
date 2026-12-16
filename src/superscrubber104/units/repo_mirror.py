@@ -258,10 +258,13 @@ def _int(value: object) -> int:
 
 
 def _inside(root: ArtifactRef, outer: ArtifactRef) -> bool:
-    """Whether the directory ``root`` lies below the directory ``outer``."""
-    if root.nested or outer.nested or root == outer:
+    """Whether the directory ``root`` lies below the directory ``outer`` (in the same archive,
+    when they are inside one)."""
+    if root == outer:
         return False
-    return outer.path == "." or root.path.startswith(outer.path + "/")
+    if not root.nested and not outer.nested:
+        return outer.path == "." or root.path.startswith(outer.path + "/")
+    return relative_to(root, outer) is not None
 
 
 def check_mirror_content(
@@ -277,8 +280,10 @@ def check_mirror_content(
         unlisted: list[str] = []
         inner = [m.root for m in mirrors if m is not unit and _inside(m.root, unit.root)]
         for artifact in artifacts:
-            if artifact.ref.nested or artifact.ref in members:
+            if artifact.ref in members:
                 continue
+            # Below the mirror's root: in its directory, or in the archive it was delivered in
+            # (``relative_to`` reaches no deeper, so the files inside a package are not counted).
             below = relative_to(artifact.ref, unit.root)
             if below is None or below.startswith(_METADATA_DIRS):
                 continue

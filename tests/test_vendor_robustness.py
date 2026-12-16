@@ -369,3 +369,20 @@ def test_clearsigned_text_mentioning_a_signature(tmp_path: Path) -> None:
     damaged = ED.clearsign("x").replace(b"-----END PGP SIGNATURE-----", b"!!!")
     result, _ = openpgp.verify_clearsigned(damaged, [key])
     assert not result.valid
+
+
+def test_a_neighbour_that_is_a_bomb_is_never_expanded_past_the_limit(tmp_path: Path) -> None:
+    """A checksum list reaches the files beside it in its archive (``nearby``); a listed member
+    that is a decompression bomb is read through the archive limit, never in full."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("SHA256SUMS", f"{'0' * 64}  big.bin\n")  # read first: it reaches ahead
+        archive.writestr("big.bin", bytes(64 << 20))  # 64 MiB of zeros: a few kilobytes zipped
+    data = out.getvalue()
+    assert len(data) < 1 << 20
+    policy = "limits:\n  archive: {maxExpandedBytes: 8MiB}\n"
+    found = findings_of(inspect(write(tmp_path / "d", {"drop.zip": data}), policy_yaml=policy))
+    assert "inventory.handler.error" not in found
+    assert found["archive.limit.expanded-size"]  # the walk stops at the limit ...
+    [gap] = found["upstream.checksum-mismatch"]  # ... and the list's read of it is a gap
+    assert gap.result.value == "not-assessed" and "expands beyond" in str(gap.not_assessed_reason)

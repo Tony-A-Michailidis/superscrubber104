@@ -360,7 +360,7 @@ class IacHandler:
     def _helm(self, view: ArtifactView, text: str, ctx: Context) -> Inspection:
         chart = mapping(load_untrusted_yaml(text, aliases=True))
         locked = {}
-        lock_view = view.resolve("Chart.lock") or view.resolve("requirements.lock")
+        lock_view = view.nearby("Chart.lock") or view.nearby("requirements.lock")
         if lock_view is not None:
             lock = mapping(load_untrusted_yaml(read_text(lock_view, _LIMIT), aliases=True))
             locked = {
@@ -369,7 +369,7 @@ class IacHandler:
                 if isinstance(d, dict)
             }
         dependencies = _list(chart.get("dependencies"))
-        if not dependencies and (legacy := view.resolve("requirements.yaml")) is not None:
+        if not dependencies and (legacy := view.nearby("requirements.yaml")) is not None:
             dependencies = _list(
                 mapping(load_untrusted_yaml(read_text(legacy, _LIMIT), aliases=True)).get(
                     "dependencies"
@@ -384,10 +384,10 @@ class IacHandler:
             version = locked.get(name) or str(dependency.get("version", ""))
             if repository.startswith("file://"):
                 local = repository.removeprefix("file://")
-                if view.resolve(posixpath.join(local, "Chart.yaml")) is None:
+                if view.nearby(posixpath.join(local, "Chart.yaml")) is None:
                     missing.append({"chart": name, "repository": repository})
                 continue
-            if view.resolve(f"charts/{name}-{version}.tgz") or view.resolve(
+            if view.nearby(f"charts/{name}-{version}.tgz") or view.nearby(
                 f"charts/{name}/Chart.yaml"
             ):
                 continue
@@ -425,7 +425,7 @@ class IacHandler:
                 or name.startswith(("http", "git"))
                 or name.endswith((".tar.gz", ".tgz"))
             ):
-                if name.endswith((".tar.gz", ".tgz")) and view.resolve(name):
+                if name.endswith((".tar.gz", ".tgz")) and view.nearby(name):
                     continue
                 missing.append(
                     {
@@ -440,9 +440,9 @@ class IacHandler:
                 f"{base}/ansible_collections/{namespace}/{collection}/MANIFEST.json"
                 for base in ("collections", ".", "../collections")
             ]
-            if any(view.resolve(c) for c in candidates):
+            if any(view.nearby(c) for c in candidates):
                 continue
-            if version and view.resolve(f"{namespace}-{collection}-{version}.tar.gz"):
+            if version and view.nearby(f"{namespace}-{collection}-{version}.tar.gz"):
                 continue
             missing.append({"collection": name, "version": version})
         for entry in _list(document.get("roles")):
@@ -451,7 +451,7 @@ class IacHandler:
             total += 1
             role = name.rsplit("/", 1)[-1].removesuffix(".git")
             if any(
-                view.resolve(f"{base}/{role}/{marker}")
+                view.nearby(f"{base}/{role}/{marker}")
                 for base in ("roles", "../roles")
                 for marker in ("meta/main.yml", "tasks/main.yml")
             ):
@@ -474,7 +474,7 @@ class IacHandler:
                 modules.append((match["name"], source["source"]))
         remote = [(n, s) for n, s in modules if not s.startswith(("./", "../", "/"))]
         installed: set[str] = set()
-        manifest = view.resolve(".terraform/modules/modules.json")
+        manifest = view.nearby(".terraform/modules/modules.json")
         if manifest is not None:
             try:
                 installed = {
@@ -557,17 +557,6 @@ def _documents(documents: list[object]) -> Iterator[dict[str, Any]]:
 def _dependencies(
     view: ArtifactView, ctx: Context, tool: str, missing: list[Any], total: int
 ) -> None:
-    if view.ref.nested:
-        # Inside an archive the files beside this one cannot be looked up.
-        if total:
-            ctx.recorder.not_assessed(
-                ("iac.dependency.unresolvable",),
-                Subject.of_artifact(view.ref),
-                tool=TOOL,
-                reason="inside an archive: whether its dependencies are vendored cannot be "
-                "checked; deliver it unpacked",
-            )
-        return
     if missing:
         ctx.recorder.fail(
             "iac.dependency.unresolvable",

@@ -389,19 +389,98 @@ def test_unreadable_and_multiple_signatures(tmp_path: Path) -> None:
     assert "upstream.signature.invalid" not in findings_of(result)
 
 
-def test_lists_inside_archives_are_not_assessed(tmp_path: Path) -> None:
+def _packed(files: dict[str, bytes], how: str) -> tuple[str, bytes]:
+    """``files`` in an archive: a tar, a tar.gz, a zip, or a zip inside a tar."""
+    import gzip
+    import io
+    import zipfile
+
+    from tests.zarf_fixtures import tar
+
+    def zipped(members: dict[str, bytes]) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        return out.getvalue()
+
+    if how == "tar":
+        return "drop.tar", tar(files)
+    if how == "tar.gz":
+        return "drop.tar.gz", gzip.compress(tar(files), mtime=0)
+    if how == "zip":
+        return "drop.zip", zipped(files)
+    return "drop.tar", tar({"inner/drop.zip": zipped(files)})
+
+
+def _by_suffix(result: object, suffix: str) -> object:
+    analysis = result.analysis  # type: ignore[attr-defined]
+    [found] = [a for a in analysis.artifacts if a.ref.display.endswith(suffix)]
+    return found
+
+
+@pytest.mark.parametrize("how", ["tar", "tar.gz", "zip", "zip-in-tar"])
+def test_lists_and_signatures_inside_archives_are_checked(tmp_path: Path, how: str) -> None:
+    iso, driver, tool = b"an installer image", b"a driver", b"#!/bin/sh\necho tool\n"
+    sums = (
+        f"{hashlib.sha256(iso).hexdigest()}  installer.iso\n"
+        f"{hashlib.sha256(b'not the driver').hexdigest()} *driver.run\n"
+        f"{hashlib.sha256(b'absent').hexdigest()}  not-shipped.iso\n"
+        f"{hashlib.sha256(b'outside').hexdigest()}  ../outside.bin\n"
+    ).encode()
+    files = {
+        "media/installer.iso": iso,
+        "media/driver.run": driver,
+        "media/SHA256SUMS": sums,
+        "media/SHA256SUMS.gpg": ED.detached(sums, armored=False),
+        "tools/tool.sh": tool,
+        "tools/tool.sh.asc": ED.detached(tool),
+        "tools/bad.sh": tool + b"rm -rf /\n",
+        "tools/bad.sh.asc": ED.detached(tool),
+    }
+    name, data = _packed(files, how)
+    policy = _policy(tmp_path / "k", ("publisher", ED, "file.*"))
+    result = inspect(
+        write(tmp_path / "d", {name: data, "outside.bin": b"outside"}), policy_yaml=policy
+    )
+    found = findings_of(result)
+    [mismatch] = found["upstream.checksum-mismatch"]
+    assert mismatch.result is Result.FAIL
+    assert mismatch.subject.display.endswith("!/media/driver.run")
+    [invalid] = found["upstream.signature.invalid"]
+    assert invalid.subject.display.endswith("!/tools/bad.sh.asc")
+    assert result.assessment.summary.verdict is Verdict.REFUSED
+    [check] = _by_suffix(result, "!/media/installer.iso").verifications  # type: ignore[attr-defined]
+    assert (check.level, check.anchor) == (TrustLevel.SIGNATURE, "publisher")
+    [signed] = _by_suffix(result, "!/tools/tool.sh").verifications  # type: ignore[attr-defined]
+    assert signed.level is TrustLevel.SIGNATURE
+    summary = _by_suffix(result, "!/media/SHA256SUMS").metadata["checksumList"]  # type: ignore[attr-defined]
+    # Nothing outside the archive is reached: the list's ../outside.bin is not looked up.
+    assert summary == {"listed": 4, "checked": 2, "signed": True, "signaturePresent": True}
+    assert artifact(result, "outside.bin").verifications == ()
+
+
+def test_a_member_named_twice_cannot_be_compared(tmp_path: Path) -> None:
     import io
     import tarfile
 
+    good = b"good"
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w") as archive:
-        for name, data in {"SHA256SUMS": b"00  a.bin\n", "a.bin": b"a"}.items():
-            info = tarfile.TarInfo(name)
+        entries = [
+            ("SHA256SUMS", f"{hashlib.sha256(good).hexdigest()}  a.bin\n".encode()),
+            ("a.bin", good),
+            ("a.bin", b"evil"),  # the copy extraction would keep
+        ]
+        for member, data in entries:
+            info = tarfile.TarInfo(member)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
-    result = inspect(write(tmp_path / "d", {"drop.tar": out.getvalue()}))
-    reasons = _not_assessed(result, "upstream.checksum-mismatch")
-    assert "inside an archive" in reasons["drop.tar!/SHA256SUMS"]
+    found = findings_of(inspect(write(tmp_path / "d", {"drop.tar": out.getvalue()})))
+    # Extraction keeps the last copy, the walk names the first plainly: neither is "the" file.
+    [gap] = found["upstream.checksum-mismatch"]
+    assert gap.result is Result.NOT_ASSESSED and "more than once" in str(gap.not_assessed_reason)
+    assert found["archive.member.duplicate"]  # and the duplicate itself is reported
 
 
 def test_binaries_named_like_checksum_lists_are_not_lists(tmp_path: Path) -> None:

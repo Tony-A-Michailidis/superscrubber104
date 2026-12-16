@@ -10,9 +10,14 @@ actually produced rather than sizes declared in headers, so decompression bombs 
 at the policy limit however they are nested.
 """
 
+import contextlib
+import functools
 import io
 import platform
 import posixpath
+import stat
+import tarfile
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -26,6 +31,7 @@ from superscrubber104.archive import (
     ZSTD,
     ZSTD_ADVICE,
     Member,
+    capped,
     decompress,
     detect_format,
     members,
@@ -47,7 +53,7 @@ from superscrubber104.core.model import (
 from superscrubber104.core.paths import NameIssue, check_member_name, copy_name, link_escapes
 from superscrubber104.core.policy import ArchiveLimits
 from superscrubber104.hashing import hash_stream
-from superscrubber104.walker import BytesView, FileView, HeadView
+from superscrubber104.walker import BytesView, FileView, HeadView, MemberView
 
 TOOL = ToolRef("superscrubber104", __version__)
 # Once per analysis and assessment, not per finding: what the result may depend on besides the
@@ -139,6 +145,94 @@ class _Spill:
         self.close()
         if self.path is not None:
             self.path.unlink(missing_ok=True)
+
+
+class _Neighbours:
+    """The regular-file members of one archive, by the name the walk gives them, for
+    ``ArtifactView.nearby``. Built on first use from a second handle on the archive (random
+    access: a zip's central directory, a tar's headers), so the walk's own stream is untouched.
+    Only members with safe names are listed, and every read is capped. A name the archive holds
+    twice cannot be read this way: which copy a check should compare with cannot be told (an
+    extraction keeps the last), so reading it fails and the check records "not assessed"; the
+    walk reports the duplicate itself."""
+
+    def __init__(
+        self, ref: ArtifactRef, fmt: str, opener: Callable[[], IO[bytes]], limits: ArchiveLimits
+    ) -> None:
+        self._ref, self._fmt, self._opener, self._limits = ref, fmt, opener, limits
+        self._index: dict[str, tuple[int, Callable[[], IO[bytes]]]] | None = None
+        self._views: dict[str, MemberView] = {}
+        self._twice: set[str] = set()
+        self._handle: IO[bytes] | None = None
+        self._archive: zipfile.ZipFile | tarfile.TarFile | None = None
+
+    def __call__(self, name: str) -> ArtifactView | None:
+        if self._index is None:
+            self._index = {}
+            # What could be listed is kept; the walk reports a damaged archive itself.
+            with contextlib.suppress(*ARCHIVE_ERRORS):
+                self._build(self._index)
+        if name in self._views:
+            return self._views[name]
+        found = self._index.get(name)
+        if found is None:
+            return None
+        size, open_member = found
+        limit = self._limits.max_expanded_bytes
+        twice = name in self._twice
+
+        def opener() -> IO[bytes]:
+            if twice:
+                raise ValueError(f"{name} is in the archive more than once")
+            return capped(open_member(), limit)
+
+        view = MemberView(self._ref.child(name), opener, size, self)  # type: ignore[arg-type]
+        self._views[name] = view
+        return view
+
+    def _add(self, index: dict[str, tuple[int, Callable[[], IO[bytes]]]], raw: str, size: int,
+             open_member: Callable[[], IO[bytes]]) -> None:  # fmt: skip
+        if len(index) >= self._limits.max_members:
+            return  # past the walk's own limit, which the walk reports
+        name, issue = check_member_name(raw)
+        if name and issue is None:
+            if name in index:
+                self._twice.add(name)
+            else:
+                index[name] = (size, open_member)
+
+    def _build(self, index: dict[str, tuple[int, Callable[[], IO[bytes]]]]) -> None:
+        self._handle = self._opener()
+        if self._fmt == "zip":
+            archive = zipfile.ZipFile(self._handle)
+            self._archive = archive
+            for info in archive.infolist():
+                mode = info.external_attr >> 16 if info.create_system == 3 else 0
+                if info.is_dir() or info.flag_bits & 0x1 or (mode and not stat.S_ISREG(mode)):
+                    continue
+                self._add(index, info.orig_filename, info.file_size,
+                          functools.partial(archive.open, info))  # fmt: skip
+        else:
+            tar = tarfile.open(fileobj=self._handle, mode="r:")  # noqa: SIM115 - closed in close()
+            self._archive = tar
+            for entry in tar:
+                if entry.isfile():
+                    self._add(
+                        index, entry.name, entry.size, functools.partial(_open_tar, tar, entry)
+                    )
+
+    def close(self) -> None:
+        for item in (self._archive, self._handle):
+            if item is not None:
+                with contextlib.suppress(*ARCHIVE_ERRORS):
+                    item.close()
+
+
+def _open_tar(tar: tarfile.TarFile, info: tarfile.TarInfo) -> IO[bytes]:
+    stream = tar.extractfile(info)
+    if stream is None:
+        raise tarfile.ReadError(f"member {info.name!r} has no content")
+    return stream
 
 
 class Analyzer:
@@ -269,7 +363,7 @@ class Analyzer:
                 if fmt in COMPRESSION:
                     self._compressed(view, fmt, stream, depth, budget)
                 else:
-                    self._container(view, fmt, stream, depth, budget)
+                    self._container(view, fmt, stream, depth, budget, view.open)
         except LimitExceeded as exc:
             exc.where = exc.where or view.ref
             raise
@@ -293,7 +387,9 @@ class Analyzer:
                 is_tar = detect_format(expanded.read(_HEAD)) == "tar"
                 if is_tar:
                     expanded.seek(0)
-                    self._container(view, "tar", expanded, depth, budget)
+                    self._container(
+                        view, "tar", expanded, depth, budget, lambda: scratch.open("rb")
+                    )
             if not is_tar:
                 ref = view.ref.child(_inner_name(view.ref))
                 self._analyze(FileView(ref, scratch, inner.size, inner.sha256), depth + 1, budget)
@@ -301,7 +397,28 @@ class Analyzer:
             scratch.unlink(missing_ok=True)
 
     def _container(
-        self, view: ArtifactView, fmt: str, stream: IO[bytes], depth: int, budget: Budget
+        self,
+        view: ArtifactView,
+        fmt: str,
+        stream: IO[bytes],
+        depth: int,
+        budget: Budget,
+        opener: Callable[[], IO[bytes]],
+    ) -> None:
+        neighbours = _Neighbours(view.ref, fmt, opener, self.ctx.policy.limits.archive)
+        try:
+            self._members(view, fmt, stream, depth, budget, neighbours)
+        finally:
+            neighbours.close()
+
+    def _members(
+        self,
+        view: ArtifactView,
+        fmt: str,
+        stream: IO[bytes],
+        depth: int,
+        budget: Budget,
+        neighbours: "_Neighbours",
     ) -> None:
         recorder = self.ctx.recorder
         seen: set[str] = set()
@@ -355,7 +472,7 @@ class Analyzer:
             else:
                 if member.mode is not None and member.mode & 0o6000:
                     deferred.append(("archive.member.setuid", ref, {"mode": oct(member.mode)}))
-                self._member(ref, member, depth, budget)
+                self._member(ref, member, depth, budget, neighbours)
 
         # In a root filesystem (an image layer, a rootfs tarball) a link target usually resolves
         # inside that filesystem and setuid binaries such as passwd are normal. Recorded all the
@@ -373,7 +490,9 @@ class Analyzer:
         for rule in ARCHIVE_MEMBER_RULES:
             recorder.passed(rule, total - failed[rule])
 
-    def _member(self, ref: ArtifactRef, member: Member, depth: int, budget: Budget) -> None:
+    def _member(
+        self, ref: ArtifactRef, member: Member, depth: int, budget: Budget, neighbours: _Neighbours
+    ) -> None:
         """Hash one member's bytes; keep a copy only if something will read it again.
 
         Small members are kept in memory; larger ones spill to a private scratch file.
@@ -392,11 +511,11 @@ class Analyzer:
                     content = hash_stream(source, on_bytes=budget.consume)
             view: ArtifactView
             if sink is None:
-                view = HeadView(ref, head, content.size, content.sha256)
+                view = HeadView(ref, head, content.size, content.sha256, neighbours)
             elif sink.path is None:
-                view = BytesView(ref, sink.memory.getvalue(), content.sha256)
+                view = BytesView(ref, sink.memory.getvalue(), content.sha256, neighbours)
             else:
-                view = FileView(ref, sink.path, content.size, content.sha256)
+                view = FileView(ref, sink.path, content.size, content.sha256, None, neighbours)
             self._analyze(view, depth + 1, budget, mode=member.mode)
         finally:
             if sink is not None:

@@ -343,25 +343,33 @@ def test_rollback_to_an_older_snapshot_is_caught(tmp_path: Path, site: Site) -> 
     assert [u for u in second.analysis.units if u.kind is UnitKind.REPO_MIRROR]
 
 
-def test_mirror_inside_an_archive_is_not_assessed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("compressed", [False, True], ids=["tar", "tar.gz"])
+def test_a_mirror_inside_an_archive_is_checked_as_a_chain(tmp_path: Path, compressed: bool) -> None:
     import io
     import tarfile
 
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w") as archive:
-        for name, data in _dnf(None).items():
+        for name, data in _dnf().items():
             raw = data if isinstance(data, bytes) else data.encode()
             info = tarfile.TarInfo(name)
             info.size = len(raw)
             archive.addfile(info, io.BytesIO(raw))
-    result = inspect(write(tmp_path / "d", {"mirror.tar": out.getvalue()}))
-    gaps = {
-        f.subject.display: f.not_assessed_reason or ""
-        for f in result.assessment.findings
-        if f.rule == "repo.metadata.digest-mismatch" and f.result is Result.NOT_ASSESSED
+    name, data = ("mirror.tar.gz", gzip.compress(out.getvalue(), mtime=0)) if compressed else (
+        "mirror.tar", out.getvalue())  # fmt: skip
+    policy = _anchors(tmp_path / "k", ("vendor", ED, "repo.dnf"))
+    result = inspect(write(tmp_path / "d", {name: data}), policy_yaml=policy)
+    unit = _mirror(result, f"{name}!/repo")
+    assert unit.attributes["signatures"] == {
+        "repodata/repomd.xml": {"status": "verified", "anchor": "vendor"}
     }
-    assert "deliver the mirror as a directory" in gaps["mirror.tar!/repo/repodata/repomd.xml"]
-    assert not [u for u in result.analysis.units if u.kind is UnitKind.REPO_MIRROR]
+    assert (unit.attributes["chainedIndexes"], unit.attributes["missing"]) == (1, 1)
+    [check] = artifact(result, f"{name}!/repo/Packages/good.rpm").verifications
+    assert (check.level, check.anchor) == (TrustLevel.SIGNATURE, "vendor")
+    assert _failing(result, "repo.content.digest-mismatch") == [f"{name}!/repo/Packages/bad.rpm"]
+    [unlisted] = findings_of(result)["repo.content.unlisted"]
+    assert unlisted.detail["files"] == ["Packages/extra.rpm"]
+    assert result.assessment.summary.verdict is Verdict.REFUSED
 
 
 def test_a_mirror_inside_a_mirror_keeps_its_own_packages(tmp_path: Path) -> None:
