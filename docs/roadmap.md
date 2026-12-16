@@ -34,7 +34,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 
 1. **What the first large real run (2026-12-04, 505 files, 6.8 GB) found**, before anything else:
    * **First (owner, 2026-12-09): close the coverage gaps the real run left; speed is secondary.** The pack of 2026-12-09 recorded 303 checks as not assessed, each with its reason. To close in code:
-     * Semgrep's per-rule timeout (5 s) gave up on about 105 file-and-rule pairs; it also makes results vary between runs (21 real findings appeared on 2026-12-09 that a timeout hid on 2026-12-05). Lift it, so every rule runs on every file to the end.
+     * ~~Semgrep's per-rule timeout (5 s) gave up on about 105 file-and-rule pairs~~: done 2026-12-16, `--timeout 0 --timeout-threshold 0`, so every rule runs on every file to the end; only the plugin's run timeout remains.
      * ~~Joblib model files: the pickle stream after the first array is not analysed (88)~~: done 2026-12-16, the walk skips each array's data by its recorded size and goes on.
      * OSV could not place 25 versions (no exact version; local labels such as `2.13.0+cpu`).
      * 20 Java jars with no Maven identity: identify them from their other metadata, or by hash.
@@ -172,7 +172,7 @@ Everything below, in the order it will be taken up after the front end. Each ite
 | A plugin for the site's licensed antivirus (one that reads files over 2 GiB whole), pinned and pre-flighted like ClamAV, beside it under the `malware` capability; until then a file over ClamAV's 2 GiB ceiling is `malware.scan.partial` | ClamAV only | [21](design/21-scanners-and-basics.md) |
 | Grype and OSV-Scanner plugins | Trivy, and superscrubber104's own offline OSV match (`plugins.osv`) | [21](design/21-scanners-and-basics.md) |
 | OSV match for Alpine (apk version ordering) and for Red Hat, Fedora and SUSE packages (ecosystem names); CVSS v4 scores | recorded gaps; Trivy covers them inside images; a CVSS v4-only advisory takes its own rating, or high | [21](design/21-scanners-and-basics.md) |
-| Semgrep rule timeouts (12 in the real delivery, in image layers and wheels): per-file limits and a retry with a longer one | recorded as not assessed | [21](design/21-scanners-and-basics.md) |
+| A Semgrep run that exceeds the plugin's timeout: retry its files in smaller runs, so one slow file cannot cost a whole run | the run is not assessed (per-rule time limits were lifted 2026-12-16) | [21](design/21-scanners-and-basics.md) |
 | SkillSpector files it does not finish (138 in the real delivery): its output and runtime limits set from the policy | recorded as not assessed, with its reason | [21](design/21-scanners-and-basics.md) |
 | qemu-img and osslsigncode run for real | tested against stand-ins only | [32](design/32-vm-images.md), [33](design/33-patching-and-feeds.md) |
 | ClamAV detections named by archive member | the archive that holds the detection is named | [21](design/21-scanners-and-basics.md) |

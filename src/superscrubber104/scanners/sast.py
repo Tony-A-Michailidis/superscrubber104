@@ -13,8 +13,12 @@ into a private folder under a numbered name that keeps its own name's characters
 load once per run instead of once per 200 files (on 1,041 files, 40 seconds instead of 244). A run
 holds at most 20,000 files, so even a large delivery stays inside the per-run timeout. Semgrep's
 default ignore list (``tests/``, minified files and more) is replaced by an empty one and its file
-size limit is lifted, so nothing is skipped by default; a file a scanner still reports as skipped,
-or does not report as scanned, is recorded as not assessed, never counted clean.
+size limit is lifted, so nothing is skipped by default. So are its time limits: by default it gives
+up on a rule after 5 seconds on one file, and on the whole file after three such timeouts, which
+left rules unrun and made results vary from run to run. Every rule now runs on every file to the
+end; the plugin's own ``timeout`` in the policy still bounds a whole run, and a run cut short is
+not assessed. A file a scanner still reports as skipped or failed, or does not report as scanned,
+is recorded as not assessed, never counted clean.
 
 Semgrep is given only local rules, from the pinned rules directory, with metrics and the version
 check off; it never fetches rules from a registry. Bandit uses its built-in tests.
@@ -360,6 +364,10 @@ class Semgrep(_Sast):
             "--quiet",
             "--no-git-ignore",
             "--max-target-bytes",
+            "0",
+            "--timeout",  # per rule and file: none, so every rule runs to the end
+            "0",
+            "--timeout-threshold",  # timeouts before a file is skipped: no limit
             "0",
             *ready.policy.args,
             str(folder),

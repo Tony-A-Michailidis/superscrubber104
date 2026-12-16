@@ -38,6 +38,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - An OpenSSF model signature's files signed with an algorithm other than sha256 (model-signing's `blake2`) were never compared, and were then reported as unsigned. They are now hashed with the algorithm the signature names, so an altered file is caught; one signed with an algorithm this tool cannot compute is a recorded gap.
 - `ledger adjust-clock` took no policy, so any key could sign the clock adjustment (or none), and entries signed by unknown keys were not questioned. It now takes `--policy` and checks the ledger and its own signer as verify does: only a pinned receipt key may sign it.
 - A joblib file (scikit-learn models are saved this way) was analysed only up to its first array: joblib writes array data inside the pickle stream, and the walk stopped there, leaving the rest not assessed (88 files in the real delivery). The walk now reads each array's layout from its wrapper, skips the data by that size and goes on to the end; an array of objects is walked as the pickle it is. A payload placed after the arrays is now found.
+- Semgrep gave up on a rule after 5 seconds on one file, and on the whole file after three such timeouts: in the real delivery about 105 file-and-rule pairs went unrun, and results varied between runs. Its time limits are now lifted (`--timeout 0 --timeout-threshold 0`), so every rule runs on every file to the end; the plugin's run timeout still bounds a whole run.
 
 ## [0.3.0] - 2026-12-11
 

@@ -563,6 +563,9 @@ def _semgrep(args: Sequence[str]) -> Completed:
     if args == ["--version", "--disable-version-check"]:
         return Completed(0, "1.86.0\n", "")
     assert "--max-target-bytes" in args and "--no-git-ignore" in args  # nothing skipped by default
+    # no time limit per rule and file, and no file skipped after timeouts: every rule runs to the end
+    for option in ("--timeout", "--timeout-threshold"):
+        assert args[args.index(option) + 1] == "0", option
     files = _walk(args[-1], (".py", ".ts"))
     SEMGREP_READ.extend(files)
     skipped = [f for f in files if "skipme" in f]  # what a real Semgrep might still skip
