@@ -23,6 +23,7 @@ from superscrubber104.scanners.base import (
 )
 from superscrubber104.scanners.clamav import ClamAV
 from superscrubber104.scanners.kev import KevFeed
+from superscrubber104.scanners.maven_index import MavenIndex, identify
 from superscrubber104.scanners.osv import OsvCopy, has_packages
 from superscrubber104.scanners.qemu_img import QemuImg, has_disk_images
 from superscrubber104.scanners.sast import Bandit, Semgrep, has_source
@@ -30,7 +31,7 @@ from superscrubber104.scanners.skillspector import SkillSpector, has_skills
 from superscrubber104.scanners.trivy import Trivy
 from superscrubber104.walker import FileView
 
-__all__ = ["Target", "default_scanners", "run_scanners", "targets"]
+__all__ = ["Target", "default_scanners", "identify_components", "run_scanners", "targets"]
 
 # What each capability checks, when it applies, and how to fill the gap when nothing provides it.
 CAPABILITIES: dict[str, tuple[tuple[str, ...], Callable[[Analysis], bool], str]] = {
@@ -88,9 +89,11 @@ def targets(files: Iterable[FileView]) -> list[Target]:
 
 
 def default_scanners() -> tuple[Scanner, ...]:
-    """In run order: the KEV feed first, so vulnerability findings can be marked."""
+    """In run order: the Maven index first (it adds to the analysis, before the rest run), then
+    the KEV feed, so vulnerability findings can be marked."""
     kev = KevFeed()
     return (
+        MavenIndex(),
         kev,
         ClamAV(),
         Trivy(kev),
@@ -110,6 +113,39 @@ def announce_scanners(ctx: Context, scanners: Sequence[Scanner] | None = None) -
     for scanner in tuple(scanners) if scanners is not None else default_scanners():
         state = "waiting" if scanner.name in configured else "not-configured"
         ctx.progress.emit("scanner", name=scanner.name, state=state)
+
+
+def identify_components(
+    ctx: Context,
+    analysis: Analysis,
+    scanners: Sequence[Scanner] | None = None,
+    *,
+    run: bool = True,
+) -> tuple[Analysis, tuple[PluginStatus, ...]]:
+    """The analysis with the components the Maven index names (jars with no Maven identity of
+    their own), and the index's status. Run before ``run_scanners``, which then leaves the index
+    out. Jars it cannot name are recorded as not assessed, configured or not, and with ``run``
+    false (plugins off) every such jar is."""
+    scanners = tuple(scanners) if scanners is not None else default_scanners()
+    index = next((s for s in scanners if isinstance(s, MavenIndex)), MavenIndex())
+    policy = ctx.policy.plugins.get(index.name)
+    if not run:
+        return identify(analysis, ctx, None, index, "plugins were not run"), ()
+    if policy is None:
+        why = "no Maven index is configured (plugins.maven-index)"
+        return identify(analysis, ctx, None, index, why), ()
+    progress = ctx.progress
+    with tempfile.TemporaryDirectory(prefix="superscrubber104-index-") as scratch:
+        workdir = Path(scratch) / index.name
+        workdir.mkdir()
+        progress.emit("scanner", name=index.name, state="preflight")
+        status, ready = Preflight(index, policy, ctx, workdir).run()
+        why = f"{index.name} is configured but failed its pre-flight (see plugin.*)"
+        progress.emit("scanner", name=index.name, state="running" if ready else "failed")
+        analysis = identify(analysis, ctx, ready, index, why)
+        if ready is not None:
+            progress.emit("scanner", name=index.name, state="done")
+    return analysis, (status,)
 
 
 def run_scanners(
@@ -146,6 +182,8 @@ def run_scanners(
         progress.emit("phase", name="scanners", total=len(scanners))
     with tempfile.TemporaryDirectory(prefix="superscrubber104-scan-") as scratch:
         for scanner in scanners:
+            if getattr(scanner, "enriches", False) and not preflight_only:
+                continue  # it ran before the analysis was final (identify_components)
             policy = configured.get(scanner.name)
             if policy is None:
                 if not preflight_only:

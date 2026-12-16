@@ -45,7 +45,12 @@ from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Signer, sign_envelope
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import CHUNK_SIZE, FileDigest, hash_stream
-from superscrubber104.scanners import announce_scanners, run_scanners, targets
+from superscrubber104.scanners import (
+    announce_scanners,
+    identify_components,
+    run_scanners,
+    targets,
+)
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeWriter
@@ -243,7 +248,9 @@ def pack(
         progress.emit("phase", name="units")
         analysis = finish(analyzer, default_assemblers())
 
-    plugins = run_scanners(ctx, targets(files.values()), analysis)
+    analysis, identified = identify_components(ctx, analysis)
+    scanned = run_scanners(ctx, targets(files.values()), analysis)
+    plugins = tuple(sorted(identified + scanned, key=lambda s: s.name))
     progress.emit("phase", name="checks")
     step = Steps(progress, "checks", 5)
     step("Checking file names and paths")

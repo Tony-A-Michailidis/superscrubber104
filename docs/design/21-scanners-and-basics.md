@@ -53,10 +53,12 @@ src/superscrubber104/scanners/
   clamav.py    clamscan: malware.detected
   trivy.py     trivy image / rootfs / sbom: vuln.component.known
   kev.py       CISA KEV catalogue: kev=true/false on vulnerability findings
-  __init__.py  run_scanners(): runs what the policy configures; not assessed for the rest
+  maven_index.py  Trivy's Java database: jars with no Maven identity, named by SHA-1
+  __init__.py  identify_components(), then run_scanners(): runs what the policy configures;
+               not assessed for the rest
 ```
 
-`pack`, `verify` and `inspect` call `run_scanners` after analysis, with the delivery's top-level files on disk (in `pack`, the copies in the bundle payload, which is what gets signed). Each plugin's status (version, binary hash, pinned or not, database version and age, or the reason it could not run) is recorded in `Assessment.plugins`, and the plugin's name, version and database version are the `tool` on every finding it produces.
+`pack`, `verify` and `inspect` call `identify_components` and then `run_scanners` after analysis, with the delivery's top-level files on disk (in `pack`, the copies in the bundle payload, which is what gets signed). Each plugin's status (version, binary hash, pinned or not, database version and age, or the reason it could not run) is recorded in `Assessment.plugins`, and the plugin's name, version and database version are the `tool` on every finding it produces.
 
 ### Pre-flight
 
@@ -98,6 +100,12 @@ Always offline: `--skip-db-update --skip-java-db-update --offline-scan --cache-d
 ### KEV
 
 The KEV feed is a data-only plugin (no binary) so that it gets the same pinning, age check and status record as a scanner. It loads first; Trivy marks each finding `kev=true` if the vulnerability id or any vendor alias is in the catalogue, `kev=false` if not, `kev=unknown` if no catalogue was loaded.
+
+### Maven index (jars that do not name themselves)
+
+`plugins.maven-index` is a data-only plugin: a pinned copy of Trivy's Java database (`trivy-java.db`, Maven Central's SHA-1 for every file it holds, with group, artifact and version), read by superscrubber104 itself through Python's `sqlite3`, from a copy in the plugin's working directory checked against the pin as it is made. It runs before every other plugin, because what it finds is part of the analysis: each jar the JVM handler could not name (no `pom.properties`, a shaded jar, an unreadable one; the handler records its SHA-1) and whose SHA-1 the index holds becomes a component, `pkg:maven/<group>/<artifact>@<version>` with the property `superscrubber104:identified-by: sha1`, so the SBOM lists it, Trivy scans it through the SBOM and the OSV copy matches it. The same bytes anywhere in the delivery are the same component (evidence lists every place). The match is by content, never by name: a renamed copy is found, an altered one is not. A name the index gives that is not a plain Maven name (`[A-Za-z0-9][A-Za-z0-9_.+~-]*`) is refused, never quoted into a purl.
+
+A jar it cannot name is `vuln.component.known` and `vuln.component.advisory` not assessed on that jar, with the handler's reason and the index's: not in the index, not configured, failed its pre-flight, unreadable, or plugins not run. Until 2026-12-16 the handler recorded only the first rule, and the OSV match passed over such jars without a record. On the real delivery of 2026-12-09 it names 20 of the 22 jars that did not name themselves (Lucene, Scala, JNA, Netty, Parquet and others in a public database image); the two left are a plugin not published to Maven Central and the JDK's `jrt-fs.jar`.
 
 ### OSV (offline advisory match)
 

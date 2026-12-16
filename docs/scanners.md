@@ -165,6 +165,26 @@ plugins:
     maxDbAge: 2d
 ```
 
+## Maven index (jars that do not name themselves)
+
+Jars built with Ant, Gradle or sbt, repackaged or shaded often carry no `pom.properties` of their own, so nothing in the jar says which library it is. Trivy's Java database is an index of Maven Central by SHA-1; superscrubber104 reads it itself to name those jars by content, offline, before any other plugin runs. Each jar it names is a component in the SBOM, scanned by Trivy and matched against OSV; each it cannot name is recorded as not assessed on that jar.
+
+### Get it (connected side)
+
+It is the same file Trivy uses for Java (see [Trivy](#trivy)): `trivy image --download-java-db-only --cache-dir ./trivy-cache` gives `trivy-cache/java-db/trivy-java.db` and `metadata.json` (about 1.6 GB). The plugin may point at the same folder as Trivy's cache, or a copy.
+
+### Configure
+
+```yaml
+plugins:
+  maven-index:
+    database: tools/trivy/cache/java-db
+    files: { trivy-java.db: "…", metadata.json: "…" }
+    maxDbAge: 30d
+```
+
+The database is copied into the plugin's private working directory for each run and checked against its pin as it is copied (allow the disk space). Its age is its `UpdatedAt`. A new library is in the index once Maven Central has it, so a month-old copy still names nearly everything; a jar it cannot name is a gap, never a guess. Components it names carry `superscrubber104:identified-by: sha1` in the SBOM.
+
 ## OSV (offline advisory match)
 
 A local copy of [OSV](https://osv.dev): superscrubber104 matches every delivered package, and every package a lockfile declares, against it, offline. It is data, not a program, and covers what SkillSpector's OSV.dev lookup (SC4) would, for the whole delivery.

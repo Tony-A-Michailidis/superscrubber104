@@ -16,7 +16,15 @@ from superscrubber104.analysis import finish
 from superscrubber104.analyzer import TOOL, Analyzer
 from superscrubber104.checks.transfer import check_policy
 from superscrubber104.core.interfaces import Handler
-from superscrubber104.core.model import Analysis, ArtifactRef, Assessment, EntryType, Stage, Subject
+from superscrubber104.core.model import (
+    Analysis,
+    ArtifactRef,
+    Assessment,
+    EntryType,
+    PluginStatus,
+    Stage,
+    Subject,
+)
 from superscrubber104.core.policy import Policy
 from superscrubber104.core.progress import (
     NO_PROGRESS,
@@ -27,7 +35,12 @@ from superscrubber104.core.progress import (
 )
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import hash_stream
-from superscrubber104.scanners import announce_scanners, run_scanners, targets
+from superscrubber104.scanners import (
+    announce_scanners,
+    identify_components,
+    run_scanners,
+    targets,
+)
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.walker import FileView, measure, plan_inputs, scan
@@ -113,7 +126,11 @@ def inspect_paths(
             analysed += view.size
         progress.emit("phase", name="units")
         analysis = finish(analyzer, default_assemblers())
-    plugins = run_scanners(ctx, targets(files.values()), analysis) if run_plugins else ()
+    plugins: tuple[PluginStatus, ...] = ()
+    analysis, identified = identify_components(ctx, analysis, run=run_plugins)
+    if run_plugins:
+        scanned = run_scanners(ctx, targets(files.values()), analysis)
+        plugins = tuple(sorted(identified + scanned, key=lambda s: s.name))
     progress.emit("phase", name="checks")
     Steps(progress, "checks", 1)("Checking the policy")
     check_policy(ctx)

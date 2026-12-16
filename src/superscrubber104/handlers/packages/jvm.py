@@ -317,13 +317,17 @@ class JvmHandler:
             if c != coordinates
         )
         if coordinates is None:
-            # no identity, no vulnerability match: a recorded gap, never an unknown left silent
-            ctx.recorder.not_assessed(
-                ("vuln.component.known",),
-                Subject.of_artifact(view.ref),
-                tool=TOOL,
-                reason=f"its Maven identity is unknown: {error or 'not recorded'}"[:300],
-            )
+            if kind == "java.archive":
+                # named later by its SHA-1, from a pinned Maven index (scanners/maven_index.py),
+                # or recorded there as not assessed: never an unknown left silent
+                metadata["sha1"] = digest_hex(view, "sha1")
+            else:
+                ctx.recorder.not_assessed(
+                    ("vuln.component.known",),
+                    Subject.of_artifact(view.ref),
+                    tool=TOOL,
+                    reason=f"its Maven identity is unknown: {error or 'not recorded'}"[:300],
+                )
             return Inspection(
                 kind=kind, metadata={"maven": metadata}, components=inner, verifications=verified
             )

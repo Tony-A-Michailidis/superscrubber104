@@ -9,9 +9,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Checks inside archives that used to say "deliver it unpacked" now run where the content is, at any depth and through compression. Checksum lists and detached signatures are compared with the files beside them in the same archive, a package mirror in a tarball is checked as a chain (and its unlisted packages found), and Helm, Ansible and Terraform dependencies are looked for beside them. A neighbour is read again from the archive by random access, through the archive's expansion limit, and never written out under its name; a name the archive holds twice cannot be compared and is recorded as not assessed.
 - SkillSpector scans agent skills, MCP servers and MCP clients inside archives (zips, packages, image layers): each folder is copied into the plugin's private working directory with every name rebuilt from safe characters, scanned, and deleted, and its findings name the archive members. On the real delivery every skill and server was inside an image or archive, so SkillSpector had nothing it could scan.
 - The OSV match covers PyPI requirements with no exact version (`torch>=2.0`, a bare `pyyaml`): every advisory that covers a version the requirement allows is a finding, marked `version: range`, with `fixedAllowed` saying whether a fixed version is allowed too. Until now each was a recorded gap (23 on the real delivery).
+- A Maven index (`plugins.maven-index`): jars that carry no Maven identity of their own (no `pom.properties`, or shaded) are named by their SHA-1 from a pinned copy of Trivy's Java database, read offline, before any other plugin runs. Each becomes a component (`superscrubber104:identified-by: sha1`), so the SBOM lists it, Trivy scans it and the OSV copy matches it. On the real delivery it named 20 of the 22 jars that did not name themselves.
 
 ### Fixed
 
+- A jar with no Maven identity is recorded as not assessed for `vuln.component.advisory` too, not only `vuln.component.known`: the OSV match passed over it without a record.
 - An advisory version with a malformed tail (torch's `last_affected: 2.6.0-cu124`) is ordered by its epoch and release, as PEP 440 orders them first, so `2.13.0+cpu` is no longer "cannot be placed".
 
 ## [0.4.0] - 2026-12-16

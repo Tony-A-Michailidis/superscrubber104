@@ -51,7 +51,12 @@ from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_enve
 from superscrubber104.handlers import default_handlers
 from superscrubber104.hashing import CHUNK_SIZE, hash_stream
 from superscrubber104.ledger import Ledger, check_ledger_signer, receipt_keys
-from superscrubber104.scanners import announce_scanners, run_scanners, targets
+from superscrubber104.scanners import (
+    announce_scanners,
+    identify_components,
+    run_scanners,
+    targets,
+)
 from superscrubber104.session import Session, utc_now
 from superscrubber104.units import default_assemblers
 from superscrubber104.volumes import VolumeIndex
@@ -429,8 +434,10 @@ class _Verifier:
                 analyzer.analyze(view)
             progress.emit("phase", name="units")
             analysis = finish(analyzer, default_assemblers())
+        analysis, identified = identify_components(self.ctx, analysis)
         self.analysis = analysis
-        self.plugins = run_scanners(self.ctx, targets(self.files.values()), analysis)
+        scanned = run_scanners(self.ctx, targets(self.files.values()), analysis)
+        self.plugins = tuple(sorted(identified + scanned, key=lambda s: s.name))
         if self.manifest is not None:
             check_paths(self.manifest.entries, self.ctx)
             check_request(self.request, self.manifest.entries, self.ctx)

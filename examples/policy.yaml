@@ -146,6 +146,9 @@ plugins:
   kev:
     path: feeds/known_exploited_vulnerabilities.json
     maxDbAge: 2d
+  maven-index:                 # Trivy's Java database: names jars that do not name themselves
+    database: tools/trivy/cache/java-db
+    maxDbAge: 30d
   semgrep:                     # static analysis of the delivery's own code; local rules only
     path: tools/semgrep/bin/semgrep
     database: tools/semgrep/rules
