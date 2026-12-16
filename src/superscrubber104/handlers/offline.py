@@ -4,8 +4,8 @@ This reads all code and configuration (source, notebooks, scripts, Dockerfiles, 
 Kubernetes manifests, ``.env`` and settings files), wherever it is and however large: third-party
 code (``site-packages``, ``node_modules``, wheels, image layers) is checked too, its findings
 marked ``origin: third-party package``, because a tampered library is where a call home would
-hide. Every byte is read, at any size, as a stream: line by line, a line longer than 4096
-characters in overlapping pieces (minified JavaScript is often one line of megabytes), and the
+hide. Every byte is read, at any size, as a stream: line by line, a line longer than 16 KiB
+in pieces that overlap by 8 KiB (minified JavaScript is often one line of megabytes), and the
 patterns that may span lines over overlapping windows. Only what needs a file whole (a Python
 file's docstrings, VS Code settings) stops at 8 MiB.
 
@@ -43,8 +43,9 @@ from superscrubber104.handlers.common import (
 TOOL = ToolRef("superscrubber104.offline", __version__)
 _LIMIT = 8 << 20  # what needs a file whole: docstrings, VS Code settings
 _BLOCK = 1 << 20  # read and decoded this much at a time
-_SEGMENT = 4096  # a longer line is searched in pieces of this many characters ...
-_OVERLAP = 512  # ... each overlapping the last by this many, so a match across a cut is found
+_SEGMENT = 16384  # a longer line is searched in pieces of this many characters ...
+_OVERLAP = 8192  # ... each overlapping the last by this many: a match up to 8 KiB long (the
+# longest URL most web servers accept) is found whole, wherever the cut falls
 _WINDOW_OVERLAP = 64 << 10  # windows for the patterns that may span lines overlap this much
 # A line that is only a comment cannot call or download anything, but what it names is recorded
 # all the same, at the rule's severity, with the context PROSE_CONTEXT for the policy to weigh.

@@ -242,8 +242,8 @@ def test_every_byte_is_read_however_large_and_however_long_its_lines(tmp_path: P
     """Padding a file past 8 MiB used to take it out of the offline checks altogether; then only
     the first 8 MiB were read, and a line longer than 4096 characters was skipped without a
     record. Minified JavaScript is one line of megabytes: every byte of it is searched now. The
-    file is streamed, so what is tested is crossing the 1 MiB read blocks and the 4096-character
-    pieces; there is no size past which it stops."""
+    file is streamed, so what is tested is crossing the 1 MiB read blocks and the 16 KiB pieces;
+    there is no size past which it stops."""
     bundle = (
         "var a=1;" * (300 << 10)  # 2.4 MiB of one line, then the call home inside the same line
         + 'fetch("https://api.openai.com/v1/chat");'
@@ -251,7 +251,10 @@ def test_every_byte_is_read_however_large_and_however_long_its_lines(tmp_path: P
         + "\n"
     )
     late = "#" * (5 << 19) + "\n" + 'import wandb\nwandb.init(project="x",\n  mode="offline")\n'
-    cut = "x" * (4096 - 520) + 'host = "https://telemetry.example.net/collect"\n'  # across a cut
+    # across the first cut, and a URL as long as the overlap: found whole
+    long_url = "https://telemetry.example.net/" + "p" * (8192 - 31)
+    cut = "x" * (16384 - 8 - 12) + f'host = "{long_url}"\n'  # the cut falls in the host name
+
     root = write(tmp_path / "d", {"web/app.min.js": bundle, "app/late.py": late, "app/cut.py": cut})
     result = inspect(root)
     found = findings_of(result)
