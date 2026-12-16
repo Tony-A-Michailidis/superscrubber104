@@ -16,7 +16,9 @@ its schema is the leak boundary.
 
 import json
 import re
+import shutil
 import sqlite3
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +31,7 @@ from superscrubber104.core.serde import from_data
 from superscrubber104.core.signing import Envelope, Signer, VerifyKey, sign_envelope
 from superscrubber104.formats.deb import parse_fields
 from superscrubber104.formats.rpm import RPMError, identity, read_header_blob
-from superscrubber104.handlers.packages.linux import RPMDB_LIMIT, rpmdb_blobs
+from superscrubber104.handlers.packages.linux import rpmdb_query
 
 PAYLOAD_TYPE = "application/vnd.superscrubber104.inventory+json"
 _RPMDBS = ("var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/rpmdb.sqlite")
@@ -83,17 +85,20 @@ def _os_release(root: Path) -> dict[str, str]:
 
 
 def _rpm_packages(path: Path) -> list[InstalledPackage]:
-    # Read into memory (or a private copy, to apply a write-ahead log that holds transactions
-    # not yet copied in), so nothing is ever written beside the host's database. Opening it in
-    # place as immutable would read a WAL-mode database without its log.
+    # Nothing is ever written beside the host's database, and no size limit applies: it is opened
+    # in place, read-only and immutable (Path.as_uri() escapes "?", "#" and spaces), as before.
+    # Immutable reads a WAL-mode database without its log, so a log that holds transactions not
+    # yet copied in is applied instead in a private copy of both files.
     wal = path.with_name(path.name + "-wal")
     try:
-        if path.stat().st_size > RPMDB_LIMIT:
-            raise ConfigError(f"the RPM database at {path} is larger than {RPMDB_LIMIT} bytes")
-        log = wal.read_bytes() if wal.is_file() and 0 < wal.stat().st_size <= RPMDB_LIMIT else None
-        if wal.is_file() and wal.stat().st_size > RPMDB_LIMIT:
-            raise ConfigError(f"the write-ahead log at {wal} is larger than {RPMDB_LIMIT} bytes")
-        rows = rpmdb_blobs(path.read_bytes(), log)
+        if wal.is_file() and wal.stat().st_size:
+            with tempfile.TemporaryDirectory(prefix="superscrubber104-rpmdb-") as folder:
+                shutil.copyfile(path, Path(folder, "rpmdb.sqlite"))
+                shutil.copyfile(wal, Path(folder, "rpmdb.sqlite-wal"))
+                rows = rpmdb_query(sqlite3.connect(Path(folder, "rpmdb.sqlite")))
+        else:
+            uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
+            rows = rpmdb_query(sqlite3.connect(uri, uri=True))
     except (sqlite3.Error, OSError) as exc:
         raise ConfigError(f"the RPM database at {path} could not be read: {exc}") from exc
     packages = []

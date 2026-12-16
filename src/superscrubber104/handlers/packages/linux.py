@@ -282,7 +282,8 @@ def _deb(view: ArtifactView, ctx: Context) -> Inspection:
     return Inspection(kind="package.deb", metadata={"deb": summary}, components=components)
 
 
-def _query(con: sqlite3.Connection) -> list[tuple[bytes]]:
+def rpmdb_query(con: sqlite3.Connection) -> list[tuple[bytes]]:
+    """Every package header blob, read-only, untrusted schema off; closes the connection."""
     try:
         con.execute("PRAGMA trusted_schema = OFF")
         con.execute("PRAGMA query_only = ON")
@@ -298,12 +299,12 @@ def rpmdb_blobs(data: bytes, wal: bytes | None) -> list[tuple[bytes]]:
         with tempfile.TemporaryDirectory(prefix="superscrubber104-rpmdb-") as folder:
             Path(folder, "rpmdb.sqlite").write_bytes(data)
             Path(folder, "rpmdb.sqlite-wal").write_bytes(wal)
-            return _query(sqlite3.connect(Path(folder, "rpmdb.sqlite")))
+            return rpmdb_query(sqlite3.connect(Path(folder, "rpmdb.sqlite")))
     if len(data) > 19 and data[18] == 2 and data[19] == 2:  # WAL mode: read as rollback
         data = data[:18] + b"\x01\x01" + data[20:]
     con = sqlite3.connect(":memory:")
     con.deserialize(data)
-    return _query(con)
+    return rpmdb_query(con)
 
 
 def _rpmdb(view: ArtifactView, ctx: Context) -> Inspection:
