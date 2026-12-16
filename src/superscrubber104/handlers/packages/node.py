@@ -54,6 +54,7 @@ from superscrubber104.licences import Declared, normalise_identifier
 
 TOOL = ToolRef("superscrubber104.node", __version__)
 _INSTALL_SCRIPTS = ("preinstall", "install", "postinstall")
+_NO_MANIFEST = "the package has no package.json at its top level"
 _TARBALL = re.compile(r"^(?P<name>.+?)-(?P<version>\d+\.\d+\.\d+[^/]*?)\.tgz$")
 _REMOTE = re.compile(
     r"^(?:git\+|git:|github:|gitlab:|bitbucket:|https?://(?!registry\.)[^/]+/.+\.git)"
@@ -206,17 +207,16 @@ def _tarball(view: ArtifactView, ctx: Context) -> Inspection:
     manifest: dict[str, Any] = {}
     # Any size, streamed with an expansion cap. What cannot be read is a recorded gap: an
     # unreadable package must never pass the install-script check by having none to show.
-    problem: str | None = "the package has no package.json at its top level"
+    problem: str | None = _NO_MANIFEST
+    chart = False  # a Chart.yaml at the top: a Helm chart package, which npm cannot install
     try:
         with view.open() as raw, gzip.GzipFile(fileobj=raw) as expanded:
             bounded = capped(cast(IO[bytes], expanded), _TARBALL_EXPANDED_LIMIT)
             archive = tarfile.open(fileobj=bounded, mode="r|")  # noqa: SIM115 - closes with raw
             for member in archive:
-                if (
-                    member.isfile()
-                    and member.name.removeprefix("./").count("/") == 1
-                    and member.name.endswith("/package.json")
-                ):
+                top = member.isfile() and member.name.removeprefix("./").count("/") == 1
+                chart |= top and member.name.endswith("/Chart.yaml")
+                if top and member.name.endswith("/package.json"):
                     handle = archive.extractfile(member)
                     if handle is None or member.size > _MANIFEST_LIMIT:
                         problem = f"package.json ({member.size} bytes) could not be read"
@@ -229,6 +229,10 @@ def _tarball(view: ArtifactView, ctx: Context) -> Inspection:
                     break
     except ARCHIVE_ERRORS as exc:
         problem = f"the tarball could not be read: {exc}"[:300]
+    if chart and problem == _NO_MANIFEST:
+        # Read whole, with no package.json: not an npm package. The chart's own files are
+        # checked inside the archive by the infrastructure handler.
+        return Inspection(kind="helm.chart-package", metadata={"npmTarball": {"helmChart": True}})
     if problem:
         unreadable(ctx, view, TOOL, ("npm.", "package."), problem)
     match = _TARBALL.match(name_of(view.ref))
@@ -469,7 +473,7 @@ def _dispatch(view: ArtifactView) -> Callable[[ArtifactView, Context], Inspectio
 class NodePackageHandler:
     name = "node-packages"
     version = "1"
-    kinds = frozenset({"npm.package-manifest", "npm.tarball", "npm.lockfile"})
+    kinds = frozenset({"npm.package-manifest", "npm.tarball", "npm.lockfile", "helm.chart-package"})
 
     def detect(self, artifact: ArtifactView) -> Detection | None:
         return Detection("npm", 75) if _dispatch(artifact) else None

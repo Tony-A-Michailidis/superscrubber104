@@ -192,3 +192,43 @@ def test_an_unreadable_tarball_never_passes_the_install_script_check(tmp_path: P
     assert gaps == set(files)
     [coverage] = [c for c in result.assessment.coverage if c.rule == "npm.package.install-script"]
     assert coverage.passed == 0 and coverage.not_assessed == 2  # no false pass
+
+
+def test_a_helm_chart_tarball_is_not_an_npm_package(tmp_path: Path) -> None:
+    """A packaged Helm chart is named like an npm tarball (name-1.2.3.tgz). With a Chart.yaml at
+    its top and no package.json it is a chart: no npm gaps, no npm component in the SBOM, and its
+    chart is still checked inside it. A tarball with both is npm's, scripts and all."""
+    import gzip
+
+    from tests.helpers import tar_bytes
+
+    chart = gzip.compress(
+        tar_bytes(
+            {
+                "web/Chart.yaml": b"apiVersion: v2\nname: web\nversion: 0.2.0\n",
+                "web/templates/deploy.yaml": b"kind: Deployment\n",
+            }
+        ),
+        mtime=0,
+    )
+    both = gzip.compress(
+        tar_bytes(
+            {
+                "package/Chart.yaml": b"apiVersion: v2\nname: x\nversion: 1.0.0\n",
+                "package/package.json": json.dumps(
+                    {"name": "x", "version": "1.0.0", "scripts": {"postinstall": "node a.js"}}
+                ).encode(),
+            }
+        ),
+        mtime=0,
+    )
+    result = inspect(write(tmp_path / "d", {"charts/web-0.2.0.tgz": chart, "x-1.0.0.tgz": both}))
+    assert "helm.chart-package" in artifact(result, "charts/web-0.2.0.tgz").kinds
+    on_chart = [
+        f for f in result.assessment.findings if f.subject.display == "charts/web-0.2.0.tgz"
+    ]
+    assert not [f for f in on_chart if f.rule.startswith(("npm.", "package."))]
+    assert "pkg:npm/web@0.2.0" not in {c.purl for c in result.analysis.components}
+    assert any(f.rule.startswith("iac.") for f in result.assessment.findings)  # still checked
+    [script] = findings_of(result)["npm.package.install-script"]
+    assert script.subject.display == "x-1.0.0.tgz"
