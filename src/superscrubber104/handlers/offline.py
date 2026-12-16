@@ -4,7 +4,10 @@ This reads all code and configuration (source, notebooks, scripts, Dockerfiles, 
 Kubernetes manifests, ``.env`` and settings files), wherever it is and however large: third-party
 code (``site-packages``, ``node_modules``, wheels, image layers) is checked too, its findings
 marked ``origin: third-party package``, because a tampered library is where a call home would
-hide. Past 8 MiB a file is recorded as not assessed for the rest.
+hide. Every byte is read, at any size, as a stream: line by line, a line longer than 4096
+characters in overlapping pieces (minified JavaScript is often one line of megabytes), and the
+patterns that may span lines over overlapping windows. Only what needs a file whole (a Python
+file's docstrings, VS Code settings) stops at 8 MiB.
 
 Clear-cut cases are findings here: a snapshot download, ``torch.hub``, ``nltk.download``,
 ``ollama pull``, installs in scripts and Dockerfiles, telemetry switched on, cloud AI hosts and
@@ -16,6 +19,7 @@ offline setting set anywhere?).
 """
 
 import ast
+import codecs
 import json
 import re
 import warnings
@@ -37,7 +41,11 @@ from superscrubber104.handlers.common import (
 )
 
 TOOL = ToolRef("superscrubber104.offline", __version__)
-_LIMIT = 8 << 20
+_LIMIT = 8 << 20  # what needs a file whole: docstrings, VS Code settings
+_BLOCK = 1 << 20  # read and decoded this much at a time
+_SEGMENT = 4096  # a longer line is searched in pieces of this many characters ...
+_OVERLAP = 512  # ... each overlapping the last by this many, so a match across a cut is found
+_WINDOW_OVERLAP = 64 << 10  # windows for the patterns that may span lines overlap this much
 # A line that is only a comment cannot call or download anything, but what it names is recorded
 # all the same, at the rule's severity, with the context PROSE_CONTEXT for the policy to weigh.
 _COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s|;)")
@@ -368,10 +376,78 @@ def _host(host: str, line: int, prose: bool) -> dict[str, object]:
     return entry
 
 
-def _lines(text: str) -> Iterator[tuple[int, str]]:
-    for number, line in enumerate(text.splitlines(), start=1):
-        if len(line) <= 4096:
-            yield number, line
+def _chunks(view: ArtifactView) -> Iterator[str]:
+    """The file as text, a block at a time, decoded as UTF-8 (anything else replaced)."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    with view.open() as stream:
+        while block := stream.read(_BLOCK):
+            if text := decoder.decode(block):
+                yield text
+    if text := decoder.decode(b"", final=True):
+        yield text
+
+
+def _segments(number: int, line: str, first: bool) -> Iterator[tuple[int, str, bool]]:
+    """One line, or a long one in overlapping pieces, each with the line's number and whether it
+    is the line's start."""
+    if len(line) <= _SEGMENT:
+        yield number, line, first
+        return
+    start = 0
+    while True:
+        yield number, line[start : start + _SEGMENT], first and start == 0
+        if start + _SEGMENT >= len(line):
+            return
+        start += _SEGMENT - _OVERLAP
+
+
+def _pieces(chunks: Iterator[str]) -> Iterator[tuple[int, str, bool]]:
+    """(line number, text, starts the line) for every line of the streamed text, numbered as
+    ``str.splitlines`` numbers them; a line longer than ``_SEGMENT`` in overlapping pieces. Only
+    an unfinished line is held between blocks, and only up to two pieces of it."""
+    number, first, buffer = 1, True, ""
+    for chunk in chunks:
+        parts = (buffer + chunk).splitlines(keepends=True)
+        buffer = ""
+        for index, part in enumerate(parts):
+            body = part.splitlines()[0]
+            ended = len(body) < len(part)
+            if index == len(parts) - 1 and (not ended or part.endswith("\r")):
+                buffer = part  # it may go on in the next block ("\r" may be half of "\r\n")
+                break
+            yield from _segments(number, body, first)
+            number, first = number + 1, True
+        while len(buffer) > 2 * _SEGMENT:  # a long unfinished line: what is safe to search now
+            yield number, buffer[:_SEGMENT], first
+            first, buffer = False, buffer[_SEGMENT - _OVERLAP :]
+    if buffer:
+        yield from _segments(number, (buffer.splitlines() or [""])[0], first)
+
+
+@dataclass
+class _Whole:
+    """The patterns that may span lines, over overlapping windows of the streamed text."""
+
+    libraries: set[str]
+    settings: dict[str, str]
+    code_settings: dict[str, str]
+    tail: str = ""
+
+    def feed(self, chunk: str) -> None:
+        window = self.tail + chunk
+        self.libraries.update(m["lib"] or m["js"] for m in _IMPORT.finditer(window))
+        self.settings.update((m["key"], m["value"]) for m in _SETTING.finditer(window))
+        for regex, key, value in _CODE_SETTINGS:
+            if regex.search(window):
+                self.code_settings.setdefault(key, value)
+        tail = window[-_WINDOW_OVERLAP:]
+        # start the next window at a line's start, so ``^`` there means what it says
+        self.tail = tail[tail.find("\n") + 1 :] if "\n" in tail else tail
+
+    def through(self, chunks: Iterator[str]) -> Iterator[str]:
+        for chunk in chunks:
+            self.feed(chunk)
+            yield chunk
 
 
 class OfflineHandler:
@@ -388,35 +464,47 @@ class OfflineHandler:
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         role = _role(artifact)
         assert role is not None  # noqa: S101 - only called after detect()
-        text = read_prefix(artifact, _LIMIT)
-        if artifact.size > _LIMIT:  # what lies past the limit is a recorded gap, never skipped
-            ctx.recorder.not_assessed(
-                _RULES,
-                Subject.of_artifact(artifact.ref),
-                tool=TOOL,
-                reason=f"only the first {_LIMIT >> 20} MiB of {artifact.size} bytes was read",
-            )
-        hits: dict[tuple[str, str], list[_Hit]] = {}
+        whole_text = None  # only for what needs the file whole, up to _LIMIT
+        python = role == "code" and name_of(artifact.ref).lower().endswith((".py", ".pyi"))
+        if role == "vscode" or python:
+            whole_text = read_prefix(artifact, _LIMIT) if artifact.size <= _LIMIT else None
         if role == "vscode":
-            self._vscode(artifact, text, ctx)
+            if whole_text is not None:
+                self._vscode(artifact, whole_text, ctx)
+            else:
+                ctx.recorder.not_assessed(
+                    tuple(sorted({rule for _, _, _, rule, _ in _VSCODE_DEFAULTS})),
+                    Subject.of_artifact(artifact.ref),
+                    tool=TOOL,
+                    reason=f"VS Code settings larger than {_LIMIT >> 20} MiB are not parsed",
+                )
+        hits: dict[tuple[str, str], list[_Hit]] = {}
+
+        def hit(key: tuple[str, str], found: _Hit) -> None:
+            listed = hits.setdefault(key, [])
+            if not listed or listed[-1].number != found.number:  # pieces of one line: once
+                listed.append(found)
+
         patterns = list(_PATTERNS)
         if role == "shell":  # notebooks: notebook.cell.network covers installs
             patterns += _RUNTIME_SHELL
         meta: dict[str, object] = {}
         hub: list[dict[str, object]] = []
+        seen_hub: set[tuple[str, int]] = set()
         images: list[dict[str, object]] = []
         stages: set[str] = set()
         hosts: dict[str, tuple[int, bool]] = {}
-        python = role == "code" and name_of(artifact.ref).lower().endswith((".py", ".pyi"))
-        prose = _docstrings(text) if python else set()
-        for number, line in _lines(text):
-            in_prose = role != "notebook" and bool(_COMMENT.match(line) or number in prose)
+        # a Python file too large to parse whole is all code: wider, never narrower
+        prose = _docstrings(whole_text) if python and whole_text is not None else set()
+        whole = _Whole(set(), {}, {})
+        in_prose = False
+        for number, line, first in _pieces(whole.through(_chunks(artifact))):
+            if first:  # a comment is decided by the start of its line
+                in_prose = role != "notebook" and bool(_COMMENT.match(line) or number in prose)
             for pattern in patterns:
                 if pattern.regex.search(line):
-                    hits.setdefault((pattern.rule, pattern.what), []).append(
-                        _Hit(number, line, pattern, in_prose)
-                    )
-            if role == "dockerfile":
+                    hit((pattern.rule, pattern.what), _Hit(number, line, pattern, in_prose))
+            if role == "dockerfile" and first:
                 if match := _DOCKER_FROM.match(line):
                     image = match["image"]
                     if match["stage"]:
@@ -428,18 +516,21 @@ class OfflineHandler:
                 ):
                     what = "the image build installs or fetches over the network"
                     pattern = _Pattern(_DL, _WB, M, what, _DOCKER_RUN)
-                    hits.setdefault((_DL, what), []).append(_Hit(number, line, pattern, in_prose))
-            elif role in ("manifest", "config") and (match := _MANIFEST_IMAGE.match(line)):
+                    hit((_DL, what), _Hit(number, line, pattern, in_prose))
+            elif (
+                role in ("manifest", "config") and first and (match := _MANIFEST_IMAGE.match(line))
+            ):
                 images.append(_ref("image", match["image"], number, in_prose))
             for match in _HUB_REF.finditer(line):
                 if match["id"] in _LOCAL_BUILDERS:  # load_dataset("json"): a builder, not an id
                     if "://" in line:  # ... but data_files given as a URL is a download
                         what = "a built-in dataset loader reads from a URL"
                         pattern = _Pattern(_DL, _WB, M, what, _HUB_REF)
-                        hits.setdefault((_DL, what), []).append(
-                            _Hit(number, line, pattern, in_prose)
-                        )
+                        hit((_DL, what), _Hit(number, line, pattern, in_prose))
                     continue
+                if (match["id"], number) in seen_hub:
+                    continue
+                seen_hub.add((match["id"], number))
                 entry = _ref("id", match["id"], number, in_prose)
                 # the text on the line, not proof (a comment can say it): marked, never skipped
                 if "local_files_only=True" in line:
@@ -449,7 +540,7 @@ class OfflineHandler:
                 if not _BASE_URL.search(match["args"]):
                     what = f"{match['client']} client without a base URL calls its vendor"
                     pattern = _Pattern(_AI, _EG, M, what, _CLIENT)
-                    hits.setdefault((_AI, what), []).append(_Hit(number, line, pattern, in_prose))
+                    hit((_AI, what), _Hit(number, line, pattern, in_prose))
             if role in ("code", "config", "shell", "manifest", "dockerfile"):
                 for match in _URL_HOST.finditer(line):
                     host = match["host"].lower()
@@ -472,11 +563,10 @@ class OfflineHandler:
             )
         else:
             ctx.recorder.passed("offline.endpoint.external")
-        libraries = sorted({m["lib"] or m["js"] for m in _IMPORT.finditer(text)})
-        settings = {m["key"]: m["value"] for m in _SETTING.finditer(text)}
-        for regex, key, value in _CODE_SETTINGS:
-            if regex.search(text):
-                settings.setdefault(key, value)
+        libraries = sorted(whole.libraries)
+        settings = dict(whole.settings)
+        for key, value in whole.code_settings.items():
+            settings.setdefault(key, value)
         found: dict[str, object] = {
             "libraries": libraries,
             "settings": settings,

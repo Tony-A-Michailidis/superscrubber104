@@ -238,18 +238,43 @@ def test_every_host_is_listed_and_marked(tmp_path: Path) -> None:
     }
 
 
-def test_a_file_past_the_limit_is_checked_and_the_rest_is_a_gap(tmp_path: Path) -> None:
-    """Padding a file past 8 MiB used to take it out of the offline checks altogether."""
-    text = 'URL = "https://api.openai.com/v1"\n' + "#" * (9 << 20) + "\n"
-    found = findings_of(inspect(write(tmp_path / "d", {"app/big.py": text})))
-    assert found["offline.endpoint.cloud-ai"]  # what was read is checked
-    gaps = [
+def test_every_byte_is_read_however_large_and_however_long_its_lines(tmp_path: Path) -> None:
+    """Padding a file past 8 MiB used to take it out of the offline checks altogether; then only
+    the first 8 MiB were read, and a line longer than 4096 characters was skipped without a
+    record. Minified JavaScript is one line of megabytes: every byte of it is searched now. The
+    file is streamed, so what is tested is crossing the 1 MiB read blocks and the 4096-character
+    pieces; there is no size past which it stops."""
+    bundle = (
+        "var a=1;" * (300 << 10)  # 2.4 MiB of one line, then the call home inside the same line
+        + 'fetch("https://api.openai.com/v1/chat");'
+        + "var b=2;" * 1000
+        + "\n"
+    )
+    late = "#" * (5 << 19) + "\n" + 'import wandb\nwandb.init(project="x",\n  mode="offline")\n'
+    cut = "x" * (4096 - 520) + 'host = "https://telemetry.example.net/collect"\n'  # across a cut
+    root = write(tmp_path / "d", {"web/app.min.js": bundle, "app/late.py": late, "app/cut.py": cut})
+    result = inspect(root)
+    found = findings_of(result)
+    cloud = {
+        f.subject.display: f for f in found["offline.endpoint.cloud-ai"] if f.result is Result.FAIL
+    }
+    assert cloud["web/app.min.js#line 1"].detail["lines"] == [1]  # once, not once per piece
+    hosts = {
+        f.subject.display: {h["host"] for h in f.detail["hosts"]}
+        for f in found["offline.endpoint.external"]
+        if f.result is Result.FAIL
+    }
+    assert "telemetry.example.net" in hosts["app/cut.py"]
+    late_meta = next(a for a in result.analysis.artifacts if a.ref.path == "app/late.py")
+    offline = late_meta.metadata["offline"]
+    assert offline["libraries"] == ["wandb"]
+    assert offline["settings"] == {"WANDB_MODE": "offline"}
+    assert not [
         f
         for fs in found.values()
         for f in fs
-        if f.result is Result.NOT_ASSESSED and f.subject.display == "app/big.py"
+        if f.result is Result.NOT_ASSESSED and f.rule.startswith("offline.")
     ]
-    assert gaps and "only the first 8 MiB" in str(gaps[0].not_assessed_reason)
 
 
 def test_a_package_index_is_never_labelled_documentation(tmp_path: Path) -> None:
@@ -298,3 +323,22 @@ def test_delivered_index_answers_as_the_path_search_does() -> None:
     delivered = _Delivered(artifacts, [])  # type: ignore[arg-type]
     for model in ids:
         assert (model in delivered) == _present_locally(model, artifacts, []), model  # type: ignore[arg-type]
+
+
+def test_streamed_lines_are_numbered_as_splitlines_numbers_them() -> None:
+    """However the stream is cut into blocks (a "\\r\\n" across two included), every line comes
+    out whole and numbered as ``str.splitlines`` numbers it; a long line in pieces that each
+    start ``_OVERLAP`` characters before the last one ended."""
+    from superscrubber104.handlers.offline import _OVERLAP, _SEGMENT, _pieces
+
+    text = "a\r\nb\rc\n\nd\x0ce\u2028f" + "g" * (3 * _SEGMENT + 5) + "\nlast"
+    expected = dict(enumerate(text.splitlines(), start=1))
+    for size in (1, 2, 3, 7, 4096, len(text)):
+        chunks = iter([text[i : i + size] for i in range(0, len(text), size)])
+        pieces: dict[int, list[str]] = {}
+        for number, piece, first in _pieces(chunks):
+            assert first == (number not in pieces)
+            assert len(piece) <= _SEGMENT
+            pieces.setdefault(number, []).append(piece)
+        rebuilt = {n: p[0] + "".join(q[_OVERLAP:] for q in p[1:]) for n, p in pieces.items()}
+        assert rebuilt == expected, size
