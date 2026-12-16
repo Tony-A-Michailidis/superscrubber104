@@ -1,7 +1,12 @@
-"""Credentials in any text: source, configs, notebooks, datasets, files inside image layers.
+"""Credentials in any file: source, configs, notebooks, datasets, files inside image layers, and
+the readable strings of binary files (compiled code, databases, model files).
 
-This runs on every text artifact, including archive members, so a key left in a container layer
-or a wheel is found as readily as one in the project's own code. Patterns are for credentials
+This runs on every artifact, including archive members, so a key left in a container layer
+or a wheel is found as readily as one in the project's own code. Every byte is read, at any
+size. A text file is searched line by line; a line longer than 1 MiB is searched in pieces that
+overlap by 4 KiB. A binary file is searched in its printable runs (ASCII, and UTF-16 as Windows
+stores text), each reported by its byte offset. Archives are not searched as bytes: their
+members are, one by one. Patterns are for credentials
 with a recognisable shape (cloud keys, platform tokens, private keys) plus a generic
 ``password = "..."`` assignment that ignores placeholders and low-entropy values.
 
@@ -20,6 +25,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from superscrubber104 import __version__
+from superscrubber104.archive import detect_format
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import UNCLASSIFIED, ArtifactRef, Severity, Subject, ToolRef
 from superscrubber104.handlers.common import (
@@ -31,8 +37,11 @@ from superscrubber104.handlers.common import (
 )
 
 TOOL = ToolRef("superscrubber104.secrets", __version__)
-_LIMIT = 256 << 20
 _LINE_LIMIT = 1 << 20
+_SPLIT_OVERLAP = 4096  # a line cut into pieces: what each piece repeats of the one before
+_RUN = re.compile(rb"[\x20-\x7e\t]{8,}")  # a printable run in a binary file
+_RUN16 = re.compile(rb"(?:[\x20-\x7e\t]\x00){8,}")  # the same, in UTF-16LE
+_RUN_CARRY = 64 << 10  # a run touching a block's end is carried whole up to this length
 H, M = Severity.HIGH, Severity.MEDIUM
 
 
@@ -157,25 +166,70 @@ def _context(ref: ArtifactRef) -> str | None:
 
 
 def _blocks(view: ArtifactView) -> Iterator[bytes]:
-    """Whole lines, in blocks of about ``_BLOCK`` bytes, up to ``_LIMIT``."""
+    """Whole lines, in blocks of about ``_BLOCK`` bytes, every byte of the file. A line longer
+    than ``_LINE_LIMIT`` is cut, and the next piece repeats the last ``_SPLIT_OVERLAP`` bytes,
+    so a credential on the cut is still whole in one piece (found in both, it is recorded
+    once). The repeated bytes hold no newline, so line numbers stay right."""
     carry = b""
-    read = 0
     with view.open() as stream:
-        while read < _LIMIT:
-            chunk = stream.read(_BLOCK)
-            if not chunk:
-                break
-            read += len(chunk)
+        while chunk := stream.read(_BLOCK):
             data = carry + chunk
             cut = data.rfind(b"\n") + 1
             if cut == 0 and len(data) < _LINE_LIMIT:
                 carry = data
                 continue
-            cut = cut or len(data)
+            if cut == 0:
+                carry = data[-_SPLIT_OVERLAP:]
+                yield data
+                continue
             carry = data[cut:]
             yield data[:cut]
     if carry:
         yield carry
+
+
+def _trailing(data: bytes, reversed_run: re.Pattern[bytes]) -> int:
+    """Where the printable stretch that runs to the end of ``data`` begins, however short: it
+    may go on in the next block. Looked at no further back than a run is carried."""
+    window = data[-(_RUN_CARRY + 2) :]
+    match = reversed_run.match(window[::-1])
+    return len(data) - (match.end() if match else 0)
+
+
+_TAIL = re.compile(rb"[\x20-\x7e\t]*")
+_TAIL16 = re.compile(rb"(?:\x00[\x20-\x7e\t])*")  # UTF-16LE pairs, read backwards
+
+
+def _strings(view: ArtifactView, places: list[tuple[int, str]]) -> Iterator[bytes]:
+    """The printable runs of a binary file, every byte read, as lines of text: each block of
+    runs is yielded with ``places`` holding each run's (byte offset, encoding), in order. A run
+    that reaches a block's end is carried into the next block whole (up to ``_RUN_CARRY``; a
+    longer one is cut with an overlap, like a long line)."""
+    base, data = 0, b""
+    with view.open() as stream:
+        while True:
+            block = stream.read(_BLOCK)
+            data += block
+            # Runs end before `emit`; the next block starts at `keep`.
+            if not block:
+                emit = keep = len(data)
+            else:
+                emit = keep = min(_trailing(data, _TAIL), _trailing(data, _TAIL16))
+                if len(data) - keep > _RUN_CARRY:  # too long to carry: cut, with an overlap
+                    emit, keep = len(data), len(data) - _SPLIT_OVERLAP
+            runs = [(m.start(), m.group(), "ascii") for m in _RUN.finditer(data, 0, emit)]
+            runs += [
+                (m.start(), m.group()[::2], "utf-16le") for m in _RUN16.finditer(data, 0, emit)
+            ]
+            runs.sort(key=lambda r: (r[0], r[2]))
+            places.clear()
+            places.extend((base + start, encoding) for start, _, encoding in runs)
+            if runs:
+                yield b"\n".join(text for _, text, _ in runs) + b"\n"
+            if not block:
+                return
+            base += keep
+            data = data[keep:]
 
 
 def _is_word(byte: int) -> bool:
@@ -242,23 +296,49 @@ def is_text(head: bytes) -> bool:
     return True
 
 
+@dataclass(frozen=True, slots=True)
+class _Where:
+    """Where a hit is: a line of a text file, or a byte offset in a binary file."""
+
+    locator: str
+    detail: dict[str, object]
+    key: str  # the finding's discriminator after the type: the line, as before, or "@offset"
+
+
+def _line_of(number: int) -> _Where:
+    return _Where(f"line {number}", {"line": number}, str(number))
+
+
 class SecretsHandler:
-    """Runs on every text artifact; never classifies one."""
+    """Runs on every artifact but an archive (whose members it runs on); never classifies one."""
 
     name = "secrets"
     version = "1"
     kinds: frozenset[str] = frozenset()
 
     def detect(self, artifact: ArtifactView) -> Detection | None:
-        return Detection(UNCLASSIFIED, 0) if is_text(artifact.head(65536)) else None
+        head = artifact.head(65536)
+        if not head or (not is_text(head) and detect_format(head) is not None):
+            return None  # empty, or an archive: its members are searched instead
+        return Detection(UNCLASSIFIED, 0)
 
     def inspect(self, artifact: ArtifactView, ctx: Context) -> Inspection:
         recorder = ctx.recorder
         test_path = _context(artifact.ref)
         found = 0
-        pending_key: tuple[int, _Kind] | None = None
+        pending_key: tuple[_Where, _Kind] | None = None
         first_line = 1  # line number of the current block's first line
-        for block in _blocks(artifact):
+        text = is_text(artifact.head(65536))
+        places: list[tuple[int, str]] = []  # a binary block's runs: (byte offset, encoding)
+        blocks = _blocks(artifact) if text else _strings(artifact, places)
+
+        def where(number: int) -> _Where:
+            if text:
+                return _line_of(number)
+            offset, encoding = places[number - first_line]
+            return _Where(f"byte {offset}", {"offset": offset, "encoding": encoding}, f"@{offset}")
+
+        for block in blocks:
             if pending_key is not None:  # a key header ended the previous block
                 body = block.lstrip(b"\r\n").split(b"\n", 1)[0].decode("utf-8", "replace")
                 looks = None if _PEM_BODY.match(body) else HEADER_ONLY
@@ -270,26 +350,21 @@ class SecretsHandler:
                 counted = start
                 header = None
                 for low_edge, high_edge in windows:
-                    text = block[low_edge:high_edge].decode("utf-8", "replace")
-                    found, header = self._line(ctx, artifact, number, text, test_path, found)
+                    line = block[low_edge:high_edge].decode("utf-8", "replace")
+                    found, header = self._line(ctx, artifact, where(number), line, test_path, found)
                 if header is not None:
                     following = block[end + 1 :].lstrip(b"\r\n").split(b"\n", 1)[0]
                     if end >= len(block) - 1:
-                        pending_key = (number, header)
+                        pending_key = (where(number), header)
                     else:  # a key header with no key body is recorded too, marked so
                         body_follows = _PEM_BODY.match(following.decode("utf-8", "replace"))
                         looks = None if body_follows else HEADER_ONLY
-                        found += self._record(ctx, artifact, number, header, test_path, None, looks)
+                        found += self._record(
+                            ctx, artifact, where(number), header, test_path, None, looks
+                        )
             first_line += block.count(b"\n")
         if pending_key is not None:  # a key header on the file's last line, with nothing after
             found += self._record(ctx, artifact, *pending_key, test_path, None, HEADER_ONLY)
-        if artifact.size > _LIMIT:
-            recorder.not_assessed(
-                ("secret.detected",),
-                Subject.of_artifact(artifact.ref),
-                tool=TOOL,
-                reason="only the first 256 MiB were searched",
-            )
         if not found:
             recorder.passed("secret.detected")
         return Inspection(kind=UNCLASSIFIED)
@@ -298,7 +373,7 @@ class SecretsHandler:
         self,
         ctx: Context,
         view: ArtifactView,
-        number: int,
+        place: _Where,
         line: str,
         test_path: str | None,
         found: int,
@@ -312,11 +387,11 @@ class SecretsHandler:
             if kind.name == "private-key":
                 rest = line[match.end() :]
                 if _PEM_INLINE.match(rest):
-                    found += self._record(ctx, view, number, kind, test_path)
+                    found += self._record(ctx, view, place, kind, test_path)
                 elif rest.startswith("-----") and not rest[5:].strip(_PEM_END):
                     header = kind  # the next line says whether a key body follows
                 else:  # a header among other text (a parser's constant): recorded, marked
-                    found += self._record(ctx, view, number, kind, test_path, None, HEADER_ONLY)
+                    found += self._record(ctx, view, place, kind, test_path, None, HEADER_ONLY)
                 continue
             looks = (
                 RECEIPT
@@ -325,20 +400,20 @@ class SecretsHandler:
                 if _plausible(kind, match)
                 else PLACEHOLDER
             )
-            found += self._record(ctx, view, number, kind, test_path, len(match[0]), looks)
+            found += self._record(ctx, view, place, kind, test_path, len(match[0]), looks)
         return found, header
 
     def _record(
         self,
         ctx: Context,
         view: ArtifactView,
-        line: int,
+        place: _Where,
         kind: _Kind,
         test_path: str | None,
         length: int | None = None,
         looks: str | None = None,
     ) -> int:
-        detail: dict[str, object] = {"type": kind.name, "line": line}
+        detail: dict[str, object] = {"type": kind.name, **place.detail}
         attributes = {"type": kind.name}
         if length is not None:
             detail["length"] = length
@@ -350,11 +425,11 @@ class SecretsHandler:
             detail["origin"] = attributes["origin"] = THIRD_PARTY_ORIGIN
         ctx.recorder.fail(
             "secret.detected",
-            Subject.of_artifact(view.ref, locator=f"line {line}"),
+            Subject.of_artifact(view.ref, locator=place.locator),
             tool=TOOL,
             detail=detail,
             attributes=attributes,
             severity=kind.severity,
-            discriminator=f"{kind.name}:{line}",
+            discriminator=f"{kind.name}:{place.key}",
         )
         return 1

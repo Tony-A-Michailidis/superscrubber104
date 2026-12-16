@@ -254,7 +254,7 @@ One line per area; [docs/features.md](docs/features.md) has the detail and each 
 | [Java, Go, Rust, .NET](docs/design/29-more-ecosystems.md) | Gradle, Go, Cargo and NuGet lockfiles resolved with their hashes; build-time hooks |
 | [Vendor trust](docs/design/27-vendor-trust.md) | RPM signatures and digests, Debian packages, publishers' checksum lists and detached OpenPGP signatures, against keys pinned in the policy |
 | [Package mirrors](docs/design/28-package-mirrors.md) | dnf, apt, PyPI, npm and Helm repositories as signed chains; stale or rolled-back metadata |
-| [Secrets, executables, documents, scanners](docs/design/21-scanners-and-basics.md) | credentials in every text file; macros and PDF JavaScript; ClamAV, Trivy with CISA KEV, Semgrep, Bandit and NVIDIA SkillSpector (agent skills, MCP servers) as pinned plugins |
+| [Secrets, executables, documents, scanners](docs/design/21-scanners-and-basics.md) | credentials in every file, binaries by their strings; macros, Excel 4.0 macros, DDE and PDF JavaScript; ClamAV, Trivy with CISA KEV, Semgrep, Bandit and NVIDIA SkillSpector (agent skills, MCP servers) as pinned plugins |
 | [Infrastructure code](docs/design/30-infrastructure-code.md) | Kubernetes, Compose, Helm, Terraform and Ansible: privileged workloads, unpinned images, unvendored dependencies |
 | [IDE extensions](docs/design/31-ide-extensions.md) | VS Code and JetBrains extensions: identity, telemetry, start-up activation |
 | [Zarf and Hauler](docs/design/35-zarf-and-hauler.md) | Zarf packages' checksum chain and signature, deploy actions; Hauler hauls' contents |
