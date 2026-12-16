@@ -133,7 +133,10 @@ def faiss_flat(dimension: int = 8, vectors: int = 3, *, truncate: bool = False) 
 
 
 def chroma_sqlite(
-    documents: Mapping[str, str], *, model: str | None = "all-MiniLM-L6-v2", dimension: int = 8
+    documents: Mapping[str, str],
+    *,
+    model: str | None = "all-MiniLM-L6-v2",
+    dimension: int | None = 8,
 ) -> bytes:
     con = sqlite3.connect(":memory:")
     con.executescript(

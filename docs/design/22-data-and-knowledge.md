@@ -53,7 +53,7 @@ Validated against the public GSM8K test split (1319 rows, two columns, read corr
 **The embedding model link.** Queries must be embedded by the model that built the index. After all units are assembled, `link_knowledge_bases` adds an `embedding-model` requirement to each knowledge base:
 
 * a store that names its model (Chroma) must find it among the delivery's model packages, by repository or directory name. If it is missing, that is `kb.embedding-model.missing`. Chroma's `default` embedding function is reported as `all-MiniLM-L6-v2`, which Chroma would otherwise download on first use;
-* a found model whose embedding dimension (from its sentence-transformers configuration) differs from the index's is `kb.embedding-model.mismatch`;
+* a found model whose embedding dimension (from its sentence-transformers configuration) differs from the index's is `kb.embedding-model.mismatch`; when either dimension is not known, nothing was compared and the rule is recorded as not assessed, never passed;
 * a store that does not name its model (FAISS, LangChain, LlamaIndex) is `kb.embedding-model.unrecorded` (low), with the delivered embedding models of the right dimension listed as candidates for a reviewer to confirm.
 
 | Rule | Severity |

@@ -5,7 +5,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from superscrubber104.core.model import ComponentType, Severity, UnitKind
+from superscrubber104.core.model import ComponentType, Result, Severity, UnitKind
 from tests.data_fixtures import (
     chroma_sqlite,
     embedding_model,
@@ -194,6 +194,16 @@ def test_chroma_store_corpus_and_model_link(tmp_path: Path) -> None:
     assert kb.requires[0].satisfied_by == "model-package:models/all-MiniLM-L6-v2"
     [mismatch] = findings_of(result)["kb.embedding-model.mismatch"]
     assert (mismatch.detail["modelDimension"], mismatch.detail["indexDimensions"]) == (16, [8])
+
+    # an index that records no width: nothing was compared, so not assessed, never passed
+    files["kb/chroma/chroma.sqlite3"] = chroma_sqlite(documents, dimension=None)
+    result = inspect(write(tmp_path / "f", files))
+    [unknown] = findings_of(result)["kb.embedding-model.mismatch"]
+    assert unknown.result is Result.NOT_ASSESSED
+    assert (
+        unknown.not_assessed_reason
+        == "the index's vector width is not known, so they were not compared"
+    )
 
 
 def test_llamaindex_storage(tmp_path: Path) -> None:

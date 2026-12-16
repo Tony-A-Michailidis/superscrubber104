@@ -13,6 +13,7 @@ import posixpath
 from urllib.parse import quote
 
 from superscrubber104 import __version__
+from superscrubber104.archive import ARCHIVE_ERRORS
 from superscrubber104.core.interfaces import ArtifactView, Context, Detection, Inspection
 from superscrubber104.core.model import Subject, ToolRef, UnitKind
 from superscrubber104.formats.golang import (
@@ -24,13 +25,21 @@ from superscrubber104.formats.golang import (
     parse_modules_txt,
     zip_hash,
 )
-from superscrubber104.handlers.common import full_path, name_of, read_bytes, read_text, unreadable
+from superscrubber104.handlers.common import (
+    TooLarge,
+    full_path,
+    name_of,
+    read_bytes,
+    read_text,
+    unreadable,
+)
 from superscrubber104.handlers.packages.locked import (
     component,
     distribution_claim,
     lockfile_claim,
     requirement,
 )
+from superscrubber104.walker import member_target
 
 TOOL = ToolRef("superscrubber104.go", __version__)
 KIND = UnitKind.GO_ENVIRONMENT
@@ -54,18 +63,19 @@ def _kind(view: ArtifactView) -> str | None:
 
 def _check_local(view: ArtifactView, ctx: Context, replaced: list[tuple[str, str]]) -> None:
     """A module replaced by a local directory is source in the delivery, so the directory must
-    be delivered: missing is a finding; inside an archive, where neighbours cannot be resolved,
-    it is a gap."""
+    be delivered: missing is a finding. Inside an archive it is looked for in the same archive;
+    a directory outside the archive cannot be checked from inside it, a gap."""
     for module, path in replaced:
         subject = Subject.of_artifact(view.ref, locator=f"replace {module}")
-        if view.ref.member:
+        target = posixpath.join(path, "go.mod")
+        if view.ref.member and not path.startswith("/") and member_target(view.ref, target) is None:
             ctx.recorder.not_assessed(
                 ("environment.lock.unresolvable",),
                 subject,
                 tool=TOOL,
-                reason=f"{module} is replaced by {path}, which cannot be checked inside an archive",
+                reason=f"{module} is replaced by {path}, outside the archive it is in",
             )
-        elif path.startswith("/") or view.resolve(posixpath.join(path, "go.mod")) is None:
+        elif path.startswith("/") or view.nearby(target) is None:
             ctx.recorder.fail(
                 "environment.lock.unresolvable",
                 subject,
@@ -121,9 +131,20 @@ class GoHandler:
             return Inspection(
                 kind=kind, metadata={"goModule": {"module": module, "error": str(exc)[:300]}}
             )
-        sibling = artifact.resolve(f"{name_of(artifact.ref).removesuffix('.zip')}.ziphash")
-        if sibling is not None and sibling.size <= 4096:
-            recorded = read_bytes(sibling, 4096).decode("ascii", "replace").strip()
+        sibling = artifact.nearby(f"{name_of(artifact.ref).removesuffix('.zip')}.ziphash")
+        recorded = None
+        if sibling is not None:
+            try:
+                recorded = read_bytes(sibling, 4096).decode("ascii", "replace").strip()
+            except (TooLarge, *ARCHIVE_ERRORS) as exc:  # a .ziphash holds one line
+                unreadable(
+                    ctx,
+                    artifact,
+                    TOOL,
+                    ("package.checksum-mismatch",),
+                    f"the .ziphash beside it could not be read: {exc}",
+                )
+        if recorded is not None and sibling is not None:
             if recorded != digest:
                 ctx.recorder.fail(
                     "package.checksum-mismatch",
@@ -149,10 +170,17 @@ class GoHandler:
         )
 
     def _go_sum(self, view: ArtifactView, ctx: Context) -> Inspection:
-        entries = parse_go_sum(read_text(view, 64 << 20))
-        modules_txt = view.resolve("vendor/modules.txt")
-        if modules_txt is not None:
-            _check_local(view, ctx, local_replacements(read_text(modules_txt, 64 << 20)))
+        try:
+            entries = parse_go_sum(read_text(view, 64 << 20))
+            modules_txt = view.nearby("vendor/modules.txt")
+            vendored = read_text(modules_txt, 64 << 20) if modules_txt is not None else None
+        except (TooLarge, *ARCHIVE_ERRORS) as exc:
+            unreadable(
+                ctx, view, TOOL, ("environment.lock.",), f"go.sum or vendor/modules.txt: {exc}"
+            )
+            return Inspection(kind="go.sum", metadata={"goSum": {"error": str(exc)[:300]}})
+        if vendored is not None:
+            _check_local(view, ctx, local_replacements(vendored))
             hashes = {(e.module, e.version): e.hash for e in entries if not e.go_mod}
             requirements = [
                 requirement(
@@ -161,7 +189,7 @@ class GoHandler:
                     [h] if (h := hashes.get((module, version))) else [],
                     vendored=True,
                 )
-                for module, version in parse_modules_txt(read_text(modules_txt, 64 << 20))
+                for module, version in parse_modules_txt(vendored)
             ]
             mode = "vendor"
         else:

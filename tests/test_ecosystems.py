@@ -127,6 +127,36 @@ def test_go_vendor_mode(tmp_path: Path) -> None:
     assert finding.detail["replacedBy"] == "./local"
 
 
+def test_go_checks_inside_an_archive(tmp_path: Path) -> None:
+    """The .ziphash and vendor/modules.txt are read from the same archive as the file they go
+    with; a .ziphash that cannot be one is a gap, never ignored."""
+    good_zip, _ = _module("example.com/good", "v1.0.0")
+    at = "gopath/pkg/mod/cache/download/example.com/good/@v/v1.0.0"
+    delivery = {
+        "cache.zip": _zip({f"{at}.zip": good_zip, f"{at}.ziphash": b"h1:not-the-hash="}),
+        "big.zip": _zip({f"{at}.zip": good_zip, f"{at}.ziphash": b"h1:" + b"A" * 5000}),
+        "app.zip": _zip(
+            {
+                "app/go.sum": b"example.com/dep v1.0.0 h1:x=\n",
+                "app/vendor/modules.txt": b"# example.com/dep v1.0.0\n## explicit\n"
+                b"example.com/dep\n# example.com/local v0.0.0 => ./local\n"
+                b"# example.com/far v0.0.0 => ../../far\n",
+            }
+        ),
+    }
+    result = inspect(write(tmp_path / "d", delivery))
+    found = findings_of(result)
+    assert _failing(result, "package.checksum-mismatch") == [f"cache.zip!/{at}.zip"]
+    [big] = [f for f in found["package.checksum-mismatch"] if f.result is Result.NOT_ASSESSED]
+    assert big.subject.display == f"big.zip!/{at}.zip"
+    assert "could not be read" in str(big.not_assessed_reason)
+    vendored = [u for u in result.analysis.units if u.kind.value == "go-environment"]
+    assert any(u.attributes.get("vendored") == 1 for u in vendored)  # modules.txt beside it
+    by_module = {f.subject.locator: f for f in found["environment.lock.unresolvable"]}
+    assert by_module["replace example.com/local"].result is Result.FAIL  # not in the archive
+    assert by_module["replace example.com/far"].result is Result.NOT_ASSESSED  # outside it
+
+
 # --- Rust ---------------------------------------------------------------------------------------
 
 

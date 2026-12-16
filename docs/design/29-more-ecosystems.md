@@ -26,7 +26,7 @@ Lockfiles and packages inside archives are read the same way, so a source tree d
 |---|---|
 | `go.sum` | every `module version h1:` (the module zip) and `module version/go.mod h1:` line |
 | `vendor/modules.txt` next to it | the vendored modules; with it, these are the requirements and they count as resolved (`-mod=vendor`), and go.sum's other lines are not needed |
-| `.../cache/download/<module>/@v/<version>.zip`, `.mod`, `.ziphash` | a module cache (`GOMODCACHE`, or a file-based `GOPROXY`); `!x` path escapes are undone |
+| `.../cache/download/<module>/@v/<version>.zip`, `.mod`, `.ziphash` | a module cache (`GOMODCACHE`, or a file-based `GOPROXY`); `!x` path escapes are undone. Inside an archive the `.ziphash` and `vendor/modules.txt` are read from the same archive; a `.ziphash` that cannot be read (over 4 KiB, a name held twice) is recorded as not assessed, and a `replace` directory outside the archive cannot be checked from inside it, also not assessed |
 
 `h1:` is Go's dirhash: the sha256 of the lines `"<sha256>  <name>\n"` for each file in the module zip, sorted by name, in base64. It is computed from the zip as the go command does (`formats/golang.py`). It was checked against `sum.golang.org` for a real module, for both the zip and the `go.mod` hash. Components: `pkg:golang/<module>@<version>`.
 

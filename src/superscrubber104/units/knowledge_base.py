@@ -162,7 +162,18 @@ def link_knowledge_bases(units: Sequence[Unit], ctx: Context) -> list[Unit]:
                 continue
             ctx.recorder.passed("kb.embedding-model.missing")
             width = _dimension(match)
-            if width is not None and dimensions and width not in dimensions:
+            if width is None or not dimensions:
+                # Without both widths nothing was compared: say so, never pass it.
+                missing = "the model's embedding width" if width is None else ""
+                if not dimensions:
+                    missing += (" and " if missing else "") + "the index's vector width"
+                ctx.recorder.not_assessed(
+                    ("kb.embedding-model.mismatch",),
+                    subject,
+                    tool=TOOL,
+                    reason=f"{missing} is not known, so they were not compared",
+                )
+            elif width not in dimensions:
                 ctx.recorder.fail(
                     "kb.embedding-model.mismatch",
                     subject,
