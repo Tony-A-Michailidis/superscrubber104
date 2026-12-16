@@ -175,6 +175,8 @@ It is the same file Trivy uses for Java (see [Trivy](#trivy)): `trivy image --do
 
 ### Configure
 
+Usually nothing to do. When `plugins.trivy` pins Trivy's Java database (`java-db/trivy-java.db` and `java-db/metadata.json` under its `files`, as it must for Trivy to scan Java), that pinned file is the index, under Trivy's `maxDbAge`; `plugins check` and the evidence show `maven-index` with "from plugins.trivy's pinned java-db". Configure it yourself only to keep the index elsewhere, give it its own age limit, or use it without Trivy; a `maven-index` section always takes precedence:
+
 ```yaml
 plugins:
   maven-index:
@@ -183,7 +185,7 @@ plugins:
     maxDbAge: 30d
 ```
 
-The database is copied into the plugin's private working directory for each run and checked against its pin as it is copied (allow the disk space). Its age is its `UpdatedAt`. A new library is in the index once Maven Central has it, so a month-old copy still names nearly everything; a jar it cannot name is a gap, never a guess. Components it names carry `superscrubber104:identified-by: sha1` in the SBOM.
+Neither configured (Trivy without its Java database pinned, or no Trivy): every jar that does not name itself is recorded as not assessed, with "no Maven index is configured". The database is copied into the plugin's private working directory for each run and checked against its pin as it is copied (allow the disk space). Its age is its `UpdatedAt`. A new library is in the index once Maven Central has it, so a month-old copy still names nearly everything; a jar it cannot name is a gap, never a guess. Components it names carry `superscrubber104:identified-by: sha1` in the SBOM.
 
 ## OSV (offline advisory match)
 

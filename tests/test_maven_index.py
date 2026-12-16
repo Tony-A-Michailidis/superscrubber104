@@ -157,3 +157,32 @@ def test_an_identity_that_cannot_be_used_is_not_used(tmp_path: Path) -> None:
         write(tmp_path / "e", {"lib/d.jar": damaged}), policy_yaml=policy, plugins=True
     )
     assert any("could not be read" in g for g in _gaps(result)["lib/d.jar"])
+
+
+def test_trivys_pinned_java_database_is_the_default_index(tmp_path: Path) -> None:
+    """With no maven-index section, the Java database plugins.trivy pins is the index: the site
+    pinned it already, and asking for it twice only adds a step to forget."""
+    jar = _jar(b"a")
+    cache = tmp_path / "trivy-cache"
+    explicit = _index(cache / "java-db", [("org.example", "a", "1.0", hashlib.sha1(jar).digest())])  # noqa: S324
+    pins = explicit.split("files: {", 1)[1].rstrip("}\n")
+    java_pins = ", ".join(f"java-db/{pin.strip()}" for pin in pins.split(","))
+
+    def trivy_policy(files: str) -> str:
+        return (
+            f"plugins:\n  trivy:\n    path: {(tmp_path / 'no-trivy').as_posix()}\n"
+            f"    database: {cache.as_posix()}\n    maxDbAge: 7d\n    files: {{{files}}}\n"
+        )
+
+    trivy = trivy_policy(java_pins)
+    root = write(tmp_path / "d", {"lib/a.jar": jar})
+    result = inspect(root, policy_yaml=trivy, plugins=True)
+    assert "pkg:maven/org.example/a@1.0" in {c.purl for c in result.analysis.components}
+    [status] = [s for s in result.assessment.plugins if s.name == "maven-index"]
+    assert status.pinned and "from plugins.trivy's pinned java-db" in str(status.data_version)
+    assert not _gaps(result)
+
+    # Trivy without the Java database pinned: no index, and the jar is a gap that says so
+    only_db = trivy_policy(f"db/trivy.db: '{'0' * 64}'")
+    result = inspect(root, policy_yaml=only_db, plugins=True)
+    assert any("no Maven index is configured" in g for g in _gaps(result)["lib/a.jar"])

@@ -6,12 +6,14 @@ for the whole delivery so that the gap is visible in the evidence, never silent.
 ``docs/scanners.md`` for setting them up.
 """
 
+import dataclasses
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from superscrubber104.core.interfaces import Context
 from superscrubber104.core.model import Analysis, PluginStatus, Subject
+from superscrubber104.core.policy import PluginPolicy
 from superscrubber104.scanners.authenticode import Authenticode, has_windows_packages
 from superscrubber104.scanners.base import (
     TOOL,
@@ -23,7 +25,7 @@ from superscrubber104.scanners.base import (
 )
 from superscrubber104.scanners.clamav import ClamAV
 from superscrubber104.scanners.kev import KevFeed
-from superscrubber104.scanners.maven_index import MavenIndex, identify
+from superscrubber104.scanners.maven_index import DATABASE, METADATA, MavenIndex, identify
 from superscrubber104.scanners.osv import OsvCopy, has_packages
 from superscrubber104.scanners.qemu_img import QemuImg, has_disk_images
 from superscrubber104.scanners.sast import Bandit, Semgrep, has_source
@@ -109,10 +111,37 @@ def default_scanners() -> tuple[Scanner, ...]:
 def announce_scanners(ctx: Context, scanners: Sequence[Scanner] | None = None) -> None:
     """Tell whoever watches the run, at its start, which scanners will run once the delivery is
     analysed ("waiting") and which the policy leaves out ("not-configured"). Progress only."""
-    configured = ctx.policy.plugins
+    configured = _with_index(ctx.policy.plugins)
     for scanner in tuple(scanners) if scanners is not None else default_scanners():
         state = "waiting" if scanner.name in configured else "not-configured"
         ctx.progress.emit("scanner", name=scanner.name, state=state)
+
+
+FROM_TRIVY = "from plugins.trivy's pinned java-db"
+
+
+def index_from_trivy(plugins: Mapping[str, PluginPolicy]) -> PluginPolicy | None:
+    """The Maven index Trivy's policy already pins, when the policy has no ``maven-index`` of
+    its own: Trivy's Java database is that index, and the site pinned both of its files. None
+    when Trivy is not configured with a database, or does not pin the Java database."""
+    trivy = plugins.get("trivy")
+    if trivy is None or trivy.database is None:
+        return None
+    pins = {name: trivy.files.get(f"java-db/{name}") for name in (DATABASE, METADATA)}
+    if not all(pins.values()):
+        return None
+    return PluginPolicy(
+        database=trivy.database / "java-db",
+        files={name: pin for name, pin in pins.items() if pin},
+        max_db_age=trivy.max_db_age,
+    )
+
+
+def _with_index(plugins: Mapping[str, PluginPolicy]) -> Mapping[str, PluginPolicy]:
+    """The configured plugins, with the Maven index Trivy's pins give when none is configured."""
+    if "maven-index" in plugins or (derived := index_from_trivy(plugins)) is None:
+        return plugins
+    return {**plugins, "maven-index": derived}
 
 
 def identify_components(
@@ -124,11 +153,13 @@ def identify_components(
 ) -> tuple[Analysis, tuple[PluginStatus, ...]]:
     """The analysis with the components the Maven index names (jars with no Maven identity of
     their own), and the index's status. Run before ``run_scanners``, which then leaves the index
-    out. Jars it cannot name are recorded as not assessed, configured or not, and with ``run``
-    false (plugins off) every such jar is."""
+    out. With no ``maven-index`` section, the Java database ``plugins.trivy`` pins is the index
+    (``index_from_trivy``). Jars it cannot name are recorded as not assessed, configured or not,
+    and with ``run`` false (plugins off) every such jar is."""
     scanners = tuple(scanners) if scanners is not None else default_scanners()
     index = next((s for s in scanners if isinstance(s, MavenIndex)), MavenIndex())
     policy = ctx.policy.plugins.get(index.name)
+    derived = policy is None and (policy := index_from_trivy(ctx.policy.plugins)) is not None
     if not run:
         return identify(analysis, ctx, None, index, "plugins were not run"), ()
     if policy is None:
@@ -140,6 +171,9 @@ def identify_components(
         workdir.mkdir()
         progress.emit("scanner", name=index.name, state="preflight")
         status, ready = Preflight(index, policy, ctx, workdir).run()
+        if derived:  # say where it came from: the policy has no maven-index section
+            source = f"{status.data_version}, {FROM_TRIVY}" if status.data_version else FROM_TRIVY
+            status = dataclasses.replace(status, data_version=source)
         why = f"{index.name} is configured but failed its pre-flight (see plugin.*)"
         progress.emit("scanner", name=index.name, state="running" if ready else "failed")
         analysis = identify(analysis, ctx, ready, index, why)
@@ -162,7 +196,7 @@ def run_scanners(
     and its database dated, which is what ``superscrubber104 plugins check`` reports.
     """
     scanners = tuple(scanners) if scanners is not None else default_scanners()
-    configured = ctx.policy.plugins
+    configured = _with_index(ctx.policy.plugins) if preflight_only else ctx.policy.plugins
     known = {s.name for s in scanners}
     statuses: list[PluginStatus] = []
     for name in sorted(set(configured) - known):
