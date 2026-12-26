@@ -1,0 +1,29 @@
+# Example transfer request: the first delivery of a small application.
+apiVersion: superscrubber104/v1alpha1
+kind: TransferRequest
+metadata:
+  id: TR-2026-0001
+  title: Initial delivery of the report builder
+spec:
+  purpose: Deploy the report builder v1.0 to a disconnected enclave
+  owner:
+    name: Example Owner
+    contact: owner@example.org
+  source: dev-unclass
+  destination: enclave-b
+  direction: low-to-high
+  # Bundles in one stream are expected to arrive in the order they were packed.
+  stream: report-builder
+  # Who is expected to approve. Whether a signature counts is decided by the keys pinned in
+  # the receiving side's policy, never by this list.
+  approvers:
+    - name: Example Reviewer
+      role: security
+  allowUndeclared: false
+  contents:
+    - name: app
+      paths: ["app/**", "vendor/**"]
+    - name: reference-data
+      paths: ["data/**"]
+    - name: documentation
+      paths: ["docs/**"]

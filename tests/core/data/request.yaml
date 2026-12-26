@@ -1,0 +1,35 @@
+# A transfer request that uses every field the schema has.
+apiVersion: superscrubber104/v1alpha1
+kind: TransferRequest
+metadata:
+  id: TR-2026-0001
+  title: Initial delivery of example RAG assistant
+spec:
+  purpose: Deploy example RAG assistant v1.0 to a disconnected enclave
+  owner:
+    name: Example Owner
+    contact: owner@example.org
+  source: dev-unclass
+  destination: enclave-b
+  direction: low-to-high
+  # Bundles in one stream are expected to arrive in the order they were packed.
+  stream: rag-assistant
+  # Who is expected to approve. Whether a signature counts is decided by the keys pinned in
+  # the receiving side's policy, never by this list.
+  approvers:
+    - name: Example Reviewer
+      role: security
+  allowUndeclared: false
+  contents:
+    - name: chat-model
+      unit: model-package
+      paths: ["models/tiny-chat/**"]
+      upstream:
+        type: huggingface
+        reference: example-org/tiny-chat
+        revision: 0123456789abcdef0123456789abcdef01234567
+    - name: app
+      paths: ["app/**"]
+    - name: wheelhouse
+      unit: python-environment
+      paths: ["wheels/**", "app/requirements.lock"]

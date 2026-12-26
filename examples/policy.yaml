@@ -1,0 +1,64 @@
+# Example import policy for the receiving side.
+apiVersion: superscrubber104/v1alpha1
+kind: Policy
+metadata:
+  name: example-import
+  version: "2026.12.1"
+
+# Who this policy belongs to. Bundles addressed to another enclave are refused.
+identity:
+  enclave: enclave-b
+  acceptSources: [dev-unclass]
+
+transfer:
+  maxBundleAge: 30d            # older bundles are treated as possible replays
+  clockTolerance: 10m          # allowance for clock drift on disconnected hosts
+
+# Keys are pinned by hash, so they cannot be shown in a static example. `superscrubber104 keygen`
+# prints the snippet to paste here:
+#
+# trust:
+#   signers:
+#     - keyId: "ed25519:<64 hex>"
+#       publicKey: keys/lowside-pack.pub
+#       sha256: "<sha256 of the key file>"
+#       holder: build-pipeline          # quorums count distinct holders, not keys
+#       roles: [pack]
+#       sources: [dev-unclass]          # networks this key may pack for
+#       validUntil: 2027-12-31
+
+defaults:
+  severity:
+    critical: block
+    high: block
+    medium: require-approval
+    low: warn
+    info: allow
+  notAssessed: require-approval  # a check that could not run proved nothing: a reviewer signs for it
+  error: require-approval
+  approvals: 1                 # distinct approvers to clear a require-approval finding
+  overrideApprovals: 2         # distinct approvers to override a blocker (never the packer)
+
+# First match wins. A rule only applies to the outcomes it sets.
+#
+# Integrity and authenticity failures (hash mismatch, bad signature, replay, wrong enclave)
+# are outside the reach of this file: no rule, waiver or approval changes them.
+# A "block" decided here is a policy blocker: it can be overridden for one bundle by
+# overrideApprovals approvers with a written justification, unless the rule says
+# "overridable: false".
+rules:
+  - rule: "archive.member.path-traversal"
+    disposition: block
+    overridable: false         # optional: this site never overrides an escaping archive member
+  - rule: "inventory.artifact.unclassified"
+    disposition: warn
+
+limits:
+  archive:
+    maxDepth: 4
+    maxMembers: 200000
+    maxRatio: 200              # expanded bytes per byte of the outermost archive
+    ratioMinBytes: 16MiB       # small archives are not judged on ratio
+    maxExpandedBytes: 500GiB
+  maxArtifactBytes: 1TiB
+  maxPathLength: 1024
