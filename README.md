@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Tony-A-Michailidis/superscrubber104/actions/workflows/ci.yml/badge.svg)](https://github.com/Tony-A-Michailidis/superscrubber104/actions/workflows/ci.yml)
 
-> **Community edition, pre-alpha.** It works end to end, but it is not yet ready for real transfers.
+> **Community edition, pre-alpha.** This is the public version. For the complete product and its documentation please contact me. The public version works end to end, but it is not yet ready for real transfers and it excluded advanced features and design and how-to documentation.
 
 **Move a delivery across an air gap with integrity, chain of custody and control-mapped evidence.**
 
