@@ -8,7 +8,7 @@
 
 superscrubber104 packs a delivery into a signed bundle on the connected side and verifies it on the disconnected side. It hashes and records every file and archive member, never extracts or runs anything, and records each check as a finding mapped to NIST SP 800-53 Rev 5 controls.
 
-This is the community edition: the transfer core. Content-aware inspection (AI models, software packages, containers and more), external scanners, vendor signature checks, multi-volume and delta bundles, staging and the web interface are not part of it.
+This is the community edition: the transfer core. Content-aware inspection (AI models, software packages, containers and more), external scanners, vendor signature checks, multi-volume and delta bundles, staging and the web interface are not part of it. If you are interested in these advanced features and the overall system's documentation, please contact me. 
 
 ## What it does
 
